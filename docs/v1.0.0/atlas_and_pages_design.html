@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>键鼠趣味榜 · 图鉴成就与宽屏页面高保真设计稿</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-5 m-0">
+  <div class="max-w-[1120px] mx-auto space-y-4">
+    <!-- Top Prototype Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-base font-semibold">图鉴成就重构 & 全页面去留白 · 高保真交互设计稿</h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">支持真实键盘交互（点击/悬停快捷键点亮指法、点键盘筛未知组合、点键帽看材质勋章）与 5 套主题实时预览。</p>
+      </div>
+      <!-- Theme Switcher -->
+      <div class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs">
+        <span class="text-[var(--muted-foreground)] mr-1">主题：</span>
+        <button onclick="setTheme('ocean')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="ocean">深海极客</button>
+        <button onclick="setTheme('cyber')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="cyber">赛博霓虹</button>
+        <button onclick="setTheme('matcha')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="matcha">森系抹茶</button>
+        <button onclick="setTheme('amber')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="amber">暖阳琥珀</button>
+        <button onclick="setTheme('sakura')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="sakura">樱花物语</button>
+      </div>
+    </div>
+
+    <!-- Page Switcher -->
+    <div class="inline-flex flex-wrap rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-xs gap-1">
+      <button onclick="showPage('shortcuts')" id="tab-shortcuts" class="page-btn px-3 py-1.5 rounded-md font-semibold">① 快捷键图鉴（交互键盘）</button>
+      <button onclick="showPage('keycaps')" id="tab-keycaps" class="page-btn px-3 py-1.5 rounded-md font-medium">② 个人键帽馆（材质键盘）</button>
+      <button onclick="showPage('report')" id="tab-report" class="page-btn px-3 py-1.5 rounded-md font-medium">③ 个人报告（宽屏双栏）</button>
+      <button onclick="showPage('friends')" id="tab-friends" class="page-btn px-3 py-1.5 rounded-md font-medium">④ 好友榜（未入组引导）</button>
+    </div>
+
+    <!-- macOS Desktop Window Frame -->
+    <div id="app-window" class="rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xl overflow-hidden">
+      <!-- Window Toolbar -->
+      <div class="flex items-center justify-between px-4 py-2.5 border-b border-[var(--border)] bg-[var(--sidebar)]">
+        <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-1.5" aria-hidden="true">
+            <span class="w-3 h-3 rounded-full bg-rose-500/90 inline-block"></span>
+            <span class="w-3 h-3 rounded-full bg-amber-400/90 inline-block"></span>
+            <span class="w-3 h-3 rounded-full bg-emerald-500/90 inline-block"></span>
+          </div>
+          <span class="text-xs font-semibold ml-2">键鼠趣味榜</span>
+          <span id="crumb-title" class="text-xs text-[var(--muted-foreground)]">/ 图鉴成就 · 快捷键图鉴</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>统计中
+          </span>
+          <button id="share-btn" class="px-3 py-1 rounded-md text-white font-medium">生成分享卡</button>
+        </div>
+      </div>
+
+      <!-- Main Body -->
+      <div id="canvas-area" class="p-5 min-h-[600px]">
+
+        <!-- ==================== PAGE 1: SHORTCUT ATLAS ==================== -->
+        <div id="page-shortcuts" class="space-y-4">
+          <!-- Top Summary + Weekly Recommendation -->
+          <div class="grid grid-cols-12 gap-3">
+            <div class="col-span-5 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 flex items-center gap-4">
+              <div class="relative w-14 h-14 shrink-0 flex items-center justify-center">
+                <svg class="w-14 h-14 -rotate-90" viewBox="0 0 56 56">
+                  <circle cx="28" cy="28" r="23" stroke="currentColor" stroke-opacity="0.14" stroke-width="5" fill="none"/>
+                  <circle id="atlas-ring" cx="28" cy="28" r="23" stroke="#2e70f0" stroke-width="5" stroke-linecap="round" fill="none" stroke-dasharray="144.5" stroke-dashoffset="132"/>
+                </svg>
+                <span class="absolute text-xs font-bold font-mono">8%</span>
+              </div>
+              <div>
+                <div class="text-sm font-semibold">Apple 官方快捷键探索度</div>
+                <div class="text-xs text-[var(--muted-foreground)] mt-0.5">已点亮 <strong class="text-[var(--foreground)] font-mono">14 / 170</strong> 个组合 · 按下即自动解锁</div>
+                <div class="text-[11px] text-[var(--muted-foreground)] mt-1">点击下方组合看键盘指法，或点键盘键位反查快捷键</div>
+              </div>
+            </div>
+
+            <div id="rec-card" onclick="selectShortcut('opt_del')" class="col-span-7 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 flex items-center justify-between cursor-pointer hover:border-amber-500/60 transition">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center text-lg">💡</div>
+                <div>
+                  <div class="text-xs font-semibold text-amber-500">本周推荐学习的新快捷键（点击在键盘上高亮指法）</div>
+                  <div class="flex items-center gap-2 mt-1">
+                    <span class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-mono font-bold text-xs">⌥⌫</span>
+                    <span class="text-sm font-semibold">删除前一个词</span>
+                    <span class="text-xs text-[var(--muted-foreground)]">· 告别狂按退格键，效率翻倍</span>
+                  </div>
+                </div>
+              </div>
+              <span class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-500 font-medium shrink-0">未点亮</span>
+            </div>
+          </div>
+
+          <!-- Interactive Mac Keyboard for Shortcut Demonstration & Reverse Lookup -->
+          <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold">交互式指法演示键盘</span>
+                <span id="sc-kb-hint" class="text-xs px-2.5 py-0.5 rounded-full bg-[var(--background)] border border-[var(--card-border)] text-[var(--muted-foreground)]">悬停或点击下方任意快捷键，这里将同步亮起按键位置</span>
+              </div>
+              <button id="clear-filter-btn" onclick="clearKeyFilter()" class="hidden text-xs px-2.5 py-1 rounded-md border border-[var(--border)] hover:bg-[var(--background)]">清除键盘筛选 ×</button>
+            </div>
+            <div id="sc-keyboard" class="space-y-1.5 select-none"></div>
+          </div>
+
+          <!-- Search & Filter Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-1.5 text-xs">
+              <button onclick="setScFilter('all')" class="sc-filter px-3 py-1.5 rounded-lg border border-[var(--border)] font-medium" data-f="all">全部 (12)</button>
+              <button onclick="setScFilter('locked')" class="sc-filter px-3 py-1.5 rounded-lg border border-[var(--border)] font-medium" data-f="locked">只看未点亮 · 学新技能 (7)</button>
+              <button onclick="setScFilter('unlocked')" class="sc-filter px-3 py-1.5 rounded-lg border border-[var(--border)] font-medium" data-f="unlocked">已点亮 (5)</button>
+            </div>
+            <input id="sc-search" oninput="renderShortcutCards()" type="text" placeholder="搜索用途或按键，如：截图、窗口、粘贴…" class="w-64 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs focus:outline-none" />
+          </div>
+
+          <!-- 3-Column Shortcut Cards -->
+          <div id="sc-cards" class="grid grid-cols-3 gap-2.5"></div>
+        </div>
+
+        <!-- ==================== PAGE 2: PERSONAL KEYCAPS ==================== -->
+        <div id="page-keycaps" class="hidden space-y-4">
+          <!-- Top: Interactive Tier Keyboard + Selected Keycap Detail Card -->
+          <div class="grid grid-cols-12 gap-4 items-stretch">
+            <div class="col-span-8 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold">个人键帽材质图鉴键盘（历史累计）</div>
+                  <div class="text-xs text-[var(--muted-foreground)] mt-0.5">点击任意键帽查看专属勋章与升级进度 · 26 字母已点亮 26/26</div>
+                </div>
+                <div class="flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
+                  <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[#c27a47]"></span>铜 1k</span>
+                  <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[#94a3b8]"></span>银 5k</span>
+                  <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[#e0ae29]"></span>金 20k</span>
+                  <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[#3dbdec]"></span>钻 50k</span>
+                </div>
+              </div>
+              <div id="kc-keyboard" class="space-y-1.5 select-none"></div>
+            </div>
+
+            <!-- Selected Keycap Spotlight Card -->
+            <div id="kc-detail" class="col-span-4 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 flex flex-col justify-between">
+            </div>
+          </div>
+
+          <!-- Bottom: Showcase Shelf (4 cols) -->
+          <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-semibold">键帽陈列柜 · 距离升级最近与最高阶键帽</span>
+              <span class="text-xs text-[var(--muted-foreground)]">共获得 19 枚材质键帽（8 枚银质 · 11 枚铜质）</span>
+            </div>
+            <div id="kc-shelf" class="grid grid-cols-4 gap-2.5 text-xs"></div>
+          </div>
+        </div>
+
+        <!-- ==================== PAGE 3: WIDE PERSONAL REPORT ==================== -->
+        <div id="page-report" class="hidden space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
+              <span class="px-3 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">周报</span>
+              <span class="px-3 py-1 text-[var(--muted-foreground)]">月报</span>
+            </div>
+            <div class="text-sm font-semibold font-mono">11月30日 – 12月6日</div>
+            <div class="flex items-center gap-2 text-xs">
+              <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]"><input type="checkbox" checked /> 长图包含生物钟</label>
+              <button class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">保存长图</button>
+              <button class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">复制长图</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-12 gap-4 items-start">
+            <!-- Left 7 cols: Metrics + Bio Clock + Heatmap -->
+            <div class="col-span-7 space-y-4">
+              <div class="grid grid-cols-3 gap-3">
+                <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5">
+                  <div class="text-xs text-[var(--muted-foreground)]">本周总按键</div>
+                  <div class="text-xl font-bold font-mono mt-1">40,194 次</div>
+                  <div class="text-xs text-emerald-500 mt-0.5">环比 +12%</div>
+                </div>
+                <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5">
+                  <div class="text-xs text-[var(--muted-foreground)]">光标里程</div>
+                  <div class="text-xl font-bold font-mono mt-1">约 4.66 公里</div>
+                  <div class="text-xs text-[var(--muted-foreground)] mt-0.5">约 11.7 圈操场</div>
+                </div>
+                <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5">
+                  <div class="text-xs text-[var(--muted-foreground)]">活跃时长</div>
+                  <div class="text-xl font-bold font-mono mt-1">19.6 小时</div>
+                  <div class="text-xs text-[var(--muted-foreground)] mt-0.5">有效活跃率 74%</div>
+                </div>
+              </div>
+
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-semibold">数字生物钟画像</span>
+                  <div class="flex gap-1.5 text-xs">
+                    <span class="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-500 font-medium">规律午休派</span>
+                    <span class="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500 font-medium">上午火力全开</span>
+                    <span class="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-500 font-medium">晚间返场战士</span>
+                  </div>
+                </div>
+                <div class="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-1 items-end h-16">
+                  <div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div>
+                  <div class="bg-teal-500/50 h-4 rounded"></div><div class="bg-teal-500/80 h-12 rounded"></div><div class="bg-blue-500 h-16 rounded"></div><div class="bg-teal-500/60 h-7 rounded"></div>
+                  <div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div>
+                  <div class="bg-teal-500/90 h-14 rounded"></div><div class="bg-teal-500/80 h-12 rounded"></div><div class="bg-teal-500/70 h-10 rounded"></div><div class="bg-teal-500/60 h-9 rounded"></div>
+                  <div class="bg-teal-500/40 h-5 rounded"></div><div class="bg-purple-500/80 h-10 rounded"></div><div class="bg-purple-500/50 h-6 rounded"></div>
+                  <div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div><div class="bg-[var(--border)] h-1 rounded"></div>
+                </div>
+                <div class="flex justify-between text-[11px] font-mono text-[var(--muted-foreground)]">
+                  <span>00:00</span><span>06:00</span><span>12:00（午休归零）</span><span>18:00</span><span>24:00</span>
+                </div>
+              </div>
+
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-semibold">本周键盘热力图汇总</span>
+                  <span class="text-xs text-[var(--muted-foreground)]">累计 40,194 键</span>
+                </div>
+                <div id="report-keyboard" class="space-y-1 select-none"></div>
+              </div>
+            </div>
+
+            <!-- Right 5 cols: Highlights + Insights + Newly Unlocked -->
+            <div class="col-span-5 space-y-4">
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3 text-xs">
+                <div class="text-sm font-semibold">本周高光与趣味洞察</div>
+                <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex justify-between">
+                  <span class="text-[var(--muted-foreground)]">🔥 最拼的一天</span>
+                  <span class="font-mono font-semibold">12月1日 · 14,278 键</span>
+                </div>
+                <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex justify-between">
+                  <span class="text-[var(--muted-foreground)]">🍃 最轻松的一天</span>
+                  <span class="font-mono font-semibold">12月2日 · 9,138 键</span>
+                </div>
+                <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex justify-between">
+                  <span class="text-[var(--muted-foreground)]">💪 累计按压做功</span>
+                  <span class="font-mono font-semibold">约 2.0 吨</span>
+                </div>
+                <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex justify-between">
+                  <span class="text-[var(--muted-foreground)]">↩️ 退格悔改率</span>
+                  <span class="font-mono font-semibold">11.7% · 写了又改</span>
+                </div>
+                <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex justify-between">
+                  <span class="text-[var(--muted-foreground)]">📋 剪贴板比例</span>
+                  <span class="font-mono font-semibold">⌘C : ⌘V = 2.1 : 1</span>
+                </div>
+              </div>
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2 text-xs">
+                <div class="text-sm font-semibold">本期新点亮快捷键</div>
+                <div class="flex flex-wrap gap-1.5">
+                  <span class="px-2 py-1 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-mono font-semibold">⇧⌘F 全局查找</span>
+                  <span class="px-2 py-1 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-mono font-semibold">⌘A 全选</span>
+                  <span class="px-2 py-1 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-mono font-semibold">⌘Z 撤销</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== PAGE 4: FRIENDS ONBOARDING (2-COL) ==================== -->
+        <div id="page-friends" class="hidden grid grid-cols-12 gap-5 items-stretch">
+          <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 flex flex-col justify-between space-y-4">
+            <div class="space-y-4">
+              <div>
+                <h2 class="text-lg font-bold">加入好友小组</h2>
+                <p class="text-xs text-[var(--muted-foreground)] mt-1">与同事或好友组队，每日轻松比拼键鼠活跃度。</p>
+              </div>
+              <div class="space-y-3 text-xs">
+                <div>
+                  <label class="text-[var(--muted-foreground)] block mb-1">8 位小组邀请码</label>
+                  <input type="text" placeholder="例如：A7K9M2P4" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono" />
+                </div>
+                <div>
+                  <label class="text-[var(--muted-foreground)] block mb-1">组内昵称</label>
+                  <input type="text" placeholder="在榜单上显示的称呼" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)]" />
+                </div>
+                <div>
+                  <label class="text-[var(--muted-foreground)] block mb-1">好友榜服务地址</label>
+                  <input type="text" value="http://127.0.0.1:8765" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono" />
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center justify-between pt-3 border-t border-[var(--card-border)] text-xs">
+              <button class="px-3 py-1.5 rounded-lg border border-[var(--border)]">切换为创建小组</button>
+              <button class="px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">继续</button>
+            </div>
+          </div>
+
+          <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 space-y-4">
+            <div class="text-sm font-semibold">好友榜怎么玩？</div>
+            <div class="space-y-3 text-xs">
+              <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex gap-3">
+                <span class="text-lg">🏆</span>
+                <div>
+                  <div class="font-semibold">每日总量排行榜</div>
+                  <div class="text-[var(--muted-foreground)] mt-0.5">默认仅同步日期、每日按键总次数与光标距离，支持多列排序。</div>
+                </div>
+              </div>
+              <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex gap-3">
+                <span class="text-lg">🧩</span>
+                <div>
+                  <div class="font-semibold">每周键帽收集（支持黑马替补）</div>
+                  <div class="text-[var(--muted-foreground)] mt-0.5">全组每周收集 6 种不同常用键；主用键撞车时自动由备选黑马键替补。</div>
+                </div>
+              </div>
+              <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex gap-3">
+                <span class="text-lg">🏃</span>
+                <div>
+                  <div class="font-semibold">光标马拉松阶梯奖牌 & 本周趣榜</div>
+                  <div class="text-[var(--muted-foreground)] mt-0.5">至少 2 人接力冲刺 1k / 2k 青铜 / 5k 白银 / 10k 黄金，周末生成小组趣味颁奖。</div>
+                </div>
+              </div>
+              <div class="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex gap-3">
+                <span class="text-lg">🔒</span>
+                <div>
+                  <div class="font-semibold text-emerald-500">隐私可控，随时撤回</div>
+                  <div class="text-[var(--muted-foreground)] mt-0.5">逐键明细、快捷键与输入内容永不上传；关闭共享立即撤回服务端个人记录。</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const themes = {
+      ocean:  { primary: '#2e70f0', secondary: '#1ab3a8', highlight: '#f0703d' },
+      cyber:  { primary: '#8f4df5', secondary: '#14c2e0', highlight: '#f53d9e' },
+      matcha: { primary: '#29a370', secondary: '#70bd57', highlight: '#db8f33' },
+      amber:  { primary: '#e67a24', secondary: '#ebb32e', highlight: '#e0424d' },
+      sakura: { primary: '#e66194', secondary: '#9470eb', highlight: '#f58f5c' }
+    };
+    let currentTheme = 'ocean';
+
+    const kbRows = [
+      [{l:'esc',id:'Esc',w:1.4},{l:'F1',id:'F1',w:1},{l:'F2',id:'F2',w:1},{l:'F3',id:'F3',w:1},{l:'F4',id:'F4',w:1},{l:'F5',id:'F5',w:1},{l:'F6',id:'F6',w:1},{l:'F7',id:'F7',w:1},{l:'F8',id:'F8',w:1},{l:'F9',id:'F9',w:1},{l:'F10',id:'F10',w:1},{l:'F11',id:'F11',w:1},{l:'F12',id:'F12',w:1},{l:'⌦',id:'向前删除',w:1.1}],
+      [{l:'`',id:'反引号',w:1},{l:'1',id:'1',w:1},{l:'2',id:'2',w:1},{l:'3',id:'3',w:1},{l:'4',id:'4',w:1},{l:'5',id:'5',w:1},{l:'6',id:'6',w:1},{l:'7',id:'7',w:1},{l:'8',id:'8',w:1},{l:'9',id:'9',w:1},{l:'0',id:'0',w:1},{l:'-',id:'-',w:1},{l:'=',id:'=',w:1},{l:'⌫',id:'退格',w:1.5}],
+      [{l:'⇥',id:'Tab',w:1.5},{l:'Q',id:'Q',w:1},{l:'W',id:'W',w:1},{l:'E',id:'E',w:1},{l:'R',id:'R',w:1},{l:'T',id:'T',w:1},{l:'Y',id:'Y',w:1},{l:'U',id:'U',w:1},{l:'I',id:'I',w:1},{l:'O',id:'O',w:1},{l:'P',id:'P',w:1},{l:'[',id:'[',w:1},{l:']',id:']',w:1},{l:'\\',id:'反斜杠',w:1}],
+      [{l:'⇪',id:'Caps Lock',w:1.75},{l:'A',id:'A',w:1},{l:'S',id:'S',w:1},{l:'D',id:'D',w:1},{l:'F',id:'F',w:1},{l:'G',id:'G',w:1},{l:'H',id:'H',w:1},{l:'J',id:'J',w:1},{l:'K',id:'K',w:1},{l:'L',id:'L',w:1},{l:';',id:';',w:1},{l:"'",id:"'",w:1},{l:'⏎',id:'回车',w:1.75}],
+      [{l:'⇧',id:'⇧ Shift',w:2.25},{l:'Z',id:'Z',w:1},{l:'X',id:'X',w:1},{l:'C',id:'C',w:1},{l:'V',id:'V',w:1},{l:'B',id:'B',w:1},{l:'N',id:'N',w:1},{l:'M',id:'M',w:1},{l:',',id:',',w:1},{l:'.',id:'.',w:1},{l:'/',id:'/',w:1},{l:'⇧',id:'⇧ Shift',w:2.25}],
+      [{l:'Fn',id:'Fn',w:1.0},{l:'⌃',id:'⌃ Control',w:1.0},{l:'⌥',id:'⌥ Option',w:1.1},{l:'⌘',id:'⌘ Command',w:1.3},{l:'空格',id:'空格',w:4.9},{l:'⌘',id:'⌘ Command',w:1.3},{l:'⌥',id:'⌥ Option',w:1.0},{l:'←',id:'← 左',w:0.7},{l:'↑',id:'↑ 上',w:0.7},{l:'↓',id:'↓ 下',w:0.7},{l:'→',id:'→ 右',w:0.7}]
+    ];
+
+    const shortcuts = [
+      { id:'cmd_c', keys:'⌘C', title:'复制', cat:'通用高频', unlocked:true, count:2040, parts:['⌘ Command','C'] },
+      { id:'cmd_v', keys:'⌘V', title:'粘贴', cat:'通用高频', unlocked:true, count:936, parts:['⌘ Command','V'] },
+      { id:'cmd_s', keys:'⌘S', title:'保存', cat:'通用高频', unlocked:true, count:129, parts:['⌘ Command','S'] },
+      { id:'cmd_z', keys:'⌘Z', title:'撤销', cat:'通用高频', unlocked:true, count:94, parts:['⌘ Command','Z'] },
+      { id:'cmd_a', keys:'⌘A', title:'全选', cat:'通用高频', unlocked:true, count:60, parts:['⌘ Command','A'] },
+      { id:'opt_del', keys:'⌥⌫', title:'删除前一个词', cat:'文本编辑', unlocked:false, count:0, parts:['⌥ Option','退格'] },
+      { id:'cmd_tab', keys:'⌘Tab', title:'切换 App', cat:'通用高频', unlocked:false, count:0, parts:['⌘ Command','Tab'] },
+      { id:'cmd_grave', keys:'⌘`', title:'切换 App 内窗口', cat:'通用高频', unlocked:false, count:0, parts:['⌘ Command','反引号'] },
+      { id:'shift_cmd_4', keys:'⇧⌘4', title:'区域截图', cat:'通用高频', unlocked:false, count:0, parts:['⇧ Shift','⌘ Command','4'] },
+      { id:'opt_shift_cmd_v', keys:'⌥⇧⌘V', title:'粘贴并匹配样式', cat:'文本编辑', unlocked:false, count:0, parts:['⌥ Option','⇧ Shift','⌘ Command','V'] },
+      { id:'fn_ctrl_left', keys:'Fn ⌃←', title:'窗口贴左', cat:'窗口平铺', unlocked:false, count:0, parts:['Fn','⌃ Control','← 左'] },
+      { id:'fn_ctrl_f', keys:'Fn ⌃F', title:'窗口填满桌面', cat:'窗口平铺', unlocked:false, count:0, parts:['Fn','⌃ Control','F'] }
+    ];
+
+    let activeShortcutId = 'opt_del';
+    let filterKey = null;
+    let scStatusFilter = 'all';
+
+    function renderScKeyboard() {
+      const container = document.getElementById('sc-keyboard');
+      container.innerHTML = '';
+      const activeSc = shortcuts.find(s => s.id === activeShortcutId);
+      const highlighted = new Set(activeSc ? activeSc.parts : []);
+      const t = themes[currentTheme];
+
+      kbRows.forEach((row, rIdx) => {
+        const div = document.createElement('div');
+        div.className = 'flex gap-1';
+        row.forEach(k => {
+          const isLit = highlighted.has(k.id);
+          const isFilter = filterKey === k.id;
+          const btn = document.createElement('button');
+          btn.style.flex = `${k.w} 1 0%`;
+          btn.className = `${rIdx === 0 ? 'h-5 text-[10px]' : 'h-8 text-xs'} rounded-md font-medium border transition flex items-center justify-center`;
+          if (isLit) {
+            btn.style.background = t.primary;
+            btn.style.color = '#fff';
+            btn.style.borderColor = t.primary;
+            btn.style.boxShadow = `0 0 12px ${t.primary}88`;
+            btn.classList.add('font-bold', 'scale-[1.03]');
+          } else if (isFilter) {
+            btn.style.background = t.secondary + '33';
+            btn.style.borderColor = t.secondary;
+            btn.style.color = t.secondary;
+          } else {
+            btn.style.background = 'rgba(128,128,128,0.08)';
+            btn.style.borderColor = 'var(--border)';
+          }
+          btn.textContent = k.l;
+          btn.title = `点击筛选包含「${k.id}」的快捷键`;
+          btn.onclick = () => {
+            filterKey = (filterKey === k.id) ? null : k.id;
+            document.getElementById('clear-filter-btn').classList.toggle('hidden', !filterKey);
+            renderScKeyboard();
+            renderShortcutCards();
+          };
+          div.appendChild(btn);
+        });
+        container.appendChild(div);
+      });
+
+      const hint = document.getElementById('sc-kb-hint');
+      if (filterKey) {
+        hint.textContent = `已按键盘筛选：包含「${filterKey}」的快捷键`;
+      } else if (activeSc) {
+        hint.textContent = `当前演示：${activeSc.keys} · ${activeSc.title}（按下高亮键即可触发）`;
+      }
+    }
+
+    function selectShortcut(id) {
+      activeShortcutId = id;
+      renderScKeyboard();
+      renderShortcutCards();
+    }
+
+    function clearKeyFilter() {
+      filterKey = null;
+      document.getElementById('clear-filter-btn').classList.add('hidden');
+      renderScKeyboard();
+      renderShortcutCards();
+    }
+
+    function setScFilter(f) {
+      scStatusFilter = f;
+      const t = themes[currentTheme];
+      document.querySelectorAll('.sc-filter').forEach(b => {
+        const active = b.dataset.f === f;
+        b.style.background = active ? t.primary + '22' : 'transparent';
+        b.style.borderColor = active ? t.primary : 'var(--border)';
+        b.style.color = active ? t.primary : 'var(--muted-foreground)';
+      });
+      renderShortcutCards();
+    }
+
+    function renderShortcutCards() {
+      const q = (document.getElementById('sc-search').value || '').trim().toLowerCase();
+      const t = themes[currentTheme];
+      const list = shortcuts.filter(s => {
+        if (scStatusFilter === 'locked' && s.unlocked) return false;
+        if (scStatusFilter === 'unlocked' && !s.unlocked) return false;
+        if (filterKey && !s.parts.includes(filterKey)) return false;
+        if (q && !(s.title.toLowerCase().includes(q) || s.keys.toLowerCase().includes(q) || s.cat.includes(q))) return false;
+        return true;
+      });
+      const el = document.getElementById('sc-cards');
+      if (!list.length) {
+        el.innerHTML = `<div class="col-span-3 text-center py-8 text-xs text-[var(--muted-foreground)]">未找到匹配的快捷键组合</div>`;
+        return;
+      }
+      el.innerHTML = list.map(s => {
+        const selected = s.id === activeShortcutId;
+        return `
+          <div onmouseenter="selectShortcut('${s.id}')" onclick="selectShortcut('${s.id}')"
+               class="rounded-xl border p-3 cursor-pointer transition flex items-center justify-between gap-2"
+               style="border-color:${selected ? t.primary : 'var(--card-border)'};background:${selected ? t.primary + '14' : 'var(--card)'}">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="px-2 py-1 rounded-md font-mono font-bold text-xs shrink-0"
+                    style="background:${s.unlocked ? t.primary + '24' : 'rgba(128,128,128,0.12)'};color:${s.unlocked ? t.primary : 'var(--foreground)'}">${s.keys}</span>
+              <div class="min-w-0">
+                <div class="text-xs font-semibold truncate">${s.title}</div>
+                <div class="text-[11px] text-[var(--muted-foreground)]">${s.unlocked ? `累计 ${s.count.toLocaleString()} 次` : `${s.cat} · 未点亮`}</div>
+              </div>
+            </div>
+            <span class="text-xs shrink-0">${s.unlocked ? '✅' : '🔒'}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    const lifetimeCounts = {
+      '退格':14054, '空格':11722, 'I':9897, 'A':7791, '⇧ Shift':7296, 'N':7063, 'U':5414, 'E':5244,
+      'H':4331, 'C':4010, 'O':3905, 'G':3797, '回车':2742, 'D':2690, 'Y':2292, 'S':2110, 'T':1980,
+      'R':1820, 'L':1650, 'M':1420, 'W':1180, '⌘ Command':1560, 'J':940, 'K':890, 'B':820, 'Z':780,
+      'P':710, 'X':650, 'V':620, 'F':580, 'Q':420, 'Tab':540, 'Esc':310, '1':620, '2':510, ',':880, '.':790
+    };
+    let selectedCap = '退格';
+
+    function capTier(c) {
+      if (c >= 50000) return { name:'钻石键帽', color:'#3dbdec', next:null };
+      if (c >= 20000) return { name:'黄金键帽', color:'#e0ae29', next:50000 };
+      if (c >= 5000)  return { name:'银质键帽', color:'#94a3b8', next:20000 };
+      if (c >= 1000)  return { name:'铜质键帽', color:'#c27a47', next:5000 };
+      if (c > 0)      return { name:'已点亮', color:themes[currentTheme].primary, next:1000 };
+      return { name:'未点亮', color:'#64748b', next:1000 };
+    }
+
+    function renderKcKeyboard() {
+      const el = document.getElementById('kc-keyboard');
+      el.innerHTML = '';
+      kbRows.forEach((row, rIdx) => {
+        const div = document.createElement('div');
+        div.className = 'flex gap-1';
+        row.forEach(k => {
+          const c = lifetimeCounts[k.id] || 0;
+          const tier = capTier(c);
+          const isSel = selectedCap === k.id;
+          const btn = document.createElement('button');
+          btn.style.flex = `${k.w} 1 0%`;
+          btn.className = `${rIdx === 0 ? 'h-5 text-[10px]' : 'h-8 text-[11px]'} rounded-md font-semibold border transition flex items-center justify-center`;
+          if (c >= 1000) {
+            btn.style.background = tier.color + (isSel ? '' : '44');
+            btn.style.borderColor = isSel ? '#fff' : tier.color;
+            btn.style.color = isSel ? '#fff' : 'var(--foreground)';
+          } else if (c > 0) {
+            btn.style.background = themes[currentTheme].primary + '20';
+            btn.style.borderColor = isSel ? themes[currentTheme].primary : 'var(--border)';
+          } else {
+            btn.style.background = 'rgba(128,128,128,0.06)';
+            btn.style.borderColor = 'var(--border)';
+            btn.style.opacity = '0.5';
+          }
+          btn.textContent = k.l;
+          btn.onclick = () => { selectedCap = k.id; renderKcKeyboard(); renderKcDetail(); };
+          div.appendChild(btn);
+        });
+        el.appendChild(div);
+      });
+    }
+
+    function renderKcDetail() {
+      const c = lifetimeCounts[selectedCap] || 0;
+      const tier = capTier(c);
+      const pct = tier.next ? Math.min(100, Math.round(c / tier.next * 100)) : 100;
+      const wear = c >= 10000 ? '彻底包浆' : c >= 5000 ? '明显打油' : c >= 1000 ? '初现光泽' : '全新哑光';
+      document.getElementById('kc-detail').innerHTML = `
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-[var(--muted-foreground)]">选中键帽勋章</span>
+            <span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background:${tier.color}28;color:${tier.color}">${tier.name}</span>
+          </div>
+          <div class="flex items-center gap-3 py-2">
+            <div class="w-16 h-16 rounded-xl flex items-center justify-center text-xl font-bold shadow-md border-2"
+                 style="background:${tier.color}30;border-color:${tier.color}">${selectedCap}</div>
+            <div>
+              <div class="text-2xl font-bold font-mono tabular-nums">${c.toLocaleString()} <span class="text-xs font-normal text-[var(--muted-foreground)]">次</span></div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-0.5">键帽磨损：${wear}</div>
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <span class="text-[var(--muted-foreground)]">${tier.next ? `距离下一阶（${(tier.next/1000)}k）` : '已达最高阶'}</span>
+              <span class="font-mono font-semibold">${pct}%</span>
+            </div>
+            <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden">
+              <div class="h-full rounded-full" style="width:${pct}%;background:${tier.color}"></div>
+            </div>
+            ${tier.next ? `<div class="text-[11px] text-[var(--muted-foreground)]">还差 ${(tier.next - c).toLocaleString()} 次即可升级</div>` : ''}
+          </div>
+        </div>
+        <div class="pt-3 border-t border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)]">
+          提示：点击左侧键盘任意按键可随时切换查看材质等级。
+        </div>
+      `;
+
+      const top8 = Object.entries(lifetimeCounts).sort((a,b) => b[1]-a[1]).slice(0, 8);
+      document.getElementById('kc-shelf').innerHTML = top8.map(([k, count]) => {
+        const ti = capTier(count);
+        const p = ti.next ? Math.min(100, Math.round(count / ti.next * 100)) : 100;
+        return `
+          <div onclick="selectedCap='${k}';renderKcKeyboard();renderKcDetail();"
+               class="p-2.5 rounded-lg border border-[var(--card-border)] bg-[var(--background)] cursor-pointer hover:opacity-90 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="px-1.5 py-0.5 rounded font-bold" style="background:${ti.color}28;color:${ti.color}">${k}</span>
+              <span class="text-[11px] font-medium" style="color:${ti.color}">${ti.name}</span>
+            </div>
+            <div class="font-mono font-semibold">${count.toLocaleString()} 次</div>
+            <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="h-full" style="width:${p}%;background:${ti.color}"></div></div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderReportKeyboard() {
+      const container = document.getElementById('report-keyboard');
+      container.innerHTML = '';
+      const t = themes[currentTheme];
+      const maxLog = Math.log1p(14054);
+      kbRows.forEach((row, rIdx) => {
+        const div = document.createElement('div');
+        div.className = 'flex gap-1';
+        row.forEach(k => {
+          const c = lifetimeCounts[k.id] || 0;
+          const intensity = c > 0 ? Math.log1p(c) / maxLog : 0;
+          const cell = document.createElement('div');
+          cell.style.flex = `${k.w} 1 0%`;
+          cell.className = `${rIdx === 0 ? 'h-4 text-[9px]' : 'h-6 text-[10px]'} rounded flex items-center justify-center font-medium border border-[var(--border)]/50`;
+          if (intensity <= 0) {
+            cell.style.background = 'rgba(128,128,128,0.08)';
+          } else if (intensity < 0.45) {
+            cell.style.background = t.primary + '55';
+          } else if (intensity < 0.78) {
+            cell.style.background = t.secondary + 'aa';
+            cell.style.color = '#fff';
+          } else {
+            cell.style.background = t.highlight;
+            cell.style.color = '#fff';
+          }
+          cell.textContent = k.l;
+          div.appendChild(cell);
+        });
+        container.appendChild(div);
+      });
+    }
+
+    function showPage(name) {
+      ['shortcuts','keycaps','report','friends'].forEach(p => {
+        document.getElementById('page-' + p).classList.toggle('hidden', p !== name);
+      });
+      const titles = {
+        shortcuts: '/ 图鉴成就 · 快捷键图鉴',
+        keycaps: '/ 图鉴成就 · 个人键帽馆',
+        report: '/ 个人报告（宽屏双栏）',
+        friends: '/ 好友榜（未入组引导）'
+      };
+      document.getElementById('crumb-title').textContent = titles[name];
+      const t = themes[currentTheme];
+      document.querySelectorAll('.page-btn').forEach(b => {
+        const active = b.id === 'tab-' + name;
+        b.style.background = active ? t.primary : 'transparent';
+        b.style.color = active ? '#fff' : 'var(--muted-foreground)';
+      });
+    }
+
+    function setTheme(name) {
+      currentTheme = name;
+      const t = themes[name];
+      document.getElementById('share-btn').style.background = t.primary;
+      document.getElementById('atlas-ring').setAttribute('stroke', t.primary);
+      document.getElementById('canvas-area').style.background = `radial-gradient(circle at top left, ${t.primary}1a, transparent 45%), radial-gradient(circle at bottom right, ${t.secondary}16, transparent 45%)`;
+      document.querySelectorAll('.theme-btn').forEach(b => {
+        const active = b.dataset.theme === name;
+        b.style.background = active ? t.primary : 'transparent';
+        b.style.color = active ? '#fff' : 'var(--muted-foreground)';
+      });
+      setScFilter(scStatusFilter);
+      renderScKeyboard();
+      renderKcKeyboard();
+      renderKcDetail();
+      renderReportKeyboard();
+      const visible = ['shortcuts','keycaps','report','friends'].find(p => !document.getElementById('page-' + p).classList.contains('hidden')) || 'shortcuts';
+      showPage(visible);
+    }
+
+    setTheme('ocean');
+    showPage('shortcuts');
+  </script>
+</body>
+</html>

@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>键鼠趣味榜 · 5 项体验打磨高保真设计稿</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-5 m-0">
+  <div class="max-w-[1140px] mx-auto space-y-4">
+    <!-- Top Prototype Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-base font-semibold">5 项打磨与去留白 · 高保真交互设计稿（默认「樱花物语」实景）</h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">切换右上角 5 套主题，可实时观察左侧导航、图表、热力图以及 3 款分享卡全部同步变色；点击「高能冲刺」可联动时段明细。</p>
+      </div>
+      <div class="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs">
+        <span class="text-[var(--muted-foreground)] mr-1">主题：</span>
+        <button onclick="setTheme('ocean')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="ocean">深海极客</button>
+        <button onclick="setTheme('cyber')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="cyber">赛博霓虹</button>
+        <button onclick="setTheme('matcha')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="matcha">森系抹茶</button>
+        <button onclick="setTheme('amber')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="amber">暖阳琥珀</button>
+        <button onclick="setTheme('sakura')" class="theme-btn px-2 py-1 rounded font-medium" data-theme="sakura">樱花物语</button>
+      </div>
+    </div>
+
+    <!-- macOS Desktop Window Frame -->
+    <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xl overflow-hidden">
+      <div class="flex min-h-[670px]">
+        <!-- ==================== REDESIGNED LEFT SIDEBAR ==================== -->
+        <aside class="w-[214px] shrink-0 border-r border-[var(--border)] bg-[var(--sidebar)] flex flex-col justify-between p-3">
+          <div class="space-y-4">
+            <!-- Traffic Lights -->
+            <div class="flex items-center gap-1.5 px-1 pt-0.5" aria-hidden="true">
+              <span class="w-3 h-3 rounded-full bg-rose-500/90 inline-block"></span>
+              <span class="w-3 h-3 rounded-full bg-amber-400/90 inline-block"></span>
+              <span class="w-3 h-3 rounded-full bg-emerald-500/90 inline-block"></span>
+              <span class="text-xs font-semibold ml-2">键鼠趣味榜</span>
+            </div>
+
+            <!-- Navigation (Theme-colored active state) -->
+            <nav class="space-y-3 text-xs">
+              <div>
+                <div class="px-2.5 mb-1 text-[11px] font-medium text-[var(--muted-foreground)]">个人统计</div>
+                <div class="space-y-0.5">
+                  <div class="px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] flex items-center gap-2"><span>⌨️</span><span>今日概览</span></div>
+                  <button onclick="showTab('rhythm')" id="nav-rhythm" class="nav-btn w-full text-left px-2.5 py-1.5 rounded-md flex items-center gap-2 transition"><span>〰️</span><span>使用节奏</span></button>
+                  <div class="px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] flex items-center gap-2"><span>📅</span><span>历史趋势</span></div>
+                  <button onclick="showTab('report')" id="nav-report" class="nav-btn w-full text-left px-2.5 py-1.5 rounded-md flex items-center gap-2 transition"><span>📊</span><span>个人报告</span></button>
+                  <div class="px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] flex items-center gap-2"><span>🏆</span><span>图鉴成就</span></div>
+                </div>
+              </div>
+
+              <div>
+                <div class="px-2.5 mb-1 text-[11px] font-medium text-[var(--muted-foreground)]">社交挑战</div>
+                <div class="px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] flex items-center gap-2"><span>👥</span><span>好友榜</span></div>
+              </div>
+
+              <div>
+                <div class="px-2.5 mb-1 text-[11px] font-medium text-[var(--muted-foreground)]">系统与分享</div>
+                <div class="space-y-0.5">
+                  <button onclick="showTab('settings')" id="nav-settings" class="nav-btn w-full text-left px-2.5 py-1.5 rounded-md flex items-center gap-2 transition"><span>⚙️</span><span>设置（含暂停统计）</span></button>
+                  <button onclick="showTab('share')" id="nav-share" class="nav-btn w-full text-left px-2.5 py-1.5 rounded-md flex items-center gap-2 transition"><span>🖼️</span><span>分享卡主题预览</span></button>
+                </div>
+              </div>
+            </nav>
+          </div>
+
+          <!-- Lower Sidebar Real-time Dashboard Widgets (No Pause Button here!) -->
+          <div class="space-y-2.5 pt-3 border-t border-[var(--border)]">
+            <!-- Widget 1: Today Focus Ring -->
+            <div id="sb-focus-card" class="rounded-lg border p-2.5 flex items-center gap-2.5">
+              <div class="relative w-9 h-9 shrink-0 flex items-center justify-center">
+                <svg class="w-9 h-9 -rotate-90" viewBox="0 0 36 36">
+                  <circle cx="18" cy="18" r="14" stroke="currentColor" stroke-opacity="0.16" stroke-width="4" fill="none"/>
+                  <circle id="sb-ring" cx="18" cy="18" r="14" stroke="#e66194" stroke-width="4" stroke-linecap="round" fill="none" stroke-dasharray="88" stroke-dashoffset="22"/>
+                </svg>
+                <span class="absolute text-[10px]">🔥</span>
+              </div>
+              <div class="min-w-0 text-[11px]">
+                <div class="font-semibold">今日专注环</div>
+                <div class="text-[var(--muted-foreground)] font-mono">活跃 181 分钟</div>
+                <div class="text-[var(--muted-foreground)] font-mono">快捷键 28/186</div>
+              </div>
+            </div>
+
+            <!-- Widget 2: Streak & Live Stats -->
+            <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)]/70 p-2.5 space-y-1.5 text-[11px]">
+              <div class="flex items-center justify-between">
+                <span class="text-[var(--muted-foreground)]">工作日连胜</span>
+                <span class="font-bold font-mono text-amber-500">🔥 10 天</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-[var(--muted-foreground)]">今日实时</span>
+                <span class="font-mono font-medium">7,596 键</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-[var(--muted-foreground)]">操场跑圈</span>
+                <span class="font-mono font-medium">1.4 圈</span>
+              </div>
+            </div>
+
+            <!-- Widget 3: Weekly Shortcut Tip -->
+            <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)]/70 p-2.5 space-y-1 text-[11px]">
+              <div class="text-[10px] font-semibold text-[var(--muted-foreground)]">💡 本周推荐新快捷键</div>
+              <div class="flex items-center justify-between gap-1">
+                <span id="sb-tip-key" class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px]">⌥⌫</span>
+                <span class="truncate font-medium">删除前一个词</span>
+              </div>
+            </div>
+
+            <div class="text-[10px] text-[var(--muted-foreground)] text-center pt-0.5">仅统计运行且已授权的时段</div>
+          </div>
+        </aside>
+
+        <!-- ==================== RIGHT MAIN WORKSPACE ==================== -->
+        <div class="flex-1 flex flex-col">
+          <!-- Top Bar -->
+          <div class="flex items-center justify-between px-5 py-3 border-b border-[var(--border)] bg-[var(--sidebar)]">
+            <div class="flex items-center gap-2.5">
+              <span id="page-title" class="text-sm font-bold">使用节奏</span>
+              <span class="text-xs text-[var(--muted-foreground)]">12月3日</span>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>统计中
+              </span>
+              <span id="theme-pill" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] font-medium">🎨 樱花物语</span>
+              <button onclick="showTab('share')" id="top-share-btn" class="px-3 py-1 rounded-md text-white font-medium">生成分享卡</button>
+            </div>
+          </div>
+
+          <!-- Content Area -->
+          <div id="workspace-bg" class="flex-1 p-5 space-y-4">
+
+            <!-- ==================== TAB 1: RHYTHM (ZERO WHITESPACE + 3 NEW MODULES) ==================== -->
+            <div id="tab-rhythm" class="space-y-3.5">
+              <div class="flex items-center justify-between">
+                <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
+                  <span id="rhythm-seg" class="px-3 py-1 rounded text-white font-medium">今日时间轴</span>
+                  <span class="px-3 py-1 text-[var(--muted-foreground)]">本周节奏</span>
+                </div>
+                <span class="text-xs text-[var(--muted-foreground)]">北京时间 · 有按键或光标移动的分钟计为活跃</span>
+              </div>
+
+              <!-- 24h Rhythm Bar Card -->
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold text-sm">12月3日 · 24 小时使用节奏</span>
+                  <div class="flex items-center gap-3">
+                    <span id="lg-key">⌨️ 按键</span>
+                    <span id="lg-mouse">🖱️ 光标</span>
+                  </div>
+                </div>
+                <div id="rhythm-24h" class="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-1 items-end h-20 pt-2"></div>
+                <div class="flex justify-between text-[10px] font-mono text-[var(--muted-foreground)]">
+                  <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
+                </div>
+                <div id="rhythm-insight-bar" class="px-3 py-2 rounded-lg text-xs flex items-center gap-2">
+                  <span>〰️</span>
+                  <span><strong>今天的操作分布较均匀</strong> · 活动较多的 15 分钟也只占对应每日总量的不到 20%</span>
+                </div>
+              </div>
+
+              <!-- Middle 2-Column: Slot Detail + History Comparison -->
+              <div class="grid grid-cols-12 gap-3.5">
+                <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold">🕒 时段明细</span>
+                    <span id="selected-slot-label" class="px-2.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-xs font-mono">09:30–09:45</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div id="slot-key-box" class="rounded-lg p-3">
+                      <div id="slot-presses" class="text-xl font-bold font-mono">1,318 次</div>
+                      <div class="text-xs text-[var(--muted-foreground)]">该时段按键</div>
+                    </div>
+                    <div id="slot-mouse-box" class="rounded-lg p-3">
+                      <div id="slot-meters" class="text-xl font-bold font-mono">约 44.9 米</div>
+                      <div class="text-xs text-[var(--muted-foreground)]">该时段光标</div>
+                    </div>
+                  </div>
+                  <div id="slot-meta" class="text-xs text-[var(--muted-foreground)] font-mono">该 15 分钟内活跃 15 分钟 · 今日每活跃分钟平均：41.9 次 · 3.1 米</div>
+                </div>
+
+                <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                  <div class="text-sm font-semibold">📈 同期历史比较</div>
+                  <div id="compare-box" class="rounded-lg p-3 space-y-1 text-xs font-mono">
+                    <div class="font-semibold">每活跃分钟 · 截至 15:15</div>
+                    <div>按键 41.7 次 · 同期通常 35.17 次（快 19%）</div>
+                    <div>光标移动 3.51 米 · 同期通常 4.3 米（慢 18%）</div>
+                    <div class="text-[var(--muted-foreground)]">参考 8 个可比记录日 · 本次比较包含 176 个活跃分钟</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- NEW MODULE 1: 4 Time-of-Day Energy Distribution -->
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-semibold">⚡ 全天四大时段能量分布</span>
+                  <span class="text-xs text-[var(--muted-foreground)]">上午火力全开（占全天 79%）</span>
+                </div>
+                <div class="grid grid-cols-4 gap-2.5 text-xs">
+                  <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] space-y-1">
+                    <div class="flex justify-between"><span class="font-semibold">🌅 上午</span><span class="font-mono text-[var(--muted-foreground)]">06–12点</span></div>
+                    <div class="font-mono font-bold text-sm">6,012 键 · 79%</div>
+                    <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="period-bar h-full rounded-full" style="width:79%"></div></div>
+                    <div class="text-[11px] text-[var(--muted-foreground)] font-mono">活跃 124 分钟 · 398 米</div>
+                  </div>
+                  <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] space-y-1">
+                    <div class="flex justify-between"><span class="font-semibold">☀️ 午间</span><span class="font-mono text-[var(--muted-foreground)]">12–14点</span></div>
+                    <div class="font-mono font-bold text-sm text-[var(--muted-foreground)]">0 键 · 0%</div>
+                    <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="period-bar h-full rounded-full" style="width:0%"></div></div>
+                    <div class="text-[11px] text-[var(--muted-foreground)] font-mono">规律午休</div>
+                  </div>
+                  <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] space-y-1">
+                    <div class="flex justify-between"><span class="font-semibold">🌤️ 下午</span><span class="font-mono text-[var(--muted-foreground)]">14–18点</span></div>
+                    <div class="font-mono font-bold text-sm">1,584 键 · 21%</div>
+                    <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="period-bar h-full rounded-full" style="width:21%"></div></div>
+                    <div class="text-[11px] text-[var(--muted-foreground)] font-mono">活跃 57 分钟 · 170 米</div>
+                  </div>
+                  <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] space-y-1">
+                    <div class="flex justify-between"><span class="font-semibold">🌙 晚间</span><span class="font-mono text-[var(--muted-foreground)]">18–24点</span></div>
+                    <div class="font-mono font-bold text-sm text-[var(--muted-foreground)]">0 键 · 0%</div>
+                    <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="period-bar h-full rounded-full" style="width:0%"></div></div>
+                    <div class="text-[11px] text-[var(--muted-foreground)] font-mono">暂未进入晚间时段</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- NEW MODULE 2 & 3: Top 3 Sprint Bursts + Continuous Flow Blocks -->
+              <div class="grid grid-cols-12 gap-3.5">
+                <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold">🚀 今日高能冲刺 Top 3</span>
+                    <span class="text-[11px] text-[var(--muted-foreground)]">点击定位到时段明细</span>
+                  </div>
+                  <div class="space-y-1.5 text-xs">
+                    <button onclick="pickSlot('09:30–09:45', '1,318 次', '约 44.9 米', 15)" class="w-full p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex items-center justify-between hover:opacity-85">
+                      <span><strong class="text-amber-500 mr-1.5">#1</strong><span class="font-mono font-semibold">09:30–09:45</span></span>
+                      <span class="font-mono">1,318 键 · <strong>88 键/分</strong></span>
+                    </button>
+                    <button onclick="pickSlot('10:00–10:15', '1,092 次', '约 52.3 米', 15)" class="w-full p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex items-center justify-between hover:opacity-85">
+                      <span><strong class="text-slate-400 mr-1.5">#2</strong><span class="font-mono font-semibold">10:00–10:15</span></span>
+                      <span class="font-mono">1,092 键 · <strong>73 键/分</strong></span>
+                    </button>
+                    <button onclick="pickSlot('14:15–14:30', '890 次', '约 61.2 米', 14)" class="w-full p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex items-center justify-between hover:opacity-85">
+                      <span><strong class="text-amber-700 mr-1.5">#3</strong><span class="font-mono font-semibold">14:15–14:30</span></span>
+                      <span class="font-mono">890 键 · <strong>64 键/分</strong></span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold">🌊 连续专注波段（Flow Blocks）</span>
+                    <span class="text-[11px] font-mono text-[var(--muted-foreground)]">最长 2.2 小时</span>
+                  </div>
+                  <div class="space-y-1.5 text-xs">
+                    <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex items-center justify-between">
+                      <span class="font-mono font-semibold">09:00 – 11:15</span>
+                      <span class="font-mono text-[var(--muted-foreground)]">连续 9 个时段 · 5,840 键</span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)] flex items-center justify-between">
+                      <span class="font-mono font-semibold">14:00 – 15:30</span>
+                      <span class="font-mono text-[var(--muted-foreground)]">连续 6 个时段 · 1,584 键</span>
+                    </div>
+                    <div class="text-[11px] text-[var(--muted-foreground)] pt-0.5">共形成 2 段连续心流输出，午间 12:00–14:00 完全休息。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== TAB 2: PERSONAL REPORT (BALANCED 2-COLUMN) ==================== -->
+            <div id="tab-report" class="hidden space-y-3.5">
+              <div class="flex items-center justify-between text-xs">
+                <div class="flex items-center gap-3">
+                  <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5">
+                    <span id="rep-seg" class="px-3 py-1 rounded text-white font-medium">周报</span>
+                    <span class="px-3 py-1 text-[var(--muted-foreground)]">月报</span>
+                  </div>
+                  <span class="font-semibold font-mono text-sm">‹ 11月30日–12月6日 ›</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <label class="flex items-center gap-1.5"><input type="checkbox" checked /> 长图包含生物钟</label>
+                  <button class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">保存长图</button>
+                  <button id="rep-copy-btn" class="px-3 py-1.5 rounded-lg text-white font-medium">复制长图</button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-12 gap-4 items-start">
+                <!-- Left 7 cols -->
+                <div class="col-span-7 space-y-3.5">
+                  <div class="grid grid-cols-3 gap-3">
+                    <div class="kpi-rep rounded-xl border p-3.5">
+                      <div class="text-xs text-[var(--muted-foreground)]">总按键</div>
+                      <div class="text-xl font-bold font-mono mt-1">41,790 次</div>
+                      <div class="text-xs text-[var(--muted-foreground)] mt-0.5">环比 -9%</div>
+                    </div>
+                    <div class="kpi-rep rounded-xl border p-3.5">
+                      <div class="text-xs text-[var(--muted-foreground)]">光标里程</div>
+                      <div class="text-xl font-bold font-mono mt-1">约 4,819 米</div>
+                      <div class="text-xs text-[var(--muted-foreground)] mt-0.5">约 12.0 圈操场</div>
+                    </div>
+                    <div class="kpi-rep rounded-xl border p-3.5">
+                      <div class="text-xs text-[var(--muted-foreground)]">活跃时长</div>
+                      <div class="text-xl font-bold font-mono mt-1">20.6 小时</div>
+                      <div class="text-xs text-[var(--muted-foreground)] mt-0.5">有效活跃率 78%</div>
+                    </div>
+                  </div>
+
+                  <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <span class="text-sm font-semibold">🕒 数字生物钟画像</span>
+                      <div class="flex gap-1.5 text-[11px]">
+                        <span class="persona-pill px-2 py-0.5 rounded-full font-medium">规律午休派</span>
+                        <span class="persona-pill px-2 py-0.5 rounded-full font-medium">上午火力全开</span>
+                      </div>
+                    </div>
+                    <div id="rep-clock" class="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-1 items-end h-14"></div>
+                    <div class="text-xs text-[var(--muted-foreground)]">全天最密集输出时段在 10:00–11:00。</div>
+                  </div>
+
+                  <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                    <div class="flex items-center justify-between text-xs">
+                      <span class="text-sm font-semibold">⌨️ 周期键盘热力图汇总</span>
+                      <span class="text-[var(--muted-foreground)] font-mono">累计 41,790 键</span>
+                    </div>
+                    <div id="rep-kb" class="space-y-1"></div>
+                  </div>
+                </div>
+
+                <!-- Right 5 cols (Now balanced all the way to the bottom!) -->
+                <div class="col-span-5 space-y-3.5">
+                  <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2 text-xs">
+                    <div class="text-sm font-semibold mb-1">✨ 本期高光与趣味洞察</div>
+                    <div class="p-2 rounded-lg bg-[var(--background)] flex justify-between"><span class="text-[var(--muted-foreground)]">🔥 最拼的一天</span><span class="font-mono font-semibold">12月1日 · 14,278 键</span></div>
+                    <div class="p-2 rounded-lg bg-[var(--background)] flex justify-between"><span class="text-[var(--muted-foreground)]">🍃 最轻松的一天</span><span class="font-mono font-semibold">12月3日 · 7,596 键</span></div>
+                    <div class="p-2 rounded-lg bg-[var(--background)] flex justify-between"><span class="text-[var(--muted-foreground)]">💪 累计做功</span><span class="font-mono font-semibold">约 2.1 吨</span></div>
+                    <div class="p-2 rounded-lg bg-[var(--background)] flex justify-between"><span class="text-[var(--muted-foreground)]">↩️ 退格悔改率</span><span class="font-mono font-semibold">11.1% · 写了又改</span></div>
+                  </div>
+
+                  <!-- NEW RIGHT-BOTTOM CARD 1: Daily Trend inside Period -->
+                  <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5 text-xs">
+                    <div class="flex items-center justify-between">
+                      <span class="text-sm font-semibold">📊 本期每日趋势</span>
+                      <span class="text-[var(--muted-foreground)]">周一 – 周日</span>
+                    </div>
+                    <div id="rep-daily-bars" class="grid grid-cols-7 gap-2 items-end h-16 pt-1"></div>
+                  </div>
+
+                  <!-- NEW RIGHT-BOTTOM CARD 2: Period Top 5 Keys + Newly Unlocked -->
+                  <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5 text-xs">
+                    <div class="text-sm font-semibold">🏅 本期常用键 Top 5</div>
+                    <div id="rep-top5" class="space-y-1.5"></div>
+                    <div class="pt-2 border-t border-[var(--card-border)]">
+                      <div class="text-[11px] text-[var(--muted-foreground)] mb-1.5">本期新点亮快捷键</div>
+                      <div class="flex flex-wrap gap-1.5">
+                        <span class="sc-chip px-2 py-0.5 rounded font-mono font-semibold">⌘Y 快速查看</span>
+                        <span class="sc-chip px-2 py-0.5 rounded font-mono font-semibold">⇧⌘G 上一项</span>
+                        <span class="sc-chip px-2 py-0.5 rounded font-mono font-semibold">⌥⌘I 检查器</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== TAB 3: THEME-SYNCED SHARE CARDS ==================== -->
+            <div id="tab-share" class="hidden space-y-4">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-sm font-semibold">分享卡三模板 · 实时跟随「当前主题配色」</h2>
+                  <p class="text-xs text-[var(--muted-foreground)]">切换右上角 5 套主题，下方三张导出卡片（经典海报 / 收工小票 / 键盘热力图）同步变色！</p>
+                </div>
+                <span class="text-xs px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--card)]">勾选可控字段保持不变</span>
+              </div>
+
+              <div class="grid grid-cols-3 gap-4 items-start">
+                <!-- Share Template 1: Classic Poster -->
+                <div id="share-classic" class="rounded-xl p-5 text-center space-y-3 border shadow-md">
+                  <div class="text-xs font-semibold opacity-75">经典海报 · 跟随主题</div>
+                  <div class="text-lg font-bold">今日最忙的键</div>
+                  <div class="inline-flex items-center gap-2">
+                    <span class="share-sparkle">✦</span>
+                    <span id="share-keycap" class="px-5 py-2 rounded-xl bg-white/90 text-slate-900 text-2xl font-bold shadow">退格</span>
+                    <span class="share-sparkle">✦</span>
+                  </div>
+                  <div class="text-2xl font-bold font-mono">886 次</div>
+                  <div id="share-classic-pill" class="inline-block px-3 py-1 rounded-full text-xs font-semibold">今日黑马键：I（648 次）</div>
+                  <div class="text-xs opacity-75 pt-1">12月3日 · 你今天最常按的是哪颗键？</div>
+                </div>
+
+                <!-- Share Template 2: Receipt -->
+                <div class="rounded-lg p-5 space-y-2.5 bg-[#fbf8f1] text-slate-800 border border-dashed border-slate-400/50 shadow-md text-xs">
+                  <div class="text-center space-y-1">
+                    <div id="receipt-stamp" class="inline-block px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-widest text-white">KEYMOUSERANK</div>
+                    <div class="text-base font-bold">今日收工小票</div>
+                    <div class="text-[11px] text-slate-500 font-mono">12月3日 · NO. 20261203</div>
+                  </div>
+                  <div class="border-t border-dashed border-slate-300 my-2"></div>
+                  <div class="flex justify-between"><span class="text-slate-500">总按键次数</span><span class="font-mono font-semibold">7,596 次</span></div>
+                  <div class="flex justify-between"><span class="text-slate-500">光标移动里程</span><span class="font-mono font-semibold">约 580 米</span></div>
+                  <div class="flex justify-between"><span class="text-slate-500">操场换算</span><span class="font-mono font-semibold">约 1.5 圈</span></div>
+                  <div class="border-t border-dashed border-slate-300 my-2"></div>
+                  <div class="flex justify-between"><span class="text-slate-500">今日黑马键</span><span id="receipt-horse" class="font-mono font-bold">I × 648</span></div>
+                  <div class="flex justify-between"><span class="text-slate-500">反悔指数</span><span class="font-mono font-semibold">11.7% · 写了又改</span></div>
+                  <div class="flex justify-between"><span class="text-slate-500">剪贴板</span><span class="font-mono font-semibold">⌘C : ⌘V = 1.5 : 1</span></div>
+                  <div class="border-t border-dashed border-slate-300 my-2"></div>
+                  <div class="flex justify-between text-[10px] font-mono text-slate-400"><span>THANK YOU</span><span>THEME SYNCED</span></div>
+                </div>
+
+                <!-- Share Template 3: Heatmap Card -->
+                <div id="share-heatmap-card" class="rounded-xl p-4 space-y-3 text-white shadow-md border border-white/10">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <div class="text-sm font-bold">今日键盘热力图</div>
+                      <div class="text-[11px] opacity-75">12月3日</div>
+                    </div>
+                    <div class="text-right font-mono">
+                      <div class="text-xs font-bold">7,596 键</div>
+                      <div class="text-[10px] opacity-75">约 580 米</div>
+                    </div>
+                  </div>
+                  <div id="share-hm-kb" class="space-y-1"></div>
+                  <div class="text-[11px] opacity-80">✨ 黑马键（除退格/空格）：I · 648 次</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== TAB 4: SETTINGS (WITH PAUSE TRACKING MOVED HERE) ==================== -->
+            <div id="tab-settings" class="hidden space-y-4">
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 text-xs text-[var(--muted-foreground)]">
+                上方「外观与主题」色卡保持不变；左侧边栏底部的「暂停统计」按钮已正式迁移至下方「统计」卡片顶部（菜单栏 Popover 仍保留快捷暂停）。
+              </div>
+              <div class="grid grid-cols-12 gap-4 items-start">
+                <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3 text-xs">
+                  <div class="text-sm font-semibold">⌨️ 统计</div>
+                  <!-- Moved Pause Tracking Control -->
+                  <div id="settings-tracking-box" class="p-3 rounded-lg border flex items-center justify-between">
+                    <div class="space-y-0.5">
+                      <div class="font-semibold flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>当前状态：统计中
+                      </div>
+                      <div class="text-[11px] text-[var(--muted-foreground)]">仅统计应用运行且已授权的时段</div>
+                    </div>
+                    <button id="settings-pause-btn" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] font-medium">⏸ 暂停统计</button>
+                  </div>
+                  <label class="flex items-center justify-between"><span>登录后启动</span><input type="checkbox" checked /></label>
+                  <label class="flex items-center justify-between"><span>统计快捷键（已收录 186 个组合）</span><input type="checkbox" checked /></label>
+                  <div class="flex items-center justify-between"><span>标签工种主题</span><span class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)]">研发、测试 ▾</span></div>
+                  <button class="px-3 py-1.5 rounded-lg border border-[var(--border)]">清除本机历史…</button>
+                </div>
+
+                <div class="col-span-6 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3 text-xs">
+                  <div class="text-sm font-semibold">🔒 隐私与数据口径</div>
+                  <p class="text-[var(--muted-foreground)]">• 跨应用输入事件仅在内存即时计数，永不落盘或上传原始按键内容、逐次时间、前台应用或坐标轨迹。</p>
+                  <p class="text-[var(--muted-foreground)]">• 菜单栏图标气泡保留快捷「暂停 / 恢复」开关，方便随时临时暂停。</p>
+                  <p class="text-[var(--muted-foreground)]">• 统计日期统一按北京时间零点切分。</p>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const themes = {
+      ocean:  { name:'深海极客', primary:'#2e70f0', secondary:'#1ab3a8', highlight:'#f0703d', bgLight:'#dbeafe', bgDark:'#14213d' },
+      cyber:  { name:'赛博霓虹', primary:'#8f4df5', secondary:'#14c2e0', highlight:'#f53d9e', bgLight:'#ede9fe', bgDark:'#1d1433' },
+      matcha: { name:'森系抹茶', primary:'#29a370', secondary:'#70bd57', highlight:'#db8f33', bgLight:'#dcfce7', bgDark:'#132920' },
+      amber:  { name:'暖阳琥珀', primary:'#e67a24', secondary:'#ebb32e', highlight:'#e0424d', bgLight:'#ffedd5', bgDark:'#2b1c12' },
+      sakura: { name:'樱花物语', primary:'#e66194', secondary:'#9470eb', highlight:'#f58f5c', bgLight:'#fce7f3', bgDark:'#291522' }
+    };
+    let currentTheme = 'sakura';
+
+    const kbRows = [
+      [{l:'esc',w:1.4},{l:'F1',w:1},{l:'F2',w:1},{l:'F3',w:1},{l:'F4',w:1},{l:'F5',w:1},{l:'F6',w:1},{l:'F7',w:1},{l:'F8',w:1},{l:'F9',w:1},{l:'F10',w:1},{l:'F11',w:1},{l:'F12',w:1},{l:'⌦',w:1.1}],
+      [{l:'`',w:1},{l:'1',w:1},{l:'2',w:1},{l:'3',w:1},{l:'4',w:1},{l:'5',w:1},{l:'6',w:1},{l:'7',w:1},{l:'8',w:1},{l:'9',w:1},{l:'0',w:1},{l:'-',w:1},{l:'=',w:1},{l:'⌫',w:1.5,h:0.95}],
+      [{l:'⇥',w:1.5},{l:'Q',w:1,h:0.4},{l:'W',w:1,h:0.3},{l:'E',w:1,h:0.7},{l:'R',w:1,h:0.5},{l:'T',w:1,h:0.4},{l:'Y',w:1,h:0.5},{l:'U',w:1,h:0.65},{l:'I',w:1,h:0.85},{l:'O',w:1,h:0.6},{l:'P',w:1,h:0.3},{l:'[',w:1},{l:']',w:1},{l:'\\',w:1}],
+      [{l:'⇪',w:1.75},{l:'A',w:1,h:0.75},{l:'S',w:1,h:0.5},{l:'D',w:1,h:0.55},{l:'F',w:1,h:0.3},{l:'G',w:1,h:0.6},{l:'H',w:1,h:0.58},{l:'J',w:1,h:0.35},{l:'K',w:1,h:0.3},{l:'L',w:1,h:0.4},{l:';',w:1},{l:"'",w:1},{l:'⏎',w:1.75,h:0.55}],
+      [{l:'⇧',w:2.25,h:0.7},{l:'Z',w:1,h:0.4},{l:'X',w:1,h:0.3},{l:'C',w:1,h:0.55},{l:'V',w:1,h:0.35},{l:'B',w:1,h:0.3},{l:'N',w:1,h:0.8},{l:'M',w:1,h:0.45},{l:',',w:1,h:0.3},{l:'.',w:1,h:0.3},{l:'/',w:1},{l:'⇧',w:2.25,h:0.7}],
+      [{l:'Fn',w:1},{l:'⌃',w:1},{l:'⌥',w:1.1},{l:'⌘',w:1.3,h:0.5},{l:'空格',w:4.9,h:0.9},{l:'⌘',w:1.3,h:0.5},{l:'⌥',w:1.1},{l:'←',w:0.7},{l:'↑',w:0.7},{l:'↓',w:0.7},{l:'→',w:0.7}]
+    ];
+
+    function pickSlot(label, presses, meters, min) {
+      document.getElementById('selected-slot-label').textContent = label;
+      document.getElementById('slot-presses').textContent = presses;
+      document.getElementById('slot-meters').textContent = meters;
+      document.getElementById('slot-meta').textContent = `该 15 分钟内活跃 ${min} 分钟 · 今日每活跃分钟平均：41.9 次 · 3.1 米`;
+    }
+
+    function renderMiniKb(id, t) {
+      const el = document.getElementById(id);
+      el.innerHTML = '';
+      kbRows.forEach((row, rIdx) => {
+        const div = document.createElement('div');
+        div.className = 'flex gap-0.5';
+        row.forEach(k => {
+          const h = k.h || 0;
+          const cell = document.createElement('div');
+          cell.style.flex = `${k.w} 1 0%`;
+          cell.className = `${rIdx === 0 ? 'h-3 text-[8px]' : 'h-4 text-[9px]'} rounded-sm flex items-center justify-center font-medium`;
+          if (h === 0) { cell.style.background = 'rgba(255,255,255,0.08)'; }
+          else if (h < 0.45) { cell.style.background = t.primary + '77'; }
+          else if (h < 0.78) { cell.style.background = t.secondary + 'cc'; cell.style.color = '#fff'; }
+          else { cell.style.background = t.highlight; cell.style.color = '#fff'; }
+          cell.textContent = k.l;
+          div.appendChild(cell);
+        });
+        el.appendChild(div);
+      });
+    }
+
+    function setTheme(name) {
+      currentTheme = name;
+      const t = themes[name];
+      document.querySelectorAll('.theme-btn').forEach(b => {
+        const active = b.dataset.theme === name;
+        b.style.background = active ? t.primary : 'transparent';
+        b.style.color = active ? '#fff' : 'var(--muted-foreground)';
+      });
+      document.getElementById('theme-pill').textContent = '🎨 ' + t.name;
+      document.getElementById('top-share-btn').style.background = t.primary;
+      document.getElementById('sb-ring').setAttribute('stroke', t.primary);
+      document.getElementById('sb-focus-card').style.background = t.primary + '16';
+      document.getElementById('sb-focus-card').style.borderColor = t.primary + '38';
+      document.getElementById('sb-tip-key').style.background = t.primary + '22';
+      document.getElementById('sb-tip-key').style.color = t.primary;
+      document.getElementById('workspace-bg').style.background = `radial-gradient(circle at top left, ${t.primary}1a, transparent 45%), radial-gradient(circle at bottom right, ${t.secondary}16, transparent 45%)`;
+
+      // Rhythm page theme sync
+      document.getElementById('rhythm-seg').style.background = t.primary;
+      document.getElementById('lg-key').style.color = t.primary;
+      document.getElementById('lg-mouse').style.color = t.secondary;
+      document.getElementById('rhythm-insight-bar').style.background = t.primary + '16';
+      document.getElementById('slot-key-box').style.background = t.primary + '1e';
+      document.getElementById('slot-mouse-box').style.background = t.secondary + '1e';
+      document.getElementById('compare-box').style.background = t.primary + '14';
+      document.querySelectorAll('.period-bar').forEach(el => { el.style.background = t.primary; });
+
+      // 24h bars
+      const rData = [0,0,0,0,0,0,0,0, 12, 85, 95, 42, 0, 0, 48, 22, 0, 0, 0, 0, 0, 0, 0, 0];
+      const rEl = document.getElementById('rhythm-24h');
+      rEl.innerHTML = rData.map((v, i) => `
+        <div class="flex flex-col gap-0.5 items-center h-full justify-end">
+          <div class="w-full rounded-sm" style="height:${v > 0 ? Math.max(8, v * 0.34) : 3}px;background:${v > 0 ? t.primary : 'rgba(128,128,128,0.16)'}"></div>
+          <div class="w-full rounded-sm" style="height:${v > 0 ? Math.max(6, v * 0.28) : 3}px;background:${v > 0 ? t.secondary : 'rgba(128,128,128,0.16)'}"></div>
+        </div>
+      `).join('');
+
+      // Report theme sync
+      document.getElementById('rep-seg').style.background = t.primary;
+      document.getElementById('rep-copy-btn').style.background = t.primary;
+      document.querySelectorAll('.kpi-rep').forEach((el, idx) => {
+        const col = [t.primary, t.secondary, t.highlight][idx];
+        el.style.background = `linear-gradient(135deg, ${col}26, ${col}0a)`;
+        el.style.borderColor = col + '40';
+      });
+      document.querySelectorAll('.persona-pill').forEach(el => {
+        el.style.background = t.secondary + '26';
+        el.style.color = t.secondary;
+      });
+      document.querySelectorAll('.sc-chip').forEach(el => {
+        el.style.background = t.primary + '22';
+        el.style.color = t.primary;
+      });
+      const cData = [0,0,0,0,0,0,0,0, 10, 68, 95, 34, 0, 0, 62, 54, 48, 42, 24, 38, 22, 0, 0, 0];
+      document.getElementById('rep-clock').innerHTML = cData.map((v, i) => `
+        <div class="w-full rounded-sm" style="height:${v > 0 ? Math.max(6, v * 0.52) : 4}px;background:${v === 0 ? 'rgba(128,128,128,0.14)' : i === 10 ? t.primary : t.secondary}"></div>
+      `).join('');
+      const wDays = [['一',10778],['二',14278],['三',9138],['四',7596],['五',0],['六',0],['日',0]];
+      document.getElementById('rep-daily-bars').innerHTML = wDays.map(([d, v], idx) => `
+        <div class="flex flex-col items-center gap-1 h-full justify-end">
+          <div class="w-full rounded-sm" style="height:${v > 0 ? Math.max(8, (v / 14278) * 44) : 3}px;background:${v === 0 ? 'rgba(128,128,128,0.16)' : idx === 1 ? t.primary : t.secondary}"></div>
+          <span class="text-[10px] text-[var(--muted-foreground)]">${d}</span>
+        </div>
+      `).join('');
+      const top5 = [['退格',4900],['空格',4120],['I',3480],['N',2510],['A',2290]];
+      document.getElementById('rep-top5').innerHTML = top5.map(([k, v], i) => `
+        <div class="flex items-center gap-2">
+          <span class="w-10 px-1.5 py-0.5 rounded bg-[var(--background)] font-medium text-center">${k}</span>
+          <div class="flex-1 h-1.5 rounded-full bg-[var(--background)] overflow-hidden">
+            <div class="h-full rounded-full" style="width:${v/4900*100}%;background:${i===0 ? t.primary : t.secondary}"></div>
+          </div>
+          <span class="font-mono text-[11px] w-12 text-right">${v.toLocaleString()}</span>
+        </div>
+      `).join('');
+      renderMiniKb('rep-kb', t);
+
+      // Share Cards theme sync
+      const scClassic = document.getElementById('share-classic');
+      scClassic.style.background = `linear-gradient(155deg, ${t.bgLight}, #ffffff)`;
+      scClassic.style.color = '#1e293b';
+      scClassic.style.borderColor = t.primary + '55';
+      document.querySelectorAll('.share-sparkle').forEach(el => { el.style.color = t.primary; });
+      document.getElementById('share-keycap').style.border = `2px solid ${t.primary}66`;
+      document.getElementById('share-classic-pill').style.background = t.primary + '22';
+      document.getElementById('share-classic-pill').style.color = t.primary;
+      document.getElementById('receipt-stamp').style.background = t.primary;
+      document.getElementById('receipt-horse').style.color = t.primary;
+      document.getElementById('share-heatmap-card').style.background = t.bgDark;
+      renderMiniKb('share-hm-kb', t);
+
+      // Settings tracking card theme sync
+      document.getElementById('settings-tracking-box').style.background = t.primary + '14';
+      document.getElementById('settings-tracking-box').style.borderColor = t.primary + '38';
+
+      // Refresh active sidebar nav color
+      const visible = ['rhythm','report','share','settings'].find(p => !document.getElementById('tab-' + p).classList.contains('hidden')) || 'rhythm';
+      showTab(visible);
+    }
+
+    function showTab(name) {
+      ['rhythm','report','share','settings'].forEach(p => {
+        document.getElementById('tab-' + p).classList.toggle('hidden', p !== name);
+      });
+      const titles = { rhythm:'使用节奏', report:'个人报告', share:'主题联动分享卡预览', settings:'设置' };
+      document.getElementById('page-title').textContent = titles[name];
+      const t = themes[currentTheme];
+      document.querySelectorAll('.nav-btn').forEach(b => {
+        const active = b.id === 'nav-' + name;
+        b.style.background = active ? t.primary : 'transparent';
+        b.style.color = active ? '#fff' : 'var(--muted-foreground)';
+        b.style.fontWeight = active ? '600' : '400';
+      });
+    }
+
+    setTheme('sakura');
+    showTab('rhythm');
+  </script>
+</body>
+</html>

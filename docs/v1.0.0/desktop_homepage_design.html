@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>键鼠趣味榜 · macOS 桌面端首页设计稿</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-5 m-0">
+  <div class="max-w-[1100px] mx-auto space-y-4">
+    <!-- Prototype View Switcher -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-base font-semibold">键鼠趣味榜 · 原生 macOS 桌面端设计稿</h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">基于你 12 月 3 日的真实数据渲染；支持切换「宽屏主窗口」与「菜单栏速览气泡」，键盘热力图可悬停交互。</p>
+      </div>
+      <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
+        <button id="btn-desktop" onclick="switchMode('desktop')" class="px-3 py-1.5 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition">桌面主窗口 (1060×680)</button>
+        <button id="btn-popover" onclick="switchMode('popover')" class="px-3 py-1.5 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">菜单栏速览气泡 (320×340)</button>
+      </div>
+    </div>
+
+    <!-- MODE 1: DESKTOP MAIN WINDOW -->
+    <div id="view-desktop" class="rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xl overflow-hidden">
+      <!-- macOS Window Titlebar / Unified Toolbar -->
+      <div class="flex items-center justify-between px-4 py-2.5 border-b border-[var(--border)] bg-[var(--sidebar)]">
+        <div class="flex items-center gap-3">
+          <div class="flex items-center gap-1.5" aria-hidden="true">
+            <span class="w-3 h-3 rounded-full bg-rose-500/90 inline-block"></span>
+            <span class="w-3 h-3 rounded-full bg-amber-400/90 inline-block"></span>
+            <span class="w-3 h-3 rounded-full bg-emerald-500/90 inline-block"></span>
+          </div>
+          <span class="text-xs font-semibold ml-2">键鼠趣味榜</span>
+          <span class="text-xs text-[var(--muted-foreground)]">/ 今日概览</span>
+        </div>
+        <div class="flex items-center gap-2.5 text-xs">
+          <span class="text-[var(--muted-foreground)]">12月3日 · 周四</span>
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>统计中
+          </span>
+          <button class="px-3 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90 transition">
+            生成分享卡
+          </button>
+        </div>
+      </div>
+
+      <!-- NavigationSplitView: Sidebar + Wide Detail -->
+      <div class="flex min-h-[610px]">
+        <!-- Left Sidebar -->
+        <aside class="w-[196px] shrink-0 border-r border-[var(--border)] bg-[var(--sidebar)] p-3 flex flex-col justify-between">
+          <div class="space-y-4 text-xs">
+            <div>
+              <div class="px-2.5 mb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">个人统计</div>
+              <nav class="space-y-0.5">
+                <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[var(--primary)]/15 text-[var(--primary)] font-semibold">
+                  <span>⌨️</span><span>今日概览</span>
+                </div>
+                <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)] cursor-pointer">
+                  <span>📈</span><span>使用节奏</span>
+                </div>
+                <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)] cursor-pointer">
+                  <span>🗓️</span><span>历史趋势</span>
+                </div>
+                <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)] cursor-pointer">
+                  <span>📊</span><span>个人报告</span>
+                </div>
+                <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)] cursor-pointer">
+                  <span>🏆</span><span>图鉴成就</span>
+                </div>
+              </nav>
+            </div>
+
+            <div>
+              <div class="px-2.5 mb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">社交挑战</div>
+              <nav class="space-y-0.5">
+                <div class="flex items-center justify-between px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)] cursor-pointer">
+                  <span class="flex items-center gap-2"><span>👥</span><span>好友榜</span></span>
+                </div>
+              </nav>
+            </div>
+
+            <div>
+              <div class="px-2.5 mb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">系统</div>
+              <nav class="space-y-0.5">
+                <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)] cursor-pointer">
+                  <span>⚙️</span><span>设置</span>
+                </div>
+              </nav>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-[var(--border)] space-y-2 text-xs">
+            <button class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:opacity-90 transition">
+              <span>⏸</span><span>暂停统计</span>
+            </button>
+            <div class="text-[11px] text-[var(--muted-foreground)] text-center">仅统计运行且授权时段</div>
+          </div>
+        </aside>
+
+        <!-- Right Wide Dashboard Content -->
+        <main class="flex-1 p-5 space-y-4 bg-[var(--background)]">
+          <!-- Row 1: 4-Column KPI Cards -->
+          <div class="grid grid-cols-4 gap-3">
+            <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>按键次数</span>
+                <span class="text-[var(--primary)]">⌨️</span>
+              </div>
+              <div class="text-2xl font-bold font-mono tabular-nums mt-1">6,235</div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-1">约 312 公斤按压做功</div>
+            </div>
+
+            <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>光标移动</span>
+                <span class="text-teal-500">🖱️</span>
+              </div>
+              <div class="text-2xl font-bold font-mono tabular-nums mt-1">约 513 米</div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-1">约 1.3 圈标准操场</div>
+            </div>
+
+            <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>鼠标点击</span>
+                <span class="text-[var(--muted-foreground)]">👆</span>
+              </div>
+              <div class="text-2xl font-bold font-mono tabular-nums mt-1">1,805 <span class="text-xs font-normal text-[var(--muted-foreground)]">次</span></div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-1 font-mono tabular-nums">左 1,788 · 右 17</div>
+            </div>
+
+            <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>今日黑马键</span>
+                <span class="text-amber-500">✨</span>
+              </div>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-bold text-lg font-mono">I</span>
+                <span class="text-lg font-bold font-mono tabular-nums">559 次</span>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-1">退格悔改率 12.4% · 写了又改</div>
+            </div>
+          </div>
+
+          <!-- Row 2: 2-Column Bento Grid -->
+          <div class="grid grid-cols-12 gap-4 items-start">
+            <!-- Left Main Column (7 cols): Keyboard Heatmap + Rhythm Discovery -->
+            <div class="col-span-7 space-y-4">
+              <!-- Keyboard Heatmap Card -->
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <h2 class="text-sm font-semibold">今日键盘热力图</h2>
+                    <p id="heatmap-status" class="text-xs text-[var(--muted-foreground)] mt-0.5">悬停任意键帽查看今日按压次数与占比</p>
+                  </div>
+                  <div class="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
+                    <span>冷</span>
+                    <span class="w-2.5 h-2.5 rounded-sm bg-[var(--border)]"></span>
+                    <span class="w-2.5 h-2.5 rounded-sm bg-blue-500/40"></span>
+                    <span class="w-2.5 h-2.5 rounded-sm bg-teal-500/70"></span>
+                    <span class="w-2.5 h-2.5 rounded-sm bg-orange-500/90"></span>
+                    <span>热</span>
+                  </div>
+                </div>
+                <div id="keyboard-grid" class="space-y-1.5 select-none"></div>
+              </div>
+
+              <!-- Rhythm & Discovery Card -->
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-semibold">今日节奏与发现</h2>
+                    <span class="px-2 py-0.5 rounded-full text-xs bg-teal-500/15 text-teal-500 font-medium">按键节奏比平时同期快 39%</span>
+                  </div>
+                  <button class="text-xs text-[var(--primary)] hover:underline">查看完整时间轴 →</button>
+                </div>
+                <!-- 24h Rhythm Bars -->
+                <div id="rhythm-bars" class="grid grid-cols-24 gap-1 items-end h-14 pt-2"></div>
+                <div class="flex justify-between text-[11px] font-mono text-[var(--muted-foreground)]">
+                  <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
+                </div>
+                <div class="flex items-center justify-between pt-2 border-t border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
+                  <span>最忙 15 分钟：<strong class="text-[var(--foreground)] font-mono">09:30–09:45 · 1,318 键（约 88 键/分）</strong></span>
+                  <span>活跃 127 分钟</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Secondary Column (5 cols): Top Keys + Shortcuts + Tags -->
+            <div class="col-span-5 space-y-4">
+              <!-- Top Keys Card -->
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-sm font-semibold">常用按键 Top 8</h2>
+                  <span class="text-xs text-[var(--muted-foreground)]">排除修饰键后黑马为 I</span>
+                </div>
+                <div id="top-keys" class="space-y-1.5 text-xs"></div>
+              </div>
+
+              <!-- Shortcuts & Fun Insights Card -->
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-sm font-semibold">今日快捷键与趣味</h2>
+                  <span class="text-xs text-[var(--muted-foreground)] font-mono">⌘C : ⌘V = 2.2 : 1</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                  <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <span class="font-mono font-semibold">⌘C <span class="font-normal text-[var(--muted-foreground)]">复制</span></span>
+                    <span class="font-mono tabular-nums">39 次</span>
+                  </div>
+                  <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <span class="font-mono font-semibold">⌘V <span class="font-normal text-[var(--muted-foreground)]">粘贴</span></span>
+                    <span class="font-mono tabular-nums">18 次</span>
+                  </div>
+                  <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <span class="font-mono font-semibold">⌘S <span class="font-normal text-[var(--muted-foreground)]">保存</span></span>
+                    <span class="font-mono tabular-nums">7 次</span>
+                  </div>
+                  <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <span class="font-mono font-semibold">⌘Z <span class="font-normal text-[var(--muted-foreground)]">撤销</span></span>
+                    <span class="font-mono tabular-nums">4 次</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Day Tags & Habits Card -->
+              <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-2">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-sm font-semibold">今日特色 & 长期习惯</h2>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--background)] border border-[var(--card-border)] text-[var(--muted-foreground)]">研发、测试</span>
+                </div>
+                <p class="text-xs text-[var(--muted-foreground)]">今日已记录 167 分钟，全天特色观察中。</p>
+                <div class="flex flex-wrap gap-1.5 pt-1">
+                  <span class="px-2.5 py-1 rounded-md text-xs bg-[var(--primary)]/12 text-[var(--primary)] font-medium">长期习惯 · 退格修订派</span>
+                  <span class="px-2.5 py-1 rounded-md text-xs bg-[var(--primary)]/12 text-[var(--primary)] font-medium">长期习惯 · 复制粘贴搭档</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- MODE 2: COMPACT MENUBAR POPOVER -->
+    <div id="view-popover" class="hidden py-6 flex flex-col items-center gap-3">
+      <div class="text-xs text-[var(--muted-foreground)]">点击顶部系统菜单栏 ⌨️ 图标时弹出（轻量速览，不再堆砌全部功能）</div>
+      <div class="w-[320px] rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xl p-4 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-bold">今日速览</div>
+            <div class="text-xs text-[var(--muted-foreground)]">12月3日 · 统计中</div>
+          </div>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-xs font-medium">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>活跃
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="rounded-lg bg-[var(--background)] border border-[var(--card-border)] p-2.5">
+            <div class="text-xs text-[var(--muted-foreground)]">按键次数</div>
+            <div class="text-lg font-bold font-mono tabular-nums mt-0.5">6,235</div>
+          </div>
+          <div class="rounded-lg bg-[var(--background)] border border-[var(--card-border)] p-2.5">
+            <div class="text-xs text-[var(--muted-foreground)]">光标移动</div>
+            <div class="text-lg font-bold font-mono tabular-nums mt-0.5">约 513 米</div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--card-border)] font-mono tabular-nums">
+          <span>左键 1,788 次</span>
+          <span class="text-[var(--border)]">|</span>
+          <span>右键 17 次</span>
+        </div>
+        <div class="space-y-1 text-xs">
+          <div class="text-[var(--muted-foreground)] mb-1">Top 3 常用键</div>
+          <div class="flex justify-between font-mono"><span>1. 退格</span><span>773 次</span></div>
+          <div class="flex justify-between font-mono"><span>2. 空格</span><span>658 次</span></div>
+          <div class="flex justify-between font-mono"><span>3. I（黑马）</span><span>559 次</span></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <button onclick="switchMode('desktop')" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-90">打开主窗口</button>
+          <button class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs font-medium hover:opacity-90">生成分享卡</button>
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
+          <button class="hover:text-[var(--foreground)]">⏸ 暂停统计</button>
+          <button class="hover:text-[var(--foreground)]">⏻ 退出</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const keyCounts = {
+      '退格': 773, '空格': 658, 'I': 559, 'N': 404, 'A': 374, 'E': 343, 'U': 313, 'G': 272,
+      'H': 247, 'O': 228, '⇧ Shift': 380, '⌘ Command': 160, '回车': 142, 'C': 190, 'D': 155,
+      'S': 148, 'T': 132, 'R': 118, 'L': 112, 'Y': 124, 'M': 98, 'W': 86, 'B': 72, 'Z': 68,
+      'K': 64, 'J': 82, 'X': 54, 'V': 52, 'P': 48, 'F': 46, 'Q': 32, 'Tab': 42, 'Esc': 24,
+      '1': 45, '2': 38, '3': 30, ',': 62, '.': 58, '/': 34
+    };
+    const totalPresses = 6235;
+    const logMax = Math.log1p(773);
+
+    const rows = [
+      [{l:'esc',k:'Esc',w:1.4},{l:'F1',k:'F1',w:1},{l:'F2',k:'F2',w:1},{l:'F3',k:'F3',w:1},{l:'F4',k:'F4',w:1},{l:'F5',k:'F5',w:1},{l:'F6',k:'F6',w:1},{l:'F7',k:'F7',w:1},{l:'F8',k:'F8',w:1},{l:'F9',k:'F9',w:1},{l:'F10',k:'F10',w:1},{l:'F11',k:'F11',w:1},{l:'F12',k:'F12',w:1},{l:'⌦',k:'向前删除',w:1.1}],
+      [{l:'`',k:'反引号',w:1},{l:'1',k:'1',w:1},{l:'2',k:'2',w:1},{l:'3',k:'3',w:1},{l:'4',k:'4',w:1},{l:'5',k:'5',w:1},{l:'6',k:'6',w:1},{l:'7',k:'7',w:1},{l:'8',k:'8',w:1},{l:'9',k:'9',w:1},{l:'0',k:'0',w:1},{l:'-',k:'-',w:1},{l:'=',k:'=',w:1},{l:'⌫',k:'退格',w:1.5}],
+      [{l:'⇥',k:'Tab',w:1.5},{l:'Q',k:'Q',w:1},{l:'W',k:'W',w:1},{l:'E',k:'E',w:1},{l:'R',k:'R',w:1},{l:'T',k:'T',w:1},{l:'Y',k:'Y',w:1},{l:'U',k:'U',w:1},{l:'I',k:'I',w:1},{l:'O',k:'O',w:1},{l:'P',k:'P',w:1},{l:'[',k:'[',w:1},{l:']',k:']',w:1},{l:'\\',k:'反斜杠',w:1}],
+      [{l:'⇪',k:'Caps Lock',w:1.75},{l:'A',k:'A',w:1},{l:'S',k:'S',w:1},{l:'D',k:'D',w:1},{l:'F',k:'F',w:1},{l:'G',k:'G',w:1},{l:'H',k:'H',w:1},{l:'J',k:'J',w:1},{l:'K',k:'K',w:1},{l:'L',k:'L',w:1},{l:';',k:';',w:1},{l:"'",k:"'",w:1},{l:'⏎',k:'回车',w:1.75}],
+      [{l:'⇧',k:'⇧ Shift',w:2.25},{l:'Z',k:'Z',w:1},{l:'X',k:'X',w:1},{l:'C',k:'C',w:1},{l:'V',k:'V',w:1},{l:'B',k:'B',w:1},{l:'N',k:'N',w:1},{l:'M',k:'M',w:1},{l:',',k:',',w:1},{l:'.',k:'.',w:1},{l:'/',k:'/',w:1},{l:'⇧',k:'⇧ Shift',w:2.25}],
+      [{l:'⌃',k:'⌃ Control',w:1.2},{l:'⌥',k:'⌥ Option',w:1.2},{l:'⌘',k:'⌘ Command',w:1.4},{l:'空格',k:'空格',w:5.5},{l:'⌘',k:'⌘ Command',w:1.4},{l:'⌥',k:'⌥ Option',w:1.0},{l:'←',k:'← 左',w:0.7},{l:'↑',k:'↑ 上',w:0.7},{l:'↓',k:'↓ 下',w:0.7},{l:'→',k:'→ 右',w:0.7}]
+    ];
+
+    function heatBg(intensity) {
+      if (intensity <= 0) return 'rgba(128,128,128,0.10)';
+      if (intensity < 0.45) return `rgba(38, 94, 224, ${0.18 + intensity * 0.65})`;
+      if (intensity < 0.78) return `rgba(20, 184, 166, ${0.52 + (intensity - 0.45) * 0.9})`;
+      return `rgba(235, 92, 56, ${0.75 + (intensity - 0.78) * 0.9})`;
+    }
+
+    const kbEl = document.getElementById('keyboard-grid');
+    const statusEl = document.getElementById('heatmap-status');
+    rows.forEach((row, rIdx) => {
+      const rowDiv = document.createElement('div');
+      rowDiv.className = 'flex gap-1';
+      row.forEach(key => {
+        const count = keyCounts[key.k] || 0;
+        const intensity = count > 0 ? Math.log1p(count) / logMax : 0;
+        const btn = document.createElement('div');
+        btn.style.flex = `${key.w} 1 0%`;
+        btn.style.background = heatBg(intensity);
+        btn.className = `${rIdx === 0 ? 'h-5 text-[10px]' : 'h-7 text-[11px]'} rounded flex items-center justify-center font-medium border border-[var(--border)]/60 cursor-default transition hover:scale-105 ${intensity >= 0.6 ? 'text-white font-semibold' : ''}`;
+        btn.textContent = key.l;
+        btn.addEventListener('mouseenter', () => {
+          const share = ((count / totalPresses) * 100).toFixed(1);
+          statusEl.textContent = `${key.k} · 今日 ${count.toLocaleString()} 次（占 ${share}%）`;
+        });
+        btn.addEventListener('mouseleave', () => {
+          statusEl.textContent = '悬停任意键帽查看今日按压次数与占比';
+        });
+        rowDiv.appendChild(btn);
+      });
+      kbEl.appendChild(rowDiv);
+    });
+
+    // Rhythm bars (24h)
+    const rhythmData = [0,0,0,0,0,0,0,0, 12, 85, 95, 42, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const rhythmEl = document.getElementById('rhythm-bars');
+    rhythmData.forEach((v, hr) => {
+      const bar = document.createElement('div');
+      bar.className = 'w-full rounded-sm transition';
+      bar.style.height = v > 0 ? `${Math.max(12, v * 0.52)}px` : '4px';
+      bar.style.background = v > 0 ? (hr === 10 ? 'var(--primary)' : 'rgba(20,184,166,0.75)') : 'rgba(128,128,128,0.16)';
+      bar.title = `${String(hr).padStart(2,'0')}:00`;
+      rhythmEl.appendChild(bar);
+    });
+
+    // Top 8 keys
+    const top8 = [['退格',773],['空格',658],['I',559],['N',404],['A',374],['E',343],['U',313],['G',272]];
+    const topEl = document.getElementById('top-keys');
+    top8.forEach(([name, count], idx) => {
+      const pct = (count / 773) * 100;
+      const row = document.createElement('div');
+      row.className = 'flex items-center gap-2';
+      row.innerHTML = `
+        <span class="w-4 text-right text-[var(--muted-foreground)] font-mono">${idx + 1}</span>
+        <span class="w-12 px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--card-border)] font-medium truncate">${name}</span>
+        <div class="flex-1 h-1.5 rounded-full bg-[var(--primary)]/15 overflow-hidden">
+          <div class="h-full rounded-full bg-[var(--primary)]" style="width:${pct}%;opacity:${idx===0?1:0.65}"></div>
+        </div>
+        <span class="w-14 text-right font-mono tabular-nums">${count} 次</span>
+      `;
+      topEl.appendChild(row);
+    });
+
+    function switchMode(mode) {
+      const isDesktop = mode === 'desktop';
+      document.getElementById('view-desktop').classList.toggle('hidden', !isDesktop);
+      document.getElementById('view-popover').classList.toggle('hidden', isDesktop);
+      document.getElementById('btn-desktop').className = isDesktop
+        ? 'px-3 py-1.5 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition'
+        : 'px-3 py-1.5 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition';
+      document.getElementById('btn-popover').className = !isDesktop
+        ? 'px-3 py-1.5 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition'
+        : 'px-3 py-1.5 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition';
+    }
+  </script>
+</body>
+</html>
