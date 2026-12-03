@@ -1,0 +1,1825 @@
+import AppKit
+import Darwin
+import ServiceManagement
+import SwiftUI
+
+private let revealTodayNotification = Notification.Name("com.opc.keymouserank.revealToday")
+
+@main
+enum KeyMouseRank {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        do {
+            guard let lock = try acquireInstanceLock() else {
+                DistributedNotificationCenter.default().postNotificationName(
+                    revealTodayNotification, object: nil, userInfo: nil, deliverImmediately: true
+                )
+                return
+            }
+            defer { Darwin.close(lock) }
+            let controller = AppController()
+            app.delegate = controller
+            withExtendedLifetime(controller) { app.run() }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法启动键鼠趣味榜"
+            alert.informativeText = "无法访问本机统计目录。请检查目录权限后重新打开。"
+            app.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+
+    private static func acquireInstanceLock() throws -> Int32? {
+        let folder = URL.applicationSupportDirectory.appending(path: "KeyMouseRank", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let lock = Darwin.open(folder.appending(path: "instance.lock").path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard lock >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        if flock(lock, LOCK_EX | LOCK_NB) == 0 { return lock }
+        let failure = errno
+        Darwin.close(lock)
+        if failure == EWOULDBLOCK { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+    }
+}
+
+enum MainTab: String, CaseIterable, Identifiable {
+    case today = "今日概览"
+    case rhythm = "使用节奏"
+    case history = "历史趋势"
+    case report = "个人报告"
+    case atlas = "图鉴成就"
+    case friends = "好友榜"
+    case settings = "设置"
+
+    var id: Self { self }
+
+    var symbol: String {
+        switch self {
+        case .today: return "keyboard"
+        case .rhythm: return "waveform"
+        case .history: return "calendar"
+        case .report: return "chart.bar.doc.horizontal"
+        case .atlas: return "trophy"
+        case .friends: return "person.2"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+@MainActor
+final class MainWorkspaceModel: ObservableObject {
+    @Published var selectedTab: MainTab = .today
+    @Published var showsShareSheet = false
+}
+
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate {
+    enum Screen: String {
+        case welcome = "键鼠趣味榜"
+        case today = "今日概览"
+        case example = "今日概览 · 示例"
+        case rhythm = "使用节奏"
+        case history = "历史趋势"
+        case report = "个人报告"
+        case atlas = "图鉴成就"
+        case friends = "好友榜"
+        case settings = "设置"
+        case share = "分享预览"
+    }
+
+    let activity = ActivityStore()
+    lazy var friends = FriendsStore(activity: activity)
+    let workspace = MainWorkspaceModel()
+    let theme = ThemeStore()
+    private var mainWindow: NSWindow?
+    private var auxiliaryWindows: [Screen: NSWindow] = [:]
+    private var statusItem: NSStatusItem?
+    private let popover = NSPopover()
+    private var popoverContent: NSHostingController<MenuBarPopoverView>?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = friends
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "键鼠趣味榜")
+        status.button?.toolTip = "键鼠趣味榜"
+        status.button?.action = #selector(togglePopover)
+        status.button?.target = self
+        statusItem = status
+        popover.behavior = .transient
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(revealMainWindow),
+                                                            name: revealTodayNotification, object: nil)
+        if friends.incomingInvitation == nil,
+           !activity.onboardingFinished || CommandLine.arguments.contains("--show-today") {
+            revealMainWindow()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows || popover.isShown { revealMainWindow() }
+        return false
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if urls.contains(where: friends.acceptInvitation) { open(.friends) }
+    }
+
+    @objc private func revealMainWindow() {
+        open(activity.onboardingFinished ? .today : .welcome)
+    }
+
+    func completeOnboarding(requestPermission: Bool) {
+        activity.finishOnboarding()
+        close(.welcome)
+        close(.example)
+        open(.today)
+        if requestPermission { activity.requestPermission() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { activity.save() }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            let view = MenuBarPopoverView(activity: activity, theme: theme, controller: self)
+            if let popoverContent {
+                popoverContent.rootView = view
+            } else {
+                let content = NSHostingController(rootView: view)
+                popoverContent = content
+                popover.contentViewController = content
+            }
+            popover.contentSize = NSSize(width: MenuBarPopoverView.width, height: 368)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    func open(_ screen: Screen) {
+        popover.performClose(nil)
+        switch screen {
+        case .welcome, .example:
+            let window = auxiliaryWindows[screen] ?? makeAuxiliaryWindow(screen)
+            auxiliaryWindows[screen] = window
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        case .share:
+            showMainWindow()
+            workspace.showsShareSheet = true
+        case .today: showMainWindow(tab: .today)
+        case .rhythm: showMainWindow(tab: .rhythm)
+        case .history: showMainWindow(tab: .history)
+        case .report: showMainWindow(tab: .report)
+        case .atlas: showMainWindow(tab: .atlas)
+        case .friends: showMainWindow(tab: .friends)
+        case .settings: showMainWindow(tab: .settings)
+        }
+    }
+
+    func close(_ screen: Screen) {
+        guard let window = auxiliaryWindows.removeValue(forKey: screen) else { return }
+        window.close()
+    }
+
+    private func showMainWindow(tab: MainTab? = nil) {
+        if let tab { workspace.selectedTab = tab }
+        let window = mainWindow ?? makeMainWindow()
+        mainWindow = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeMainWindow() -> NSWindow {
+        let root = MainWorkspaceView(activity: activity, friends: friends, workspace: workspace,
+                                     theme: theme, controller: self)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: root))
+        window.title = "键鼠趣味榜"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.contentMinSize = NSSize(width: 880, height: 600)
+        let visible = (statusItem?.button?.window?.screen ?? NSScreen.main)?.visibleFrame.size
+        let width = min(1_100, (visible?.width ?? 1_100) - 40)
+        let height = min(730, (visible?.height ?? 770) - 40)
+        window.setContentSize(NSSize(width: max(880, width), height: max(600, height)))
+        window.isReleasedWhenClosed = false
+        window.center()
+        return window
+    }
+
+    private func makeAuxiliaryWindow(_ screen: Screen) -> NSWindow {
+        let content: AnyView
+        switch screen {
+        case .welcome:
+            content = AnyView(
+                WelcomeView(controller: self)
+                    .tint(theme.current.primary)
+                    .preferredColorScheme(theme.appearance.colorScheme)
+            )
+        case .example:
+            content = AnyView(
+                ZStack {
+                    ThemeAmbientBackground(theme: theme.current)
+                    TodayDashboardView(activity: activity, theme: theme, controller: self, example: true)
+                }
+                .tint(theme.current.primary)
+                .preferredColorScheme(theme.appearance.colorScheme)
+                .frame(width: 920, height: 680)
+            )
+        default:
+            content = AnyView(EmptyView())
+        }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        window.title = screen.rawValue
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        return window
+    }
+}
+
+extension Color {
+    static let rankBlue = Color(red: 0.15, green: 0.37, blue: 0.88)
+}
+
+// MARK: - Compact Menu Bar Popover
+
+struct MenuBarPopoverView: View {
+    static let width: CGFloat = 320
+
+    @ObservedObject var activity: ActivityStore
+    @ObservedObject var theme: ThemeStore
+    let controller: AppController
+
+    var body: some View {
+        let stats = activity.current
+        let fun = FunMetrics(activity: stats, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+        let statusColor: Color = activity.status == .active ? .green : .orange
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("今日速览").font(.headline)
+                    Text(RankDay.label(activity.today)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
+                    Text(activity.status.rawValue).font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(statusColor.opacity(0.14), in: Capsule())
+            }
+
+            HStack(spacing: 8) {
+                ActivityMetricCard(value: stats.presses.formatted(), title: "按键次数",
+                                   symbol: "keyboard", accent: theme.current.primary)
+                ActivityMetricCard(value: CursorDistance.formatted(meters: stats.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)),
+                                   title: "光标移动", symbol: "cursorarrow", accent: theme.current.secondary)
+            }
+
+            MouseClickCountsRow(counts: stats.mouseClicks)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("常用按键 Top 3").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if let horse = fun.darkHorseKey {
+                        Text("黑马：\(horse.name)").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                if stats.topKeys.isEmpty {
+                    Text("暂无按键数据").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    KeyFrequencyRows(keys: Array(stats.topKeys.prefix(3)), accentColor: theme.current.primary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button { controller.open(.today) } label: {
+                    Label("打开主窗口", systemImage: "macwindow")
+                        .font(.callout.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(TodayButtonStyle(prominent: true, accent: theme.current.primary))
+
+                Button { controller.open(.share) } label: {
+                    Label("分享卡", systemImage: "square.and.arrow.up")
+                        .font(.callout.weight(.medium))
+                        .frame(minHeight: 32)
+                        .padding(.horizontal, 10)
+                }
+                .buttonStyle(TodayButtonStyle(accent: theme.current.primary))
+                .disabled(!activity.canShareToday)
+            }
+
+            HStack(spacing: 6) {
+                quickTab("好友榜", symbol: "person.2", screen: .friends)
+                quickTab("历史", symbol: "calendar", screen: .history)
+                quickTab("报告", symbol: "chart.bar.doc.horizontal", screen: .report)
+                quickTab("设置", symbol: "gearshape", screen: .settings)
+            }
+
+            Divider()
+
+            HStack {
+                Button { activity.toggleTracking() } label: {
+                    Label(trackingAction, systemImage: activity.status == .active || activity.status == .unavailable ? "pause" : "play")
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                Spacer()
+                Button { NSApp.terminate(nil) } label: {
+                    Label("退出", systemImage: "power")
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(width: Self.width)
+        .tint(theme.current.primary)
+        .preferredColorScheme(theme.appearance.colorScheme)
+    }
+
+    private func quickTab(_ title: String, symbol: String, screen: AppController.Screen) -> some View {
+        Button { controller.open(screen) } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.caption)
+                Text(title).font(.caption2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(TodayButtonStyle(accent: theme.current.primary))
+    }
+
+    private var trackingAction: String {
+        switch activity.status {
+        case .active, .unavailable: return "暂停统计"
+        case .paused: return "恢复统计"
+        case .unauthorized: return "开启统计"
+        }
+    }
+}
+
+// MARK: - Single Desktop Main Window (NavigationSplitView)
+
+struct MainWorkspaceView: View {
+    @ObservedObject var activity: ActivityStore
+    @ObservedObject var friends: FriendsStore
+    @ObservedObject var workspace: MainWorkspaceModel
+    @ObservedObject var theme: ThemeStore
+    let controller: AppController
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            VStack(spacing: 0) {
+                topBar
+                Divider()
+                ZStack(alignment: .topLeading) {
+                    ThemeAmbientBackground(theme: theme.current)
+                    detailContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .tint(theme.current.primary)
+        .preferredColorScheme(theme.appearance.colorScheme)
+        .sheet(isPresented: $workspace.showsShareSheet) {
+            ShareView(day: activity.today, stats: activity.current,
+                      nickname: friends.membership?.nickname, rank: friends.todayPressRank,
+                      tags: activity.tags(for: activity.today).confirmed,
+                      estimatedMetersPerPoint: activity.estimatedMetersPerPoint,
+                      theme: theme.current,
+                      onClose: { workspace.showsShareSheet = false })
+            .tint(theme.current.primary)
+            .preferredColorScheme(theme.appearance.colorScheme)
+        }
+    }
+
+    private var sidebar: some View {
+        let activeMinutes = RhythmDay(activity.current.rhythm).total.activeMinutes
+        let unlockedCount = activity.unlockedShortcuts.count
+        let streak = WorkdayStreakStats.compute(days: activity.days, today: activity.today,
+                                                estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+        let fun = FunMetrics(activity: activity.current, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+        let recommendedShortcut = activity.weeklyRecommendedShortcut(unlocked: Set(activity.unlockedShortcuts.keys))
+
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    sidebarGroup("个人统计", tabs: [.today, .rhythm, .history, .report, .atlas])
+                    sidebarGroup("社交挑战", tabs: [.friends])
+                    sidebarGroup("系统", tabs: [.settings])
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+            }
+
+            VStack(spacing: 8) {
+                SidebarFocusCard(
+                    activeMinutes: activeMinutes,
+                    unlockedShortcuts: unlockedCount,
+                    totalShortcuts: ShortcutCatalog.count,
+                    theme: theme.current
+                )
+
+                SidebarLiveStatsCard(
+                    streak: streak,
+                    todayPresses: activity.current.presses,
+                    trackLapsText: fun.trackLapsText ?? "0 圈",
+                    theme: theme.current
+                )
+
+                if let shortcut = recommendedShortcut {
+                    SidebarShortcutTipCard(
+                        shortcut: shortcut,
+                        theme: theme.current
+                    ) {
+                        workspace.selectedTab = .atlas
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+
+            Divider()
+
+            Text("仅统计运行且已授权的时段")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+        }
+        .navigationSplitViewColumnWidth(min: 192, ideal: 210, max: 240)
+    }
+
+    private func sidebarGroup(_ title: String, tabs: [MainTab]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 2)
+
+            ForEach(tabs) { tab in
+                SidebarTabButton(
+                    tab: tab,
+                    selected: workspace.selectedTab == tab,
+                    accent: theme.current.primary
+                ) {
+                    workspace.selectedTab = tab
+                }
+            }
+        }
+    }
+
+    private var topBar: some View {
+        let statusColor: Color = activity.status == .active ? .green : .orange
+        return HStack(spacing: 12) {
+            Text(workspace.selectedTab.rawValue)
+                .font(.title3.bold())
+            Text(RankDay.label(activity.today))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer()
+            HStack(spacing: 6) {
+                Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
+                Text(activity.status.rawValue).font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(statusColor.opacity(0.14), in: Capsule())
+
+            themeMenu
+
+            Button { workspace.showsShareSheet = true } label: {
+                Label("生成分享卡", systemImage: "square.and.arrow.up")
+                    .font(.callout.weight(.medium))
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!activity.canShareToday)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private var themeMenu: some View {
+        Menu {
+            ForEach(AppTheme.allCases) { item in
+                Button {
+                    theme.current = item
+                } label: {
+                    if theme.current == item {
+                        Label(item.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(item.rawValue)
+                    }
+                }
+            }
+            Divider()
+            ForEach(AppAppearance.allCases) { mode in
+                Button {
+                    theme.appearance = mode
+                } label: {
+                    if theme.appearance == mode {
+                        Label("外观：\(mode.rawValue)", systemImage: "checkmark")
+                    } else {
+                        Text("外观：\(mode.rawValue)")
+                    }
+                }
+            }
+        } label: {
+            Label(theme.current.rawValue, systemImage: "paintpalette.fill")
+                .font(.callout)
+        }
+        .fixedSize()
+        .help("切换主题配色与浅深外观")
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch workspace.selectedTab {
+        case .today:
+            TodayDashboardView(activity: activity, theme: theme, controller: controller)
+        case .rhythm:
+            RhythmView(activity: activity, theme: theme.current)
+        case .history:
+            HistoryView(activity: activity, controller: controller, theme: theme.current)
+        case .report:
+            PersonalReportView(activity: activity, theme: theme.current)
+        case .atlas:
+            AtlasView(activity: activity, theme: theme.current)
+        case .friends:
+            FriendsView(activity: activity, friends: friends, controller: controller, theme: theme.current, appearance: theme.appearance)
+        case .settings:
+            SettingsView(activity: activity, friends: friends, health: activity.health, theme: theme)
+        }
+    }
+}
+
+private struct SidebarFocusCard: View {
+    let activeMinutes: Int
+    let unlockedShortcuts: Int
+    let totalShortcuts: Int
+    let theme: AppTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let targetMinutes = 240.0
+        let progress = min(1.0, Double(activeMinutes) / targetMinutes)
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .stroke(theme.primary.opacity(0.18), lineWidth: 5)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        AngularGradient(colors: [theme.primary, theme.secondary, theme.primary], center: .center),
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: "flame.fill")
+                    .font(.caption2)
+                    .foregroundStyle(theme.highlight)
+            }
+            .frame(width: 36, height: 36)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("今日专注环")
+                    .font(.caption.weight(.semibold))
+                Text("活跃 \(activeMinutes) 分钟")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text("快捷键 \(unlockedShortcuts)/\(totalShortcuts)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(theme.cardGradient(accent: theme.primary, colorScheme: colorScheme),
+                    in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(theme.primary.opacity(0.20))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct SidebarTabButton: View {
+    let tab: MainTab
+    let selected: Bool
+    let accent: Color
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: tab.symbol)
+                    .font(.callout.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .white : accent)
+                    .frame(width: 18)
+                Text(tab.rawValue)
+                    .font(.callout.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .white : .primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? accent : (hovered ? accent.opacity(0.10) : .clear))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+private struct SidebarLiveStatsCard: View {
+    let streak: WorkdayStreakStats
+    let todayPresses: Int
+    let trackLapsText: String
+    let theme: AppTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.caption)
+                    .foregroundStyle(theme.primary)
+                Text("工作日连胜 \(streak.currentStreak) 天")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+
+            Divider().opacity(0.6)
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("今日按键")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(todayPresses.formatted())
+                        .font(.caption.weight(.bold).monospacedDigit())
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("操场跑圈")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(trackLapsText)
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(10)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.55 : 0.72),
+                    in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct SidebarShortcutTipCard: View {
+    let shortcut: Shortcut
+    let theme: AppTheme
+    let openAtlas: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: openAtlas) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.highlight)
+                    Text("本周推荐新快捷键")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 6) {
+                    Text(shortcut.keys)
+                        .font(.caption.bold().monospaced())
+                        .foregroundStyle(theme.primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(theme.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                    Text(shortcut.title)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background((hovered ? theme.primary.opacity(0.10) : Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.55 : 0.72)),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(hovered ? theme.primary.opacity(0.32) : Color.primary.opacity(0.08))
+                    .allowsHitTesting(false)
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+// MARK: - Wide Desktop Homepage Dashboard
+
+struct TodayDashboardView: View {
+    @ObservedObject var activity: ActivityStore
+    @ObservedObject var theme: ThemeStore
+    let controller: AppController
+    var example = false
+    @AppStorage("dismissedWeeklyReportWeek") private var dismissedWeeklyReportWeek = ""
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var stats: DailyActivity {
+        guard example else { return activity.current }
+        return DailyActivity(
+            presses: 7_286, distance: 182_640,
+            keys: ["退格": 842, "空格": 669, "I": 580, "A": 510, "回车": 425,
+                   "E": 396, "N": 352, "S": 208, "G": 145, "R": 96],
+            shortcuts: [ShortcutCatalog.copyID: 39, ShortcutCatalog.pasteID: 18, ShortcutCatalog.saveID: 7, ShortcutCatalog.undoID: 4],
+            mouseClicks: MouseClicks(left: 1_788, right: 17)
+        )
+    }
+
+    private var currentWeekKey: String {
+        RhythmDay.week(containing: RankDay.date(activity.today) ?? .now).first ?? activity.today
+    }
+
+    private var shouldShowMondayReportBanner: Bool {
+        guard let date = RankDay.date(activity.today) else { return false }
+        let weekday = RankDay.calendar.component(.weekday, from: date)
+        return weekday == 2 && activity.hasLastWeekReport && dismissedWeeklyReportWeek != currentWeekKey
+    }
+
+    var body: some View {
+        let stats = stats
+        let meters = stats.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+        let fun = FunMetrics(activity: stats, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+        let tags = example
+            ? DayTagEngine.evaluate(TagDay(date: activity.today, activity: stats), history: [], theme: .general, live: true)
+            : activity.tags(for: activity.today)
+        let shortcutReport = ShortcutReport(stats.shortcuts)
+        let activeTheme = theme.current
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if example {
+                    Text("以下为示例数据。关闭窗口后点击「开启统计」即可开始记录本机键鼠。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+
+                if !example, let warning = activity.storageWarning {
+                    Text(warning).font(.callout).foregroundStyle(.orange)
+                }
+
+                if !example, let healthNotice = activity.health.activeBanner {
+                    HStack(spacing: 10) {
+                        Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                        Text(healthNotice).font(.callout)
+                        Spacer()
+                        Button("知道了") { activity.health.dismissBanner() }.buttonStyle(.link)
+                    }
+                    .padding(10)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                }
+
+                if !example, shouldShowMondayReportBanner {
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc.text.image").foregroundStyle(activeTheme.primary)
+                        Text("上周个人键鼠周报已生成，包含数字生物钟与键盘热力图。").font(.callout)
+                        Spacer()
+                        Button("立即查看") {
+                            dismissedWeeklyReportWeek = currentWeekKey
+                            controller.open(.report)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button {
+                            dismissedWeeklyReportWeek = currentWeekKey
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(activeTheme.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                }
+
+                // Row 1: 4 Gradient Glass KPI Cards
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
+                    DashboardKPICard(
+                        title: "按键次数", value: stats.presses.formatted(),
+                        subtitle: fun.fingerWeightText ?? "今日累计敲击",
+                        symbol: "keyboard", watermark: "keyboard.fill",
+                        accent: activeTheme.primary, theme: activeTheme
+                    )
+                    DashboardKPICard(
+                        title: "光标移动", value: CursorDistance.formatted(meters: meters),
+                        subtitle: fun.trackLapsText ?? "按显示器物理尺寸换算",
+                        symbol: "cursorarrow", watermark: "cursorarrow.motionlines",
+                        accent: activeTheme.secondary, theme: activeTheme
+                    )
+                    DashboardKPICard(
+                        title: "鼠标点击",
+                        value: stats.mouseClicks.map { "\(($0.left + $0.right).formatted()) 次" } ?? "—",
+                        subtitle: stats.mouseClicks.map { "左 \($0.left.formatted()) · 右 \($0.right.formatted())" } ?? "暂无点击记录",
+                        symbol: "computermouse", watermark: "computermouse.fill",
+                        accent: activeTheme.tertiary, theme: activeTheme
+                    )
+                    DashboardKPICard(
+                        title: "今日黑马键",
+                        value: fun.darkHorseKey.map { "\($0.name) · \($0.count.formatted())" } ?? "—",
+                        subtitle: fun.backspaceSummary ?? "排除退格与空格后的高频键",
+                        symbol: "sparkles", watermark: "sparkles",
+                        accent: activeTheme.highlight, theme: activeTheme
+                    )
+                }
+
+                // Row 2: Balanced 2-Column Bento Grid
+                HStack(alignment: .top, spacing: 14) {
+                    // Left Wide Column
+                    VStack(alignment: .leading, spacing: 14) {
+                        dashboardCard {
+                            HStack {
+                                Label("今日键盘热力图", systemImage: "keyboard.badge.ellipsis").font(.headline)
+                                Spacer()
+                                if let burst = fun.peakBurst {
+                                    Text("最忙 15 分钟 · \(burst.summary)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            if stats.keys.isEmpty {
+                                Text("开始敲击键盘后，这里会实时点亮你的键帽热力分布。")
+                                    .font(.callout).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, minHeight: 150)
+                            } else {
+                                KeyboardHeatmapView(keys: stats.keys, theme: activeTheme)
+                            }
+                        }
+
+                        if !example {
+                            let rhythm = RhythmDay(stats.rhythm)
+                            let minutes = rhythm.total(before: RhythmDay.slot(at: .now)).activeMinutes
+                            let emptyReason = minutes < 30
+                                ? "观察中 · 已结束时段累计 \(minutes) 个活跃分钟，满 30 分钟后比较。"
+                                : tags.rhythm == nil ? "观察中 · 可比历史记录不足 5 天。" : "今天的节奏和平时接近。"
+                            dashboardCard {
+                                RhythmPreview(day: rhythm,
+                                              discovery: activity.settledKeyDiscovery ?? tags.rhythm?.discovery,
+                                              emptyReason: emptyReason,
+                                              embedded: true,
+                                              primaryColor: activeTheme.primary,
+                                              secondaryColor: activeTheme.secondary) {
+                                    controller.open(.rhythm)
+                                }
+                            }
+                        }
+
+                        HStack(alignment: .top, spacing: 12) {
+                            TrackProgressGraphicCard(meters: meters, theme: activeTheme)
+                            FunBadgesGraphicCard(fun: fun, theme: activeTheme)
+                        }
+
+                        dashboardCard {
+                            DayTagPanel(title: "今日特色 & 长期习惯", report: tags, theme: example ? .general : activity.tagTheme, accent: activeTheme.primary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    // Right Secondary Column
+                    VStack(alignment: .leading, spacing: 14) {
+                        dashboardCard {
+                            HStack {
+                                Label("常用按键 Top 10", systemImage: "list.number").font(.headline)
+                                Spacer()
+                                if let horse = fun.darkHorseKey {
+                                    Text("黑马 \(horse.name)")
+                                        .font(.caption.weight(.medium))
+                                        .padding(.horizontal, 7).padding(.vertical, 2)
+                                        .background(activeTheme.highlight.opacity(0.14), in: Capsule())
+                                        .foregroundStyle(activeTheme.highlight)
+                                }
+                            }
+                            if stats.topKeys.isEmpty {
+                                Text("暂无按键数据").font(.callout).foregroundStyle(.secondary)
+                            } else {
+                                KeyFrequencyRows(keys: stats.topKeys, totalPresses: stats.presses,
+                                                 accentColor: activeTheme.primary)
+                            }
+                        }
+
+                        ShortcutsAtlasCard(
+                            uses: shortcutReport.uses,
+                            countsShortcuts: example || activity.countsShortcuts,
+                            unlockedCount: example ? max(4, activity.unlockedShortcuts.count) : activity.unlockedShortcuts.count,
+                            totalCount: ShortcutCatalog.count,
+                            theme: activeTheme,
+                            openAtlas: { controller.open(.atlas) }
+                        )
+                    }
+                    .frame(width: 340)
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    private func dashboardCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.primary.opacity(0.08))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct DashboardKPICard: View {
+    let title: String
+    let value: String
+    let subtitle: String
+    let symbol: String
+    let watermark: String
+    let accent: Color
+    let theme: AppTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Image(systemName: watermark)
+                .font(.system(size: 46, weight: .semibold))
+                .foregroundStyle(accent.opacity(0.10))
+                .offset(x: 6, y: 10)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: symbol).font(.callout).foregroundStyle(accent)
+                }
+                Text(value)
+                    .font(.system(size: 22, weight: .bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(theme.cardGradient(accent: accent, colorScheme: colorScheme),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(accent.opacity(colorScheme == .dark ? 0.28 : 0.20))
+                .allowsHitTesting(false)
+        }
+        .clipped()
+    }
+}
+
+private struct TrackProgressGraphicCard: View {
+    let meters: Double
+    let theme: AppTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let laps = meters / 400.0
+        let currentLapProgress = meters > 0 ? (laps.truncatingRemainder(dividingBy: 1) == 0 ? 1.0 : laps.truncatingRemainder(dividingBy: 1)) : 0
+        let remainingToNextLap = max(0, Int((400.0 * (1.0 - currentLapProgress)).rounded()))
+
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .stroke(theme.secondary.opacity(0.20), lineWidth: 6)
+                Circle()
+                    .trim(from: 0, to: currentLapProgress)
+                    .stroke(theme.secondary, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: "figure.run")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(theme.secondary)
+            }
+            .frame(width: 48, height: 48)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("操场跑圈进度")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("已跑 \(laps.formatted(.number.precision(.fractionLength(1)))) 圈")
+                    .font(.headline.monospacedDigit())
+                Text(meters == 0 ? "移动光标开始记圈" : "距下一圈还差 \(remainingToNextLap) 米")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Capsule()
+                    .fill(theme.secondary.opacity(0.18))
+                    .frame(height: 4)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geo in
+                            Capsule()
+                                .fill(theme.secondary)
+                                .frame(width: geo.size.width * currentLapProgress)
+                        }
+                    }
+                    .frame(height: 4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.primary.opacity(0.08))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct FunBadgesGraphicCard: View {
+    let fun: FunMetrics
+    let theme: AppTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let copyTotal = fun.copyCount + fun.pasteCount
+        let copyShare = copyTotal > 0 ? CGFloat(fun.copyCount) / CGFloat(copyTotal) : 0.5
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.uturn.backward.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(theme.highlight)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("退格悔改率").font(.caption2).foregroundStyle(.secondary)
+                    Text(fun.backspaceSummary ?? "敲击满 100 键显示")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .lineLimit(1)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "doc.on.doc.fill")
+                    .font(.callout)
+                    .foregroundStyle(theme.primary)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("⌘C \(fun.copyCount) : \(fun.pasteCount) ⌘V")
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                        Spacer()
+                        if let ratio = fun.copyPasteRatio {
+                            Text("\(ratio.formatted(.number.precision(.fractionLength(1))))x")
+                                .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    GeometryReader { geo in
+                        HStack(spacing: 2) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(theme.primary)
+                                .frame(width: max(4, (geo.size.width - 2) * copyShare))
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(theme.secondary)
+                        }
+                    }
+                    .frame(height: 5)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.primary.opacity(0.08))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct ShortcutsAtlasCard: View {
+    let uses: [ShortcutUse]
+    let countsShortcuts: Bool
+    let unlockedCount: Int
+    let totalCount: Int
+    let theme: AppTheme
+    let openAtlas: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("今日快捷键与图鉴", systemImage: "command").font(.headline)
+                Spacer()
+                Button("查看图鉴 →", action: openAtlas)
+                    .font(.caption)
+                    .buttonStyle(.link)
+            }
+
+            if uses.isEmpty {
+                Text(countsShortcuts ? "按下常用组合键后会在这里亮起。" : "可在设置中开启快捷键统计。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(Array(uses.prefix(4))) { use in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(use.shortcut.keys)
+                                    .font(.caption.bold().monospaced())
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(theme.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                                    .foregroundStyle(theme.primary)
+                                Spacer()
+                                Text("\(use.count.formatted()) 次")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(use.shortcut.title)
+                                .font(.caption)
+                                .lineLimit(1)
+                        }
+                        .padding(8)
+                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Apple 快捷键图鉴进度")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("已点亮 \(unlockedCount) / \(totalCount)")
+                        .font(.caption.weight(.medium).monospacedDigit())
+                }
+                ProgressView(value: Double(unlockedCount), total: Double(max(1, totalCount)))
+                    .tint(theme.primary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.primary.opacity(0.08))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+// MARK: - Shared Reusable Components
+
+struct ActivityMetricCard: View {
+    let value: String
+    let title: String
+    let symbol: String
+    let accent: Color
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                .foregroundStyle(colorScheme == .dark ? .primary : accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(value).font(.system(size: 20, weight: .bold)).monospacedDigit().lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                Text(title).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+        .padding(.horizontal, 10)
+        .background(accent.opacity(colorScheme == .dark ? 0.20 : 0.10), in: RoundedRectangle(cornerRadius: 11))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct MouseClickCountsRow: View {
+    let counts: MouseClicks?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "computermouse").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            count("左键", value: counts?.left)
+            Divider().frame(height: 14)
+            count("右键", value: counts?.right)
+        }
+        .font(.callout.monospacedDigit())
+        .frame(minHeight: 22)
+        .help(counts == nil ? "暂无点击记录" : "按下后直接松开计一次点击")
+    }
+
+    private func count(_ title: String, value: Int?) -> some View {
+        Text("\(title) \(value.map { "\($0.formatted()) 次" } ?? "—")")
+            .foregroundStyle(value == nil ? .secondary : .primary)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+struct WelcomeView: View {
+    let controller: AppController
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "keyboard")
+                .font(.system(size: 54, weight: .light)).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text("开启键鼠统计").font(.largeTitle.bold())
+            Text("按键、快捷键和光标距离在本机累计。\n请在系统设置中允许「输入监控」。")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Button("查看示例") { controller.open(.example) }.buttonStyle(.link)
+            HStack(spacing: 12) {
+                Button("暂时跳过") {
+                    controller.completeOnboarding(requestPermission: false)
+                }
+                Button("开启统计") {
+                    controller.completeOnboarding(requestPermission: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 6)
+        }
+        .padding(32)
+        .frame(width: 440, height: 300)
+    }
+}
+
+private struct TodayButtonStyle: ButtonStyle {
+    var selected = false
+    var prominent = false
+    var quiet = false
+    var accent: Color = .rankBlue
+
+    func makeBody(configuration: Configuration) -> some View {
+        Feedback(configuration: configuration, style: self)
+    }
+
+    private struct Feedback: View {
+        let configuration: Configuration
+        let style: TodayButtonStyle
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovered = false
+
+        var body: some View {
+            let emphasized = isEnabled && (hovered || configuration.isPressed)
+            let strength = configuration.isPressed ? 0.30 : style.selected ? 0.22 : 0.14
+            configuration.label
+                .foregroundStyle(style.prominent ? Color.white : style.selected || emphasized ? style.accent : .primary)
+                .background {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(style.prominent || style.selected || emphasized
+                              ? style.accent.opacity(style.prominent ? (emphasized ? 0.82 : 1) : strength)
+                              : Color.primary.opacity(style.quiet ? 0 : 0.065))
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+                .opacity(isEnabled ? 1 : 0.40)
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
+struct DayTagPanel: View {
+    let title: String
+    let report: DayTagReport
+    let theme: TagTheme
+    var showAll = false
+    var accent: Color = .rankBlue
+    @State private var expanded = false
+    @State private var showHabits = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 8)
+                Text(theme.rawValue).font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.065), in: Capsule())
+            }
+            if report.matches.isEmpty {
+                Text(report.emptyReason)
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach(showAll || expanded ? report.matches : Array(report.matches.prefix(1))) { tag in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Label(tag.title, systemImage: tag.confirmed ? "tag.fill" : "clock")
+                                .font(.callout.weight(.semibold))
+                            if !tag.confirmed {
+                                Text("观察中").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(tag.reason)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let observation = tag.observation {
+                            Text(observation)
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let reference = tag.reference {
+                            Text(reference).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+                }
+                if !showAll, report.matches.count > 1 {
+                    Button { expanded.toggle() } label: {
+                        Text(expanded ? "收起标签" : "查看其他标签")
+                            .font(.caption)
+                            .padding(.horizontal, 8).frame(minHeight: 24)
+                    }
+                    .buttonStyle(TodayButtonStyle(selected: expanded, accent: accent))
+                    .accessibilityAddTraits(expanded ? .isSelected : [])
+                }
+            }
+            if !report.habits.isEmpty {
+                DisclosureGroup(isExpanded: $showHabits) {
+                    ForEach(report.habits) { habit in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(habit.title).font(.callout.weight(.semibold))
+                            Text(habit.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 5)
+                    }
+                } label: {
+                    Text("长期习惯 · \(report.habits.map(\.title).joined(separator: "、"))")
+                        .font(.caption)
+                        .lineLimit(2)
+                }
+            }
+            if showAll, let comparison = report.rhythm {
+                RhythmComparisonView(comparison: comparison, accent: accent)
+            }
+        }
+    }
+}
+
+struct KeyFrequencyRows: View {
+    let keys: [DailyActivity.KeyFrequency]
+    var totalPresses: Int? = nil
+    var limit: Int? = nil
+    var accentColor: Color = .rankBlue
+
+    var body: some View {
+        let maximum = keys.first?.count ?? 1
+        VStack(spacing: 5) {
+            ForEach(Array(keys.prefix(limit ?? keys.count).enumerated()), id: \.element.id) { index, key in
+                let share = totalPresses.flatMap { total in
+                    total > 0 ? (Double(key.count) / Double(total)).formatted(.percent.precision(.fractionLength(1))) : nil
+                }
+                let value = "\(key.count.formatted()) 次" + (share.map { " · \($0)" } ?? "")
+                HStack(spacing: 8) {
+                    rankBadge(index)
+                    Text(key.name)
+                        .fontWeight(index == 0 ? .semibold : .regular)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 5).padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 5))
+                        .frame(width: 78, alignment: .leading)
+                    GeometryReader { geometry in
+                        let fraction = CGFloat(key.count) / CGFloat(maximum)
+                        Capsule().fill(accentColor.opacity(0.14))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(accentColor.opacity(index == 0 ? 1 : 0.62))
+                                    .frame(width: geometry.size.width * fraction)
+                            }
+                    }
+                    .frame(height: 5)
+                    .accessibilityHidden(true)
+                    Text(value)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .frame(minWidth: 58, alignment: .trailing)
+                }
+                .font(.caption)
+                .help("\(key.name) · \(value)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("第 \(index + 1) 名，\(key.name)，\(value)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rankBadge(_ index: Int) -> some View {
+        let medalColor: Color? = switch index {
+        case 0: Color(red: 0.92, green: 0.72, blue: 0.16)
+        case 1: Color(red: 0.66, green: 0.72, blue: 0.80)
+        case 2: Color(red: 0.80, green: 0.50, blue: 0.26)
+        default: nil
+        }
+        if let medalColor {
+            Text("\(index + 1)")
+                .font(.caption2.bold().monospacedDigit())
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(medalColor, in: Circle())
+        } else {
+            Text("\(index + 1)")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 18, alignment: .center)
+        }
+    }
+}
+
+struct ShortcutRows: View {
+    let uses: [ShortcutUse]
+    var total: Int? = nil
+
+    var body: some View {
+        ForEach(uses) { use in
+            let share = total.flatMap { count in
+                count > 0 ? (Double(use.count) / Double(count)).formatted(.percent.precision(.fractionLength(1))) : nil
+            }
+            let value = "\(use.count.formatted()) 次" + (share.map { " · \($0)" } ?? "")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(use.shortcut.keys)
+                    .fontWeight(.semibold)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5).padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 5))
+                Text(use.shortcut.title)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Text(value)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .font(.callout)
+            .help("\(use.shortcut.keys) \(use.shortcut.title) · \(value)")
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var activity: ActivityStore
+    @ObservedObject var friends: FriendsStore
+    @ObservedObject var health: HealthReminderController
+    @ObservedObject var theme: ThemeStore
+    @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var startupHint = ""
+    @State private var clearHistory = false
+    @State private var leaveGroup = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                appearanceCard
+
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        trackingSettingsCard
+                        healthSettingsCard
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 16) {
+                        friendsSettingsCard
+                        privacyNoticeCard
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .alert("清除本机历史？", isPresented: $clearHistory) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { activity.clearLocalHistory() }
+        } message: {
+            Text("这会清除当前 Mac 上的累计数据。好友榜数据可通过关闭共享移除。")
+        }
+        .alert(friends.membership?.owner == true ? "解散小组？" : "退出小组？", isPresented: $leaveGroup) {
+            Button("取消", role: .cancel) {}
+            Button("确认", role: .destructive) { Task { await friends.leave() } }
+        } message: {
+            Text(friends.membership?.owner == true ? "所有成员将失去访问权限，组内榜单会被移除。" : "你的榜单记录会被移除，本机个人历史继续保留。")
+        }
+    }
+
+    private var trackingSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("统计", systemImage: "keyboard").font(.headline)
+
+            TrackingStatusBanner(status: activity.status) {
+                activity.toggleTracking()
+            }
+
+            Toggle("登录后启动", isOn: Binding(get: { startsAtLogin }, set: updateLogin))
+            if !startupHint.isEmpty { Text(startupHint).font(.caption).foregroundStyle(.secondary) }
+            Toggle("统计快捷键", isOn: $activity.countsShortcuts)
+            Text("已收录 \(ShortcutCatalog.count) 个组合。每天的快捷键次数仅保存在本机。")
+                .font(.caption).foregroundStyle(.secondary)
+            Picker("标签工种主题", selection: $activity.tagTheme) {
+                ForEach(TagTheme.allCases) { Text($0.rawValue).tag($0) }
+            }
+            Text("标签参考全部本机历史，最近 30 天权重更高。")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("清除本机历史…") { clearHistory = true }
+            if let warning = activity.storageWarning {
+                Text(warning).font(.caption).foregroundStyle(.orange)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+    }
+
+    private struct TrackingStatusBanner: View {
+        let status: ActivityStore.Status
+        let onToggle: () -> Void
+
+        private var statusColor: Color {
+            switch status {
+            case .active, .unavailable: return .green
+            case .paused: return .secondary
+            case .unauthorized: return .orange
+            }
+        }
+
+        private var statusTitle: String {
+            switch status {
+            case .active, .unavailable: return "正在统计本机键鼠输入"
+            case .paused: return "统计已暂停（仍保留历史数据）"
+            case .unauthorized: return "未授予「输入监控」系统权限"
+            }
+        }
+
+        private var statusDetail: String {
+            switch status {
+            case .active, .unavailable: return "MenuBar 下拉菜单中也可随时一键暂停或恢复。"
+            case .paused: return "恢复后将重新开始累计今日与分时数据。"
+            case .unauthorized: return "点击右侧「开启统计」前往系统设置授予输入监控权限。"
+            }
+        }
+
+        private var buttonLabel: String {
+            switch status {
+            case .active, .unavailable: return "暂停统计"
+            case .paused: return "恢复统计"
+            case .unauthorized: return "开启统计"
+            }
+        }
+
+        private var buttonIcon: String {
+            switch status {
+            case .active, .unavailable: return "pause.circle.fill"
+            case .paused, .unauthorized: return "play.circle.fill"
+            }
+        }
+
+        var body: some View {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(statusTitle)
+                        .font(.callout.weight(.semibold))
+                    Text(statusDetail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button(action: onToggle) {
+                    Label(buttonLabel, systemImage: buttonIcon)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(11)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(statusColor.opacity(0.28))
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var healthSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("健康提醒（可选，默认关闭）", systemImage: "hand.raised.fill").font(.headline)
+            HStack {
+                Toggle("连续输入护手提醒", isOn: $health.restReminderEnabled)
+                Spacer()
+                if health.restReminderEnabled {
+                    Picker("间隔", selection: $health.restThresholdMinutes) {
+                        Text("45 分钟").tag(45)
+                        Text("60 分钟").tag(60)
+                        Text("90 分钟").tag(90)
+                    }
+                    .labelsHidden()
+                    .frame(width: 110)
+                }
+            }
+            HStack {
+                Toggle("晚间收工提醒", isOn: $health.lateNightEnabled)
+                Spacer()
+                if health.lateNightEnabled {
+                    Picker("时间", selection: $health.lateNightHour) {
+                        Text("21:00 后").tag(21)
+                        Text("22:00 后").tag(22)
+                        Text("23:00 后").tag(23)
+                    }
+                    .labelsHidden()
+                    .frame(width: 110)
+                }
+            }
+            Text("暂停统计、锁屏或休眠后会自动重置连续计时。").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+    }
+
+    private var friendsSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("好友榜", systemImage: "person.2.fill").font(.headline)
+            if let membership = friends.membership {
+                Toggle("共享每日总量", isOn: Binding(get: { friends.sharing }, set: { value in
+                    Task { await friends.changeSharing(value) }
+                }))
+                .disabled(friends.busy || friends.pending != nil)
+                if friends.pending != nil {
+                    Text("待同步移除。联网后会自动重试。").font(.caption).foregroundStyle(.orange)
+                }
+                Button(membership.owner ? "解散小组…" : "退出小组…", role: .destructive) { leaveGroup = true }
+                    .disabled(friends.busy || friends.pending == .leave)
+            } else {
+                TextField("服务地址", text: $friends.endpoint)
+                    .textFieldStyle(.roundedBorder)
+                Text("加入小组前填写好友榜服务地址。远程服务要求 HTTPS，本地联调填写 http://127.0.0.1:8765。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("逐键和快捷键次数仅保存在本机。").font(.caption).foregroundStyle(.secondary)
+            if let notice = friends.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+    }
+
+    private var privacyNoticeCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("隐私与数据口径", systemImage: "lock.shield.fill").font(.headline)
+            Text("• 跨应用输入事件仅在内存即时计数，永不落盘或上传原始按键内容、逐次时间、前台应用或坐标轨迹。")
+            Text("• 统计日期统一按北京时间零点切分，仅计入应用运行且已授予系统「输入监控」权限的时段。")
+            Text("• 关闭好友榜共享或挑战共享时，将立即撤回服务端对应个人统计记录。")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+    }
+
+    private var cardSurface: Color {
+        Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72)
+    }
+
+    private var appearanceCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("外观与主题", systemImage: "paintpalette.fill").font(.headline)
+                Spacer()
+                Picker("外观模式", selection: $theme.appearance) {
+                    ForEach(AppAppearance.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10)], spacing: 10) {
+                ForEach(AppTheme.allCases) { item in
+                    ThemeSwatchCard(item: item, selected: theme.current == item) {
+                        theme.current = item
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72),
+                    in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private func updateLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            let state = SMAppService.mainApp.status
+            startsAtLogin = state == .enabled || state == .requiresApproval
+            startupHint = state == .requiresApproval ? "请在系统设置的「登录项」中确认。" : ""
+        } catch {
+            startupHint = "无法更改登录项，请在系统设置中检查。"
+        }
+    }
+}
+
+private struct ThemeSwatchCard: View {
+    let item: AppTheme
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    ForEach(item.previewColors.indices, id: \.self) { index in
+                        Circle()
+                            .fill(item.previewColors[index])
+                            .frame(width: 12, height: 12)
+                    }
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(item.primary)
+                    }
+                }
+                Text(item.rawValue)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(item.subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(item.cardGradient(accent: item.primary, colorScheme: colorScheme),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(selected ? item.primary : Color.primary.opacity(0.10),
+                                  lineWidth: selected ? 2 : 1)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
