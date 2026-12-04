@@ -174,13 +174,35 @@ struct HistoryView: View {
         let timingCoverage = shortcuts.count < days.count || active.count < days.count
             ? "\n快捷键 \(shortcuts.count) 天 · 活跃 \(active.count) 天" : ""
         let clickCoverage = left.count < days.count ? "\n\(left.count) 天有点击数据" : ""
+        let previousRange: (presses: Double?, meters: Double?) = {
+            guard range == 7 || range == 30 else { return (nil, nil) }
+            let prevLast = HistoryTimeline.shift(timeline.first, by: -1)
+            let prevFirst = HistoryTimeline.shift(timeline.first, by: -range)
+            let prevDays = activity.days.compactMap { key, record -> HistoryDay? in
+                guard key >= prevFirst, key <= prevLast else { return nil }
+                return HistoryDay(record: record, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+            }
+            guard !prevDays.isEmpty else { return (nil, nil) }
+            let prevP = prevDays.compactMap { $0.value(.presses) }.reduce(0, +)
+            let prevM = prevDays.compactMap { $0.value(.distance) }.reduce(0, +)
+            return (prevP > 0 ? prevP : nil, prevM > 0 ? prevM : nil)
+        }()
+        func deltaSuffix(current: Double?, previous: Double?) -> String {
+            guard let current, let previous, previous > 0 else { return "" }
+            let pct = Int((((current - previous) / previous) * 100).rounded())
+            return "\n较上周期 \(pct > 0 ? "+" : "")\(pct)%"
+        }
         return VStack(alignment: .leading, spacing: 7) {
             Text("区间概览 · \(days.count.formatted()) 天有记录").font(.subheadline.weight(.semibold))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                 summary("按键次数", symbol: "keyboard", value: HistoryMetric.presses.formatted(presses.value),
-                        note: presses.value.map { "日均 \(HistoryMetric.presses.formatted($0 / Double(presses.count)))" })
+                        note: presses.value.map {
+                            "日均 \(HistoryMetric.presses.formatted($0 / Double(presses.count)))\(deltaSuffix(current: presses.value, previous: previousRange.presses))"
+                        })
                 summary("光标移动", symbol: "cursorarrow", value: HistoryMetric.distance.formatted(distance.value),
-                        note: distance.value.map { "日均 \(HistoryMetric.distance.formatted($0 / Double(distance.count)))" })
+                        note: distance.value.map {
+                            "日均 \(HistoryMetric.distance.formatted($0 / Double(distance.count)))\(deltaSuffix(current: distance.value, previous: previousRange.meters))"
+                        })
                     .help("光标距离按显示器尺寸换算，旧记录按当前主屏幕估算。")
                 summary("快捷键", symbol: "command", value: HistoryMetric.shortcuts.formatted(shortcuts.value),
                         note: "活跃 \(HistoryMetric.active.formatted(active.value))\(timingCoverage)")

@@ -1,6 +1,37 @@
 import AppKit
 import Security
 
+enum FriendsServiceMode: String, Codable, CaseIterable, Identifiable {
+    case official = "官方托管"
+    case custom = "自定义 / 自建"
+
+    var id: Self { self }
+}
+
+enum FriendsServiceConfig {
+    static var officialEndpoint: String {
+        if let plist = Bundle.main.object(forInfoDictionaryKey: "FriendsOfficialEndpoint") as? String,
+           let url = groupServerURL(plist) {
+            return url.absoluteString
+        }
+        if let env = ProcessInfo.processInfo.environment["KMR_OFFICIAL_ENDPOINT"],
+           let url = groupServerURL(env) {
+            return url.absoluteString
+        }
+        return ""
+    }
+
+    static var hasOfficialEndpoint: Bool { !officialEndpoint.isEmpty }
+}
+
+struct ConnectionDiagnostic {
+    let ok: Bool
+    let latencyMs: Int?
+    let version: String?
+    let capabilities: [String]
+    let message: String
+}
+
 struct FriendRow: Codable, Identifiable {
     var id: String
     var nickname: String
@@ -119,6 +150,7 @@ struct GroupChallenge: Decodable {
     let recaps: [GroupWeeklyRecap]?
     let ownMeters: Double?
     let personalAwards: [PersonalMarathonAward]?
+    let membership: FriendMembership?
 
     var weekLabel: String { "\(RankDay.label(weekStart))–\(RankDay.label(weekEnd))" }
 
@@ -128,26 +160,49 @@ struct GroupChallenge: Decodable {
 }
 
 struct GroupInvitation: Equatable {
-    let endpoint: URL
+    let endpoint: URL?
     let code: String
 
-    var link: URL? {
+    var schemeLink: URL? {
         var components = URLComponents()
         components.scheme = "keymouserank"
         components.host = "join"
-        components.queryItems = [.init(name: "server", value: endpoint.absoluteString), .init(name: "invite", value: code)]
+        var items = [URLQueryItem(name: "invite", value: code)]
+        if let endpoint {
+            items.insert(URLQueryItem(name: "server", value: endpoint.absoluteString), at: 0)
+        }
+        components.queryItems = items
         return components.url
     }
+
+    var landingLink: URL? {
+        guard let endpoint else { return schemeLink }
+        if endpoint.scheme == "https" {
+            var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+            let basePath = (components?.path ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            components?.path = (basePath.isEmpty ? "" : "/" + basePath) + "/join/\(code)"
+            components?.query = nil
+            components?.fragment = nil
+            return components?.url ?? schemeLink
+        }
+        return schemeLink
+    }
+
+    var link: URL? { landingLink }
 
     static func parse(_ url: URL) -> Self? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme == "keymouserank", components.host == "join", components.path.isEmpty,
               components.user == nil, components.password == nil, components.port == nil, components.fragment == nil,
-              let items = components.queryItems, items.count == 2,
-              let server = items.first(where: { $0.name == "server" })?.value,
-              let endpoint = groupServerURL(server),
-              let code = items.first(where: { $0.name == "invite" })?.value,
+              let items = components.queryItems, !items.isEmpty, items.count <= 2,
+              let code = items.first(where: { $0.name == "invite" })?.value?.uppercased(),
               code.range(of: "^[A-Z2-9]{8}$", options: .regularExpression) != nil else { return nil }
+        if items.count == 1 {
+            let official = groupServerURL(FriendsServiceConfig.officialEndpoint)
+            return Self(endpoint: official, code: code)
+        }
+        guard let server = items.first(where: { $0.name == "server" })?.value,
+              let endpoint = groupServerURL(server) else { return nil }
         return Self(endpoint: endpoint, code: code)
     }
 }
@@ -158,7 +213,17 @@ private func groupServerURL(_ value: String) -> URL? {
           url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
           url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "localhost"].contains(host))
     else { return nil }
-    return url
+    var normalized = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    if normalized?.path == "/" { normalized?.path = "" }
+    return normalized?.url ?? url
+}
+
+private func sameEndpoint(_ lhs: URL, _ rhs: URL) -> Bool {
+    lhs.scheme?.lowercased() == rhs.scheme?.lowercased() &&
+        lhs.host?.lowercased() == rhs.host?.lowercased() &&
+        lhs.port == rhs.port &&
+        lhs.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ==
+            rhs.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
 }
 
 struct FriendBoard: Codable {
@@ -166,7 +231,7 @@ struct FriendBoard: Codable {
     var refreshed: Date
 }
 
-struct FriendMembership: Codable {
+struct FriendMembership: Codable, Equatable {
     var id: String
     var title: String
     var nickname: String
@@ -174,9 +239,26 @@ struct FriendMembership: Codable {
     var invite: String?
 }
 
+struct RecoveryCodeReply: Decodable {
+    let recoveryCode: String
+    let expiresAt: String
+}
+
 private struct MembershipReply: Decodable {
     var membership: FriendMembership
     var token: String
+    var sharing: Bool?
+    var challengeSharing: Bool?
+}
+
+private struct MembershipWrapper: Decodable {
+    var membership: FriendMembership
+}
+
+private struct HealthReply: Decodable {
+    var ready: Bool
+    var version: String?
+    var capabilities: [String]?
 }
 
 private struct JoinRequest: Encodable {
@@ -188,6 +270,10 @@ private struct JoinRequest: Encodable {
 private struct SharingRequest: Encodable { var enabled: Bool }
 private struct ScoreRequest: Encodable { var scores: [SharedScore] }
 private struct ChallengeScoreRequest: Encodable { var scores: [ChallengeScore] }
+private struct NicknameRequest: Encodable { var nickname: String }
+private struct NicknameReply: Decodable { var nickname: String }
+private struct TransferOwnerRequest: Encodable { var targetMemberId: String }
+private struct RecoverRequest: Encodable { var recoveryCode: String }
 private struct ErrorReply: Decodable { var message: String }
 private struct InviteReply: Decodable { var invite: String }
 private struct InviteLookup: Encodable { var invite: String }
@@ -217,7 +303,24 @@ private final class FriendsSessionDelegate: NSObject, URLSessionTaskDelegate, Se
 final class FriendsStore: ObservableObject {
     enum Pending: String, Codable { case disable, leave, disableChallenge }
 
-    private struct State: Codable {
+    struct GroupSession: Codable, Identifiable {
+        var membership: FriendMembership
+        var url: URL
+        var sharing: Bool
+        var pending: Pending?
+        var challengeSharing: Bool?
+        var challengeReceipt: ChallengeSyncReceipt?
+        var cache: [String: FriendBoard] = [:]
+
+        var id: String { membership.id }
+    }
+
+    private struct WorkspaceState: Codable {
+        var groups: [GroupSession]
+        var activeGroupID: String?
+    }
+
+    private struct LegacyState: Codable {
         var membership: FriendMembership
         var url: URL
         var sharing: Bool
@@ -227,13 +330,16 @@ final class FriendsStore: ObservableObject {
         var cache: [String: FriendBoard] = [:]
     }
 
-    @Published private var state: State?
+    @Published private var workspace = WorkspaceState(groups: [], activeGroupID: nil)
     @Published private(set) var busy = false
-    @Published private(set) var offline = false
-    @Published private(set) var managedMembers: [FriendRow] = []
+    @Published private(set) var offlineByGroup: [String: Bool] = [:]
+    @Published private(set) var managedMembersByGroup: [String: [FriendRow]] = [:]
+    @Published private(set) var challengesByGroup: [String: GroupChallenge] = [:]
     @Published private(set) var notice: String?
-    @Published private(set) var challenge: GroupChallenge?
     @Published private(set) var incomingInvitation: GroupInvitation?
+    @Published var serviceMode: FriendsServiceMode {
+        didSet { UserDefaults.standard.set(serviceMode.rawValue, forKey: serviceModeKey) }
+    }
     @Published var endpoint: String {
         didSet { UserDefaults.standard.set(endpoint, forKey: "friendsEndpoint") }
     }
@@ -244,36 +350,104 @@ final class FriendsStore: ObservableObject {
     private let session: URLSession
     private let keychainService = "com.opc.keymouserank.friends"
     private let stateKey = "friendsState"
+    private let serviceModeKey = "friendsServiceMode"
 
-    var membership: FriendMembership? { state?.membership }
-    var sharing: Bool { state?.sharing == true }
-    var pending: Pending? { state?.pending }
-    var challengeSharing: Bool { state?.sharing == true && state?.challengeSharing == true }
-    var challengeReceipt: ChallengeSyncReceipt? { state?.challengeReceipt }
+    var groups: [GroupSession] { workspace.groups }
+    var activeGroupID: String? {
+        if let id = workspace.activeGroupID, workspace.groups.contains(where: { $0.id == id }) {
+            return id
+        }
+        return workspace.groups.first?.id
+    }
+    var activeSession: GroupSession? {
+        guard let id = activeGroupID else { return nil }
+        return workspace.groups.first { $0.id == id }
+    }
+
+    var membership: FriendMembership? { activeSession?.membership }
+    var sharing: Bool { activeSession?.sharing == true }
+    var pending: Pending? { activeSession?.pending }
+    var challengeSharing: Bool { activeSession?.sharing == true && activeSession?.challengeSharing == true }
+    var challengeReceipt: ChallengeSyncReceipt? { activeSession?.challengeReceipt }
+    var offline: Bool { activeGroupID.flatMap { offlineByGroup[$0] } ?? false }
+    var challenge: GroupChallenge? { activeGroupID.flatMap { challengesByGroup[$0] } }
+    var managedMembers: [FriendRow] { activeGroupID.flatMap { managedMembersByGroup[$0] } ?? [] }
     var invitation: GroupInvitation? {
-        guard let state, let code = state.membership.invite else { return nil }
-        return GroupInvitation(endpoint: state.url, code: code)
+        guard let activeSession, let code = activeSession.membership.invite else { return nil }
+        return GroupInvitation(endpoint: activeSession.url, code: code)
+    }
+
+    var activeEndpointText: String {
+        switch serviceMode {
+        case .official: return FriendsServiceConfig.officialEndpoint
+        case .custom: return endpoint
+        }
     }
 
     init(activity: ActivityStore) {
         self.activity = activity
-        endpoint = UserDefaults.standard.string(forKey: "friendsEndpoint") ?? ""
+        let initialEndpoint = UserDefaults.standard.string(forKey: "friendsEndpoint") ?? ""
+        endpoint = initialEndpoint
+        let storedMode = UserDefaults.standard.string(forKey: serviceModeKey).flatMap(FriendsServiceMode.init(rawValue:))
+        if let storedMode {
+            serviceMode = storedMode == .official && !FriendsServiceConfig.hasOfficialEndpoint ? .custom : storedMode
+        } else if FriendsServiceConfig.hasOfficialEndpoint && initialEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            serviceMode = .official
+        } else {
+            serviceMode = .custom
+        }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
         config.timeoutIntervalForResource = 12
         session = URLSession(configuration: config, delegate: FriendsSessionDelegate(), delegateQueue: nil)
         if let data = UserDefaults.standard.data(forKey: stateKey) {
-            state = try? JSONDecoder().decode(State.self, from: data)
+            if let decoded = try? JSONDecoder().decode(WorkspaceState.self, from: data) {
+                workspace = decoded
+            } else if let legacy = try? JSONDecoder().decode(LegacyState.self, from: data) {
+                let session = GroupSession(
+                    membership: legacy.membership,
+                    url: legacy.url,
+                    sharing: legacy.sharing,
+                    pending: legacy.pending,
+                    challengeSharing: legacy.challengeSharing,
+                    challengeReceipt: legacy.challengeReceipt,
+                    cache: legacy.cache
+                )
+                workspace = WorkspaceState(groups: [session], activeGroupID: session.id)
+                activity.migrateLegacyGroupData(to: session.id)
+                persist()
+            }
         }
-        activity.sharesActivity = sharing
-        activity.sharesChallengeDetails = challengeSharing
+        syncActivityFlags()
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refresh(day: RankDay.key()) }
+            Task { @MainActor in await self?.refreshAll(day: RankDay.key()) }
         }
+        Task { await refreshAll(day: RankDay.key()) }
+    }
+
+    func session(for groupID: String) -> GroupSession? {
+        workspace.groups.first { $0.id == groupID }
+    }
+
+    func serviceOriginLabel(for url: URL) -> String {
+        if let official = groupServerURL(FriendsServiceConfig.officialEndpoint), sameEndpoint(url, official) {
+            return "官方托管服务"
+        }
+        if ["127.0.0.1", "localhost"].contains(url.host ?? "") {
+            return "本机联调（\(url.host ?? "127.0.0.1")）"
+        }
+        return "自定义服务（\(url.host ?? url.absoluteString)）"
+    }
+
+    func selectGroup(_ id: String) {
+        guard workspace.groups.contains(where: { $0.id == id }) else { return }
+        workspace.activeGroupID = id
+        notice = nil
+        persist()
         Task { await refresh(day: RankDay.key()) }
     }
 
-    func board(_ day: String) -> FriendBoard? { state?.cache[day] }
+    func board(_ day: String) -> FriendBoard? { activeSession?.cache[day] }
 
     func ranked(_ day: String) -> [(row: FriendRow, rank: Int?)] {
         let rows = (board(day)?.members ?? []).sorted {
@@ -299,18 +473,69 @@ final class FriendsStore: ObservableObject {
 
     func acceptInvitation(_ url: URL) -> Bool {
         guard let invitation = GroupInvitation.parse(url) else { return false }
-        guard state == nil, !busy else {
-            notice = "请在未加入小组时打开邀请链接。"
+        if let existing = workspace.groups.first(where: { session in
+            session.membership.invite?.uppercased() == invitation.code &&
+            (invitation.endpoint.map { sameEndpoint(session.url, $0) } ?? true)
+        }) {
+            workspace.activeGroupID = existing.id
+            incomingInvitation = nil
+            notice = "已切换至小组「\(existing.membership.title)」。"
+            persist()
             return true
         }
-        endpoint = invitation.endpoint.absoluteString
+        if let endpoint = invitation.endpoint {
+            if let official = groupServerURL(FriendsServiceConfig.officialEndpoint), sameEndpoint(endpoint, official) {
+                serviceMode = .official
+            } else {
+                serviceMode = .custom
+                self.endpoint = endpoint.absoluteString
+            }
+        } else if FriendsServiceConfig.hasOfficialEndpoint {
+            serviceMode = .official
+        }
         incomingInvitation = invitation
         return true
     }
 
+    func clearIncomingInvitation() {
+        incomingInvitation = nil
+    }
+
+    func testConnection(to rawEndpoint: String? = nil) async -> ConnectionDiagnostic {
+        let targetText = rawEndpoint ?? activeEndpointText
+        guard let url = groupServerURL(targetText) else {
+            return ConnectionDiagnostic(
+                ok: false, latencyMs: nil, version: nil, capabilities: [],
+                message: FriendsError.endpoint.localizedDescription
+            )
+        }
+        let started = Date()
+        do {
+            let data = try await fetch(url, "health")
+            let ms = max(1, Int((Date().timeIntervalSince(started) * 1000).rounded()))
+            let reply = try JSONDecoder().decode(HealthReply.self, from: data)
+            guard reply.ready else {
+                return ConnectionDiagnostic(
+                    ok: false, latencyMs: ms, version: reply.version, capabilities: reply.capabilities ?? [],
+                    message: "服务暂未就绪。"
+                )
+            }
+            let versionNote = reply.version.map { " · 服务端 v\($0)" } ?? ""
+            return ConnectionDiagnostic(
+                ok: true, latencyMs: ms, version: reply.version, capabilities: reply.capabilities ?? [],
+                message: "连接正常 · \(ms) ms\(versionNote)"
+            )
+        } catch {
+            return ConnectionDiagnostic(
+                ok: false, latencyMs: nil, version: nil, capabilities: [],
+                message: error.localizedDescription
+            )
+        }
+    }
+
     func groupTitle(invite: String) async -> String? {
         var title: String?
-        await perform {
+        await perform(trackGroupID: nil) {
             let data = try await self.fetch(self.configuredURL(), "v1/invitations/lookup", method: "POST",
                                             body: try JSONEncoder().encode(InviteLookup(invite: invite)))
             title = try JSONDecoder().decode(GroupTitle.self, from: data).title
@@ -318,9 +543,9 @@ final class FriendsStore: ObservableObject {
         return title
     }
 
-    func join(invite: String, title: String, nickname: String, create: Bool) async {
-        guard state == nil else { return }
-        await perform {
+    func join(invite: String, title: String, nickname: String, create: Bool) async -> Bool {
+        var succeeded = false
+        await perform(trackGroupID: nil) {
             let base = try self.configuredURL()
             let payload = JoinRequest(title: create ? title : nil, invite: create ? nil : invite, nickname: nickname)
             let data = try await self.fetch(base, create ? "v1/groups" : "v1/memberships", method: "POST",
@@ -332,142 +557,304 @@ final class FriendsStore: ObservableObject {
                 _ = try? await self.fetch(base, "v1/membership", method: "DELETE", token: result.token)
                 throw error
             }
-            self.activity.clearSharedScores()
-            self.state = State(membership: result.membership, url: base, sharing: true)
+            let newSession = GroupSession(membership: result.membership, url: base, sharing: true)
+            self.workspace.groups.append(newSession)
+            self.workspace.activeGroupID = newSession.id
             self.incomingInvitation = nil
+            self.syncActivityFlags()
             self.persist()
-            self.activity.sharesActivity = true
-            try await self.synchronize(day: RankDay.key())
+            try await self.synchronize(groupID: newSession.id, day: RankDay.key())
+            succeeded = true
         }
+        return succeeded
+    }
+
+    func recoverMembership(recoveryCode: String) async -> Bool {
+        var succeeded = false
+        await perform(trackGroupID: nil) {
+            let base = try self.configuredURL()
+            let data = try await self.fetch(base, "v1/membership/recover", method: "POST",
+                                            body: try JSONEncoder().encode(RecoverRequest(recoveryCode: recoveryCode)))
+            let result = try JSONDecoder().decode(MembershipReply.self, from: data)
+            try self.storeToken(result.token, for: result.membership.id)
+            let sharing = result.sharing ?? true
+            if let index = self.index(of: result.membership.id) {
+                self.workspace.groups[index].membership = result.membership
+                self.workspace.groups[index].url = base
+                self.workspace.groups[index].sharing = sharing
+                if let challengeSharing = result.challengeSharing {
+                    self.workspace.groups[index].challengeSharing = sharing && challengeSharing
+                }
+                self.workspace.groups[index].pending = nil
+            } else {
+                self.workspace.groups.append(GroupSession(membership: result.membership, url: base,
+                                                          sharing: sharing, challengeSharing: result.challengeSharing))
+            }
+            self.workspace.activeGroupID = result.membership.id
+            self.incomingInvitation = nil
+            self.syncActivityFlags()
+            self.persist()
+            try await self.synchronize(groupID: result.membership.id, day: RankDay.key())
+            succeeded = true
+        }
+        return succeeded
     }
 
     func refresh(day: String) async {
-        guard state != nil else { return }
+        guard let groupID = activeGroupID else { return }
         if busy {
             queuedRefresh = day
             return
         }
-        await perform { try await self.synchronize(day: day) }
+        await perform(trackGroupID: groupID) { try await self.synchronize(groupID: groupID, day: day) }
     }
 
-    func changeSharing(_ enabled: Bool) async {
-        guard let state, state.sharing != enabled, state.pending == nil, !busy else { return }
-        if !enabled {
-            requestRemoval(.disable)
-            await refresh(day: RankDay.key())
-        } else {
-            await perform {
-                let token = try self.token(for: state.membership.id)
-                _ = try await self.fetch(state.url, "v1/sharing", method: "PUT", token: token,
-                                         body: try JSONEncoder().encode(SharingRequest(enabled: true)))
-                self.activity.clearSharedScores()
-                self.state?.sharing = true
-                self.persist()
-                self.activity.sharesActivity = true
-                try await self.synchronize(day: RankDay.key())
+    func refreshAll(day: String) async {
+        let ids = workspace.groups.map(\.id)
+        guard !ids.isEmpty else { return }
+        if busy {
+            queuedRefresh = day
+            return
+        }
+        busy = true
+        notice = nil
+        defer {
+            busy = false
+            if let queued = queuedRefresh {
+                queuedRefresh = nil
+                Task { await refresh(day: queued) }
+            }
+        }
+        for id in ids {
+            do {
+                try await synchronize(groupID: id, day: day)
+                offlineByGroup[id] = false
+            } catch FriendsError.expired {
+                resetLocalMembership(for: id)
+                if id == activeGroupID || workspace.groups.isEmpty {
+                    notice = FriendsError.expired.localizedDescription
+                }
+            } catch is URLError {
+                offlineByGroup[id] = true
+                if id == activeGroupID { notice = "暂时无法连接好友榜服务。" }
+            } catch {
+                offlineByGroup[id] = false
+                if id == activeGroupID { notice = error.localizedDescription }
             }
         }
     }
 
-    func leave() async {
-        guard state != nil, !busy else { return }
-        requestRemoval(.leave)
-        await refresh(day: RankDay.key())
+    func changeSharing(_ enabled: Bool, for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID,
+              let idx = index(of: targetID) else { return }
+        let current = workspace.groups[idx]
+        guard current.sharing != enabled, current.pending == nil, !busy else { return }
+        if !enabled {
+            requestRemoval(.disable, for: targetID)
+            await perform(trackGroupID: targetID) { try await self.synchronize(groupID: targetID, day: RankDay.key()) }
+        } else {
+            await perform(trackGroupID: targetID) {
+                let token = try self.token(for: targetID)
+                _ = try await self.fetch(current.url, "v1/sharing", method: "PUT", token: token,
+                                         body: try JSONEncoder().encode(SharingRequest(enabled: true)))
+                self.activity.clearSharedScores(for: targetID)
+                if let latestIdx = self.index(of: targetID) {
+                    self.workspace.groups[latestIdx].sharing = true
+                }
+                self.syncActivityFlags()
+                self.persist()
+                try await self.synchronize(groupID: targetID, day: RankDay.key())
+            }
+        }
     }
 
-    func changeChallengeSharing(_ enabled: Bool) async {
-        guard let state, state.sharing, state.pending == nil, challenge != nil,
-              challengeSharing != enabled, !busy else { return }
+    func leave(groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID,
+              index(of: targetID) != nil, !busy else { return }
+        requestRemoval(.leave, for: targetID)
+        await perform(trackGroupID: targetID) { try await self.synchronize(groupID: targetID, day: RankDay.key()) }
+    }
+
+    func changeChallengeSharing(_ enabled: Bool, for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID,
+              let idx = index(of: targetID) else { return }
+        let session = workspace.groups[idx]
+        let isChallengeActive = session.sharing && session.challengeSharing == true
+        guard session.sharing, session.pending == nil, challengesByGroup[targetID] != nil,
+              isChallengeActive != enabled, !busy else { return }
         if !enabled {
-            stopChallengeSharing()
-            self.state?.pending = .disableChallenge
-            self.state?.cache = [:]
+            stopChallengeSharing(for: targetID)
+            if let latestIdx = index(of: targetID) {
+                workspace.groups[latestIdx].pending = .disableChallenge
+                workspace.groups[latestIdx].cache = [:]
+            }
+            syncActivityFlags()
             persist()
-            await refresh(day: RankDay.key())
+            await perform(trackGroupID: targetID) { try await self.synchronize(groupID: targetID, day: RankDay.key()) }
         } else {
-            await perform {
-                let token = try self.token(for: state.membership.id)
-                _ = try await self.fetch(state.url, "v1/challenge-sharing", method: "PUT", token: token,
+            await perform(trackGroupID: targetID) {
+                let token = try self.token(for: targetID)
+                _ = try await self.fetch(session.url, "v1/challenge-sharing", method: "PUT", token: token,
                                          body: try JSONEncoder().encode(SharingRequest(enabled: true)))
-                self.activity.clearChallengeScores()
-                self.state?.challengeSharing = true
+                self.activity.clearChallengeScores(for: targetID)
+                if let latestIdx = self.index(of: targetID) {
+                    self.workspace.groups[latestIdx].challengeSharing = true
+                }
+                self.syncActivityFlags()
                 self.persist()
-                self.activity.sharesChallengeDetails = true
-                try await self.synchronize(day: RankDay.key())
+                try await self.synchronize(groupID: targetID, day: RankDay.key())
             }
         }
     }
 
-    func rotateInvite() async {
-        await perform {
-            guard let state = self.state, state.membership.owner else { return }
-            let token = try self.token(for: state.membership.id)
-            let data = try await self.fetch(state.url, "v1/invite", method: "POST", token: token)
-            self.state?.membership.invite = try JSONDecoder().decode(InviteReply.self, from: data).invite
-            self.persist()
+    func updateNickname(_ nickname: String, for groupID: String? = nil) async -> Bool {
+        guard let targetID = groupID ?? activeGroupID,
+              let session = session(for: targetID) else { return false }
+        var succeeded = false
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            let data = try await self.fetch(session.url, "v1/membership/nickname", method: "PUT", token: token,
+                                            body: try JSONEncoder().encode(NicknameRequest(nickname: nickname)))
+            let reply = try JSONDecoder().decode(NicknameReply.self, from: data)
+            if let idx = self.index(of: targetID) {
+                self.workspace.groups[idx].membership.nickname = reply.nickname
+                self.persist()
+            }
+            try await self.synchronize(groupID: targetID, day: RankDay.key())
+            succeeded = true
+        }
+        return succeeded
+    }
+
+    func transferOwner(to memberID: String, for groupID: String? = nil) async -> Bool {
+        guard let targetID = groupID ?? activeGroupID,
+              let session = session(for: targetID), session.membership.owner else { return false }
+        var succeeded = false
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            let data = try await self.fetch(session.url, "v1/group/transfer-owner", method: "POST", token: token,
+                                            body: try JSONEncoder().encode(TransferOwnerRequest(targetMemberId: memberID)))
+            let reply = try JSONDecoder().decode(MembershipWrapper.self, from: data)
+            if let idx = self.index(of: targetID) {
+                self.workspace.groups[idx].membership = reply.membership
+                self.managedMembersByGroup.removeValue(forKey: targetID)
+                self.persist()
+            }
+            try await self.synchronize(groupID: targetID, day: RankDay.key())
+            succeeded = true
+        }
+        return succeeded
+    }
+
+    func generateRecoveryCode(for groupID: String? = nil) async -> RecoveryCodeReply? {
+        guard let targetID = groupID ?? activeGroupID,
+              let session = session(for: targetID) else { return nil }
+        var reply: RecoveryCodeReply?
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            let data = try await self.fetch(session.url, "v1/membership/recovery", method: "POST", token: token)
+            reply = try JSONDecoder().decode(RecoveryCodeReply.self, from: data)
+        }
+        return reply
+    }
+
+    func rotateInvite(for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID else { return }
+        await perform(trackGroupID: targetID) {
+            guard let session = self.session(for: targetID), session.membership.owner else { return }
+            let token = try self.token(for: targetID)
+            let data = try await self.fetch(session.url, "v1/invite", method: "POST", token: token)
+            if let idx = self.index(of: targetID) {
+                self.workspace.groups[idx].membership.invite = try JSONDecoder().decode(InviteReply.self, from: data).invite
+                self.persist()
+            }
         }
     }
 
-    func loadMembers() async {
-        await perform { try await self.fetchMembers() }
+    func loadMembers(for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID else { return }
+        await perform(trackGroupID: targetID) { try await self.fetchMembers(for: targetID) }
     }
 
-    private func fetchMembers() async throws {
-        guard let state, state.membership.owner else { return }
-        let token = try token(for: state.membership.id)
-        let data = try await fetch(state.url, "v1/members", token: token)
-        managedMembers = try JSONDecoder().decode([FriendRow].self, from: data)
+    private func fetchMembers(for groupID: String) async throws {
+        guard let session = session(for: groupID), session.membership.owner else { return }
+        let token = try token(for: groupID)
+        let data = try await fetch(session.url, "v1/members", token: token)
+        managedMembersByGroup[groupID] = try JSONDecoder().decode([FriendRow].self, from: data)
     }
 
-    func remove(_ id: String) async {
-        await perform {
-            guard let state = self.state, state.membership.owner else { return }
-            let token = try self.token(for: state.membership.id)
-            _ = try await self.fetch(state.url, "v1/members/\(id)", method: "DELETE", token: token)
-            try await self.fetchMembers()
-            try await self.synchronize(day: RankDay.key())
+    func remove(_ memberID: String, for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID else { return }
+        await perform(trackGroupID: targetID) {
+            guard let session = self.session(for: targetID), session.membership.owner else { return }
+            let token = try self.token(for: targetID)
+            _ = try await self.fetch(session.url, "v1/members/\(memberID)", method: "DELETE", token: token)
+            try await self.fetchMembers(for: targetID)
+            try await self.synchronize(groupID: targetID, day: RankDay.key())
         }
     }
 
-    private func requestRemoval(_ pending: Pending) {
-        activity.sharesActivity = false
-        stopChallengeSharing()
-        state?.pending = pending
-        state?.sharing = false
-        state?.cache = [:]
+    private func index(of groupID: String) -> Int? {
+        workspace.groups.firstIndex { $0.id == groupID }
+    }
+
+    private func syncActivityFlags() {
+        activity.activeSharedMemberIDs = Set(workspace.groups.filter(\.sharing).map(\.id))
+        activity.activeChallengeMemberIDs = Set(
+            workspace.groups.filter { $0.sharing && $0.challengeSharing == true }.map(\.id)
+        )
+    }
+
+    private func requestRemoval(_ pending: Pending, for groupID: String) {
+        stopChallengeSharing(for: groupID)
+        if let idx = index(of: groupID) {
+            workspace.groups[idx].pending = pending
+            workspace.groups[idx].sharing = false
+            workspace.groups[idx].cache = [:]
+        }
+        syncActivityFlags()
         persist()
-        activity.clearSharedScores()
+        activity.clearSharedScores(for: groupID)
     }
 
-    private func stopChallengeSharing() {
-        activity.sharesChallengeDetails = false
-        state?.challengeSharing = false
-        state?.challengeReceipt = nil
-        activity.clearChallengeScores()
+    private func stopChallengeSharing(for groupID: String) {
+        if let idx = index(of: groupID) {
+            workspace.groups[idx].challengeSharing = false
+            workspace.groups[idx].challengeReceipt = nil
+        }
+        syncActivityFlags()
+        activity.clearChallengeScores(for: groupID)
     }
 
-    private func synchronize(day: String) async throws {
-        guard let state else { return }
-        let token = try token(for: state.membership.id)
+    private func synchronize(groupID: String, day: String) async throws {
+        guard let idx = index(of: groupID) else { return }
+        var state = workspace.groups[idx]
+        let token = try token(for: groupID)
         if state.pending == .leave {
             _ = try await fetch(state.url, "v1/membership", method: "DELETE", token: token)
-            resetLocalMembership()
+            resetLocalMembership(for: groupID)
             return
         }
         if state.pending == .disable {
             _ = try await fetch(state.url, "v1/sharing", method: "PUT", token: token,
                                 body: try JSONEncoder().encode(SharingRequest(enabled: false)))
-            self.state?.pending = nil
+            if let latest = index(of: groupID) {
+                workspace.groups[latest].pending = nil
+                state = workspace.groups[latest]
+            }
             persist()
         }
         if state.pending == .disableChallenge {
             _ = try await fetch(state.url, "v1/challenge-sharing", method: "PUT", token: token,
                                 body: try JSONEncoder().encode(SharingRequest(enabled: false)))
-            self.state?.pending = nil
+            if let latest = index(of: groupID) {
+                workspace.groups[latest].pending = nil
+                state = workspace.groups[latest]
+            }
             persist()
         }
-        if self.state?.sharing == true {
-            let scores = activity.scores()
+        if state.sharing {
+            let scores = activity.scores(for: groupID)
             if !scores.isEmpty {
                 _ = try await fetch(state.url, "v1/scores", method: "PUT", token: token,
                                     body: try JSONEncoder().encode(ScoreRequest(scores: scores)))
@@ -475,37 +862,52 @@ final class FriendsStore: ObservableObject {
         }
         do {
             let overview = try await fetch(state.url, "v1/challenges", token: token)
-            self.challenge = try JSONDecoder().decode(GroupChallenge.self, from: overview)
+            let decoded = try JSONDecoder().decode(GroupChallenge.self, from: overview)
+            challengesByGroup[groupID] = decoded
+            if let latestMembership = decoded.membership, let latest = index(of: groupID) {
+                workspace.groups[latest].membership = latestMembership
+                state = workspace.groups[latest]
+            }
         } catch FriendsError.notFound {
-            self.challenge = nil
+            challengesByGroup.removeValue(forKey: groupID)
         }
-        if challengeSharing, let challenge {
-            if !challenge.participating {
-                stopChallengeSharing()
+        let currentChallenge = challengesByGroup[groupID]
+        let isChallengeActive = state.sharing && state.challengeSharing == true
+        if isChallengeActive, let currentChallenge {
+            if !currentChallenge.participating {
+                stopChallengeSharing(for: groupID)
                 persist()
             } else {
-                let scores = activity.challengeScores()
+                let scores = activity.challengeScores(for: groupID)
                 if !scores.isEmpty {
                     let result = try await fetch(state.url, "v1/challenge-scores", method: "PUT", token: token,
                                                  body: try JSONEncoder().encode(ChallengeScoreRequest(scores: scores)))
-                    self.challenge = try JSONDecoder().decode(GroupChallenge.self, from: result)
+                    let updated = try JSONDecoder().decode(GroupChallenge.self, from: result)
+                    challengesByGroup[groupID] = updated
+                    if let latestMembership = updated.membership, let latest = index(of: groupID) {
+                        workspace.groups[latest].membership = latestMembership
+                    }
                 }
-                if let latest = self.challenge, let meters = latest.ownMeters {
-                    self.state?.challengeReceipt = ChallengeSyncReceipt(weekStart: latest.weekStart,
-                                                                         meters: meters, syncedAt: .now)
-                    persist()
+                if let latestChallenge = challengesByGroup[groupID],
+                   let meters = latestChallenge.ownMeters,
+                   let latest = index(of: groupID) {
+                    workspace.groups[latest].challengeReceipt = ChallengeSyncReceipt(
+                        weekStart: latestChallenge.weekStart, meters: meters, syncedAt: .now
+                    )
                 }
             }
         }
         let data = try await fetch(state.url, "v1/board", token: token, day: day)
         let members = try JSONDecoder().decode([FriendRow].self, from: data)
-        self.state?.cache[day] = FriendBoard(members: members, refreshed: .now)
-        let recent = Set(RankDay.recent())
-        self.state?.cache = self.state?.cache.filter { recent.contains($0.key) } ?? [:]
+        if let latest = index(of: groupID) {
+            workspace.groups[latest].cache[day] = FriendBoard(members: members, refreshed: .now)
+            let recent = Set(RankDay.recent())
+            workspace.groups[latest].cache = workspace.groups[latest].cache.filter { recent.contains($0.key) }
+        }
         persist()
     }
 
-    private func perform(_ work: () async throws -> Void) async {
+    private func perform(trackGroupID: String?, _ work: () async throws -> Void) async {
         guard !busy else { return }
         busy = true
         notice = nil
@@ -518,22 +920,24 @@ final class FriendsStore: ObservableObject {
         }
         do {
             try await work()
-            offline = false
+            if let trackGroupID { offlineByGroup[trackGroupID] = false }
         } catch FriendsError.expired {
-            resetLocalMembership()
-            offline = false
+            if let trackGroupID {
+                resetLocalMembership(for: trackGroupID)
+                offlineByGroup[trackGroupID] = false
+            }
             notice = FriendsError.expired.localizedDescription
         } catch is URLError {
-            offline = true
+            if let trackGroupID { offlineByGroup[trackGroupID] = true }
             notice = "暂时无法连接好友榜服务。"
         } catch {
-            offline = false
+            if let trackGroupID { offlineByGroup[trackGroupID] = false }
             notice = error.localizedDescription
         }
     }
 
     private func configuredURL() throws -> URL {
-        guard let url = groupServerURL(endpoint) else { throw FriendsError.endpoint }
+        guard let url = groupServerURL(activeEndpointText) else { throw FriendsError.endpoint }
         return url
     }
 
@@ -560,17 +964,20 @@ final class FriendsStore: ObservableObject {
     }
 
     private func persist() {
-        UserDefaults.standard.set(state.flatMap { try? JSONEncoder().encode($0) }, forKey: stateKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(workspace), forKey: stateKey)
     }
 
-    private func resetLocalMembership() {
-        if let id = state?.membership.id { SecItemDelete(keychainQuery(id) as CFDictionary) }
-        activity.sharesActivity = false
-        stopChallengeSharing()
-        activity.clearSharedScores()
-        state = nil
-        challenge = nil
-        managedMembers = []
+    private func resetLocalMembership(for groupID: String) {
+        SecItemDelete(keychainQuery(groupID) as CFDictionary)
+        activity.clearSharedScores(for: groupID)
+        workspace.groups.removeAll { $0.id == groupID }
+        if workspace.activeGroupID == groupID {
+            workspace.activeGroupID = workspace.groups.first?.id
+        }
+        offlineByGroup.removeValue(forKey: groupID)
+        challengesByGroup.removeValue(forKey: groupID)
+        managedMembersByGroup.removeValue(forKey: groupID)
+        syncActivityFlags()
         persist()
     }
 
@@ -581,7 +988,9 @@ final class FriendsStore: ObservableObject {
 
     private func storeToken(_ token: String, for id: String) throws {
         var query = keychainQuery(id)
+        SecItemDelete(query as CFDictionary)
         query[kSecValueData as String] = Data(token.utf8)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw FriendsError.keychain }
     }
 

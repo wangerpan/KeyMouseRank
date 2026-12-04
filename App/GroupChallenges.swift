@@ -361,7 +361,7 @@ struct GroupInvitationView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("邀请预览").font(.title2.bold())
             card
-            if invitation.endpoint.host == "127.0.0.1" || invitation.endpoint.host == "localhost" {
+            if invitation.endpoint?.host == "127.0.0.1" || invitation.endpoint?.host == "localhost" {
                 Text("当前邀请使用本机服务，仅能在这台 Mac 上打开。").font(.caption).foregroundStyle(.secondary)
             }
             HStack {
@@ -438,6 +438,7 @@ struct GroupInvitationView: View {
 
 struct GroupRecapView: View {
     let title: String
+    let memberID: String
     let recaps: [GroupWeeklyRecap]
     let awards: [GroupAward]
     @ObservedObject var activity: ActivityStore
@@ -469,7 +470,7 @@ struct GroupRecapView: View {
             }
             if let recap = selectedRecap {
                 let ownMeters = includesPersonalActivity
-                    ? activity.challengeMeters(from: recap.weekStart, through: recap.weekEnd) : 0
+                    ? activity.challengeMeters(for: memberID, from: recap.weekStart, through: recap.weekEnd) : 0
                 let image = card(recap, ownMeters: personalWeek == recap.id && ownMeters > 0 ? ownMeters : nil)
                 image
                 Toggle("附上我的接力里程", isOn: Binding(

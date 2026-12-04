@@ -1,7 +1,9 @@
 import AppKit
+import Combine
 import Darwin
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let revealTodayNotification = Notification.Name("com.opc.keymouserank.revealToday")
 
@@ -11,6 +13,10 @@ enum KeyMouseRank {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            app.run()
+            return
+        }
         do {
             guard let lock = try acquireInstanceLock() else {
                 DistributedNotificationCenter.default().postNotificationName(
@@ -69,6 +75,14 @@ enum MainTab: String, CaseIterable, Identifiable {
     }
 }
 
+enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
+    case iconOnly = "仅图标"
+    case presses = "图标 + 今日按键"
+    case meters = "图标 + 光标米数"
+
+    var id: Self { self }
+}
+
 @MainActor
 final class MainWorkspaceModel: ObservableObject {
     @Published var selectedTab: MainTab = .today
@@ -76,7 +90,7 @@ final class MainWorkspaceModel: ObservableObject {
 }
 
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate {
+final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     enum Screen: String {
         case welcome = "键鼠趣味榜"
         case today = "今日概览"
@@ -94,21 +108,33 @@ final class AppController: NSObject, NSApplicationDelegate {
     lazy var friends = FriendsStore(activity: activity)
     let workspace = MainWorkspaceModel()
     let theme = ThemeStore()
+    @Published var menuBarDisplayMode = MenuBarDisplayMode(
+        rawValue: UserDefaults.standard.string(forKey: "menuBarDisplayMode") ?? ""
+    ) ?? .iconOnly {
+        didSet { UserDefaults.standard.set(menuBarDisplayMode.rawValue, forKey: "menuBarDisplayMode") }
+    }
     private var mainWindow: NSWindow?
     private var auxiliaryWindows: [Screen: NSWindow] = [:]
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var popoverContent: NSHostingController<MenuBarPopoverView>?
+    private var statusCancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = friends
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "键鼠趣味榜")
-        status.button?.toolTip = "键鼠趣味榜"
-        status.button?.action = #selector(togglePopover)
+        status.button?.action = #selector(handleStatusItemClick)
         status.button?.target = self
+        status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = status
         popover.behavior = .transient
+        Publishers.CombineLatest4(
+            activity.$status, activity.$current, activity.$estimatedMetersPerPoint, $menuBarDisplayMode
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in self?.updateStatusItem() }
+        .store(in: &statusCancellables)
+        updateStatusItem()
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(revealMainWindow),
                                                             name: revealTodayNotification, object: nil)
         if friends.incomingInvitation == nil,
@@ -116,6 +142,103 @@ final class AppController: NSObject, NSApplicationDelegate {
             revealMainWindow()
         }
     }
+
+    private func updateStatusItem() {
+        guard let statusItem, let button = statusItem.button else { return }
+        let symbolName: String
+        let disabledAppearance: Bool
+        switch activity.status {
+        case .active:
+            symbolName = "keyboard"
+            disabledAppearance = false
+        case .paused:
+            symbolName = "keyboard"
+            disabledAppearance = true
+        case .unauthorized, .unavailable:
+            symbolName = "exclamationmark.triangle"
+            disabledAppearance = false
+        }
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "键鼠趣味榜")
+        image?.isTemplate = true
+        button.image = image
+        button.appearsDisabled = disabledAppearance
+        button.toolTip = "键鼠趣味榜 · \(activity.status.rawValue)"
+
+        switch menuBarDisplayMode {
+        case .iconOnly:
+            statusItem.length = NSStatusItem.squareLength
+            button.title = ""
+        case .presses:
+            statusItem.length = NSStatusItem.variableLength
+            button.imagePosition = .imageLeading
+            button.title = " " + Self.formatCompactPresses(activity.current.presses)
+        case .meters:
+            statusItem.length = NSStatusItem.variableLength
+            button.imagePosition = .imageLeading
+            let meters = activity.current.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+            button.title = " " + Self.formatCompactMeters(meters)
+        }
+    }
+
+    private static func formatCompactPresses(_ count: Int) -> String {
+        if count < 100_000 { return count.formatted() }
+        return "\((Double(count) / 1_000).formatted(.number.precision(.fractionLength(0...1))))k"
+    }
+
+    private static func formatCompactMeters(_ meters: Double) -> String {
+        if meters < 1_000 {
+            return "\(meters.formatted(.number.precision(.fractionLength(0...1))))m"
+        }
+        return "\((meters / 1_000).formatted(.number.precision(.fractionLength(0...2))))km"
+    }
+
+    @objc private func handleStatusItemClick() {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showStatusMenu()
+        } else {
+            togglePopover()
+        }
+    }
+
+    private func showStatusMenu() {
+        guard let statusItem, let button = statusItem.button else { return }
+        popover.performClose(nil)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let toggleTitle: String = switch activity.status {
+        case .active: "暂停统计"
+        case .unavailable: "重试监听"
+        case .paused: "恢复统计"
+        case .unauthorized: "开启统计"
+        }
+        let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleTrackingFromMenu), keyEquivalent: "")
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+        menu.addItem(.separator())
+
+        let openItem = NSMenuItem(title: "打开主窗口", action: #selector(openTodayFromMenu), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        let shareItem = NSMenuItem(title: "分享今日…", action: #selector(openShareFromMenu), keyEquivalent: "")
+        shareItem.target = self
+        shareItem.isEnabled = activity.canShareToday
+        menu.addItem(shareItem)
+
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "退出键鼠趣味榜", action: #selector(quitAppFromMenu), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        statusItem.menu = menu
+        button.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func toggleTrackingFromMenu() { activity.toggleTracking() }
+    @objc private func openTodayFromMenu() { open(.today) }
+    @objc private func openShareFromMenu() { open(.share) }
+    @objc private func quitAppFromMenu() { NSApp.terminate(nil) }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows || popover.isShown { revealMainWindow() }
@@ -138,7 +261,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if requestPermission { activity.requestPermission() }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { activity.save() }
+    func applicationWillTerminate(_ notification: Notification) { activity.save(synchronous: true) }
 
     @objc private func togglePopover() {
         guard let button = statusItem?.button else { return }
@@ -256,7 +379,11 @@ struct MenuBarPopoverView: View {
     var body: some View {
         let stats = activity.current
         let fun = FunMetrics(activity: stats, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
-        let statusColor: Color = activity.status == .active ? .green : .orange
+        let statusColor: Color = switch activity.status {
+        case .active: .green
+        case .unavailable: .red
+        case .paused, .unauthorized: .orange
+        }
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -328,7 +455,7 @@ struct MenuBarPopoverView: View {
 
             HStack {
                 Button { activity.toggleTracking() } label: {
-                    Label(trackingAction, systemImage: activity.status == .active || activity.status == .unavailable ? "pause" : "play")
+                    Label(trackingAction, systemImage: trackingIcon)
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
@@ -360,9 +487,18 @@ struct MenuBarPopoverView: View {
 
     private var trackingAction: String {
         switch activity.status {
-        case .active, .unavailable: return "暂停统计"
+        case .active: return "暂停统计"
+        case .unavailable: return "重试监听"
         case .paused: return "恢复统计"
         case .unauthorized: return "开启统计"
+        }
+    }
+
+    private var trackingIcon: String {
+        switch activity.status {
+        case .active: return "pause"
+        case .unavailable: return "arrow.clockwise"
+        case .paused, .unauthorized: return "play"
         }
     }
 }
@@ -408,8 +544,7 @@ struct MainWorkspaceView: View {
     private var sidebar: some View {
         let activeMinutes = RhythmDay(activity.current.rhythm).total.activeMinutes
         let unlockedCount = activity.unlockedShortcuts.count
-        let streak = WorkdayStreakStats.compute(days: activity.days, today: activity.today,
-                                                estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+        let streak = activity.streak
         let fun = FunMetrics(activity: activity.current, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
         let recommendedShortcut = activity.weeklyRecommendedShortcut(unlocked: Set(activity.unlockedShortcuts.keys))
 
@@ -562,7 +697,10 @@ struct MainWorkspaceView: View {
         case .friends:
             FriendsView(activity: activity, friends: friends, controller: controller, theme: theme.current, appearance: theme.appearance)
         case .settings:
-            SettingsView(activity: activity, friends: friends, health: activity.health, theme: theme)
+            SettingsView(activity: activity, friends: friends, health: activity.health,
+                         theme: theme, controller: controller) {
+                workspace.selectedTab = .friends
+            }
         }
     }
 }
@@ -1514,10 +1652,21 @@ struct SettingsView: View {
     @ObservedObject var friends: FriendsStore
     @ObservedObject var health: HealthReminderController
     @ObservedObject var theme: ThemeStore
+    @ObservedObject var controller: AppController
+    var onOpenFriends: (() -> Void)? = nil
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
     @State private var startupHint = ""
     @State private var clearHistory = false
-    @State private var leaveGroup = false
+    @State private var leavingSession: FriendsStore.GroupSession?
+    @State private var settingsDiagnostic: ConnectionDiagnostic?
+    @State private var testingConnection = false
+    @State private var pendingImportData: Data?
+    @State private var showImportModeAlert = false
+    @State private var backupNotice = ""
+    @State private var backupNoticeIsError = false
+    @State private var checkingUpdate = false
+    @State private var updateMessage = ""
+    @State private var updateReleaseURL: URL?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -1535,6 +1684,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         friendsSettingsCard
                         privacyNoticeCard
+                        aboutCard
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -1549,11 +1699,39 @@ struct SettingsView: View {
         } message: {
             Text("这会清除当前 Mac 上的累计数据。好友榜数据可通过关闭共享移除。")
         }
-        .alert(friends.membership?.owner == true ? "解散小组？" : "退出小组？", isPresented: $leaveGroup) {
-            Button("取消", role: .cancel) {}
-            Button("确认", role: .destructive) { Task { await friends.leave() } }
+        .alert("导入本机汇总备份", isPresented: $showImportModeAlert) {
+            Button("取消", role: .cancel) { pendingImportData = nil }
+            Button("合并（保留较大值）") { performImport(mode: .merge) }
+            Button("覆盖当前本机历史", role: .destructive) { performImport(mode: .replace) }
         } message: {
-            Text(friends.membership?.owner == true ? "所有成员将失去访问权限，组内榜单会被移除。" : "你的榜单记录会被移除，本机个人历史继续保留。")
+            Text("备份文件仅包含每日统计汇总与已解锁快捷键。选择合并时，同日将保留按键较多的记录。")
+        }
+        .alert(
+            leavingSession?.membership.owner == true ? "解散或退出小组？" : "退出小组？",
+            isPresented: Binding(get: { leavingSession != nil }, set: { if !$0 { leavingSession = nil } }),
+            presenting: leavingSession
+        ) { session in
+            Button("取消", role: .cancel) { leavingSession = nil }
+            if session.membership.owner {
+                Button("去转让群主") {
+                    leavingSession = nil
+                    friends.selectGroup(session.id)
+                    onOpenFriends?()
+                }
+                Button("直接解散小组", role: .destructive) {
+                    leavingSession = nil
+                    Task { await friends.leave(groupID: session.id) }
+                }
+            } else {
+                Button("确认退出", role: .destructive) {
+                    leavingSession = nil
+                    Task { await friends.leave(groupID: session.id) }
+                }
+            }
+        } message: { session in
+            Text(session.membership.owner
+                 ? "若「\(session.membership.title)」还有其他成员，建议先去「好友榜 → 管理」转让群主后再退出；直接解散将移除全部成员权限与组内榜单。"
+                 : "你从「\(session.membership.title)」退出后，服务端榜单记录会被移除，本机个人历史继续保留。")
         }
     }
 
@@ -1567,6 +1745,9 @@ struct SettingsView: View {
 
             Toggle("登录后启动", isOn: Binding(get: { startsAtLogin }, set: updateLogin))
             if !startupHint.isEmpty { Text(startupHint).font(.caption).foregroundStyle(.secondary) }
+            Picker("菜单栏显示", selection: $controller.menuBarDisplayMode) {
+                ForEach(MenuBarDisplayMode.allCases) { Text($0.rawValue).tag($0) }
+            }
             Toggle("统计快捷键", isOn: $activity.countsShortcuts)
             Text("已收录 \(ShortcutCatalog.count) 个组合。每天的快捷键次数仅保存在本机。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -1575,7 +1756,20 @@ struct SettingsView: View {
             }
             Text("标签参考全部本机历史，最近 30 天权重更高。")
                 .font(.caption).foregroundStyle(.secondary)
-            Button("清除本机历史…") { clearHistory = true }
+            Divider()
+            Text("本机数据导出与备份（仅每日汇总，不含原始按键）")
+                .font(.caption.weight(.medium))
+            HStack(spacing: 8) {
+                Button("导出 JSON 备份…") { exportJSONBackup() }
+                Button("导入 JSON 备份…") { selectJSONBackup() }
+                Button("导出 CSV 表格…") { exportCSVTable() }
+            }
+            if !backupNotice.isEmpty {
+                Text(backupNotice)
+                    .font(.caption)
+                    .foregroundStyle(backupNoticeIsError ? .orange : .green)
+            }
+            Button("清除本机历史…", role: .destructive) { clearHistory = true }
             if let warning = activity.storageWarning {
                 Text(warning).font(.caption).foregroundStyle(.orange)
             }
@@ -1592,40 +1786,45 @@ struct SettingsView: View {
 
         private var statusColor: Color {
             switch status {
-            case .active, .unavailable: return .green
+            case .active: return .green
             case .paused: return .secondary
             case .unauthorized: return .orange
+            case .unavailable: return .red
             }
         }
 
         private var statusTitle: String {
             switch status {
-            case .active, .unavailable: return "正在统计本机键鼠输入"
+            case .active: return "正在统计本机键鼠输入"
             case .paused: return "统计已暂停（仍保留历史数据）"
             case .unauthorized: return "未授予「输入监控」系统权限"
+            case .unavailable: return "输入监听暂不可用"
             }
         }
 
         private var statusDetail: String {
             switch status {
-            case .active, .unavailable: return "MenuBar 下拉菜单中也可随时一键暂停或恢复。"
+            case .active: return "MenuBar 下拉菜单中也可随时一键暂停或恢复。"
             case .paused: return "恢复后将重新开始累计今日与分时数据。"
             case .unauthorized: return "点击右侧「开启统计」前往系统设置授予输入监控权限。"
+            case .unavailable: return "未能启动系统输入监听，请确认「输入监控」权限后点击重试。"
             }
         }
 
         private var buttonLabel: String {
             switch status {
-            case .active, .unavailable: return "暂停统计"
+            case .active: return "暂停统计"
             case .paused: return "恢复统计"
             case .unauthorized: return "开启统计"
+            case .unavailable: return "重试监听"
             }
         }
 
         private var buttonIcon: String {
             switch status {
-            case .active, .unavailable: return "pause.circle.fill"
+            case .active: return "pause.circle.fill"
             case .paused, .unauthorized: return "play.circle.fill"
+            case .unavailable: return "arrow.clockwise.circle.fill"
             }
         }
 
@@ -1697,21 +1896,89 @@ struct SettingsView: View {
     private var friendsSettingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("好友榜", systemImage: "person.2.fill").font(.headline)
-            if let membership = friends.membership {
-                Toggle("共享每日总量", isOn: Binding(get: { friends.sharing }, set: { value in
-                    Task { await friends.changeSharing(value) }
-                }))
-                .disabled(friends.busy || friends.pending != nil)
-                if friends.pending != nil {
-                    Text("待同步移除。联网后会自动重试。").font(.caption).foregroundStyle(.orange)
+            if !friends.groups.isEmpty {
+                ForEach(friends.groups) { session in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(session.membership.title)
+                                .font(.callout.weight(.semibold))
+                            if session.membership.owner {
+                                Text("群主")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(theme.current.primary.opacity(0.14), in: Capsule())
+                            }
+                            Spacer()
+                            Text(friends.serviceOriginLabel(for: session.url))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("昵称：\(session.membership.nickname)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Toggle("共享每日总量", isOn: Binding(
+                            get: { session.sharing },
+                            set: { value in Task { await friends.changeSharing(value, for: session.id) } }
+                        ))
+                        .disabled(friends.busy || session.pending != nil)
+                        if session.pending != nil {
+                            Text("待同步移除。联网后会自动重试。").font(.caption).foregroundStyle(.orange)
+                        }
+                        HStack {
+                            Button(session.membership.owner ? "解散 / 退出…" : "退出小组…", role: .destructive) {
+                                leavingSession = session
+                            }
+                            .disabled(friends.busy || session.pending == .leave)
+                            Spacer()
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                 }
-                Button(membership.owner ? "解散小组…" : "退出小组…", role: .destructive) { leaveGroup = true }
-                    .disabled(friends.busy || friends.pending == .leave)
-            } else {
-                TextField("服务地址", text: $friends.endpoint)
-                    .textFieldStyle(.roundedBorder)
+            }
+            Divider()
+            if FriendsServiceConfig.hasOfficialEndpoint {
+                Picker("新小组服务模式", selection: $friends.serviceMode) {
+                    ForEach(FriendsServiceMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            if !FriendsServiceConfig.hasOfficialEndpoint || friends.serviceMode == .custom {
+                HStack(spacing: 8) {
+                    TextField("服务地址", text: $friends.endpoint)
+                        .textFieldStyle(.roundedBorder)
+                    Button(testingConnection ? "测试中…" : "测试连接") {
+                        testingConnection = true
+                        Task {
+                            settingsDiagnostic = await friends.testConnection()
+                            testingConnection = false
+                        }
+                    }
+                    .disabled(testingConnection || friends.activeEndpointText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
                 Text("加入小组前填写好友榜服务地址。远程服务要求 HTTPS，本地联调填写 http://127.0.0.1:8765。")
                     .font(.caption).foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text("默认直连官方托管服务。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(testingConnection ? "测试中…" : "测试连接") {
+                        testingConnection = true
+                        Task {
+                            settingsDiagnostic = await friends.testConnection()
+                            testingConnection = false
+                        }
+                    }
+                    .disabled(testingConnection)
+                }
+            }
+            if let settingsDiagnostic {
+                Label(settingsDiagnostic.message,
+                      systemImage: settingsDiagnostic.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(settingsDiagnostic.ok ? .green : .orange)
             }
             Text("逐键和快捷键次数仅保存在本机。").font(.caption).foregroundStyle(.secondary)
             if let notice = friends.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
@@ -1766,6 +2033,159 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72),
                     in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private var aboutCard: some View {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("版本与更新", systemImage: "arrow.down.circle").font(.headline)
+                Spacer()
+                Text("v\(version)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                Button(checkingUpdate ? "检查中…" : "检查更新") {
+                    Task { await checkForUpdates(currentVersion: version) }
+                }
+                .disabled(checkingUpdate)
+                if let url = updateReleaseURL {
+                    Button("前往发布页") { NSWorkspace.shared.open(url) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            if !updateMessage.isEmpty {
+                Text(updateMessage).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+    }
+
+    private func exportJSONBackup() {
+        backupNotice = ""
+        backupNoticeIsError = false
+        do {
+            let data = try activity.exportBackupJSON()
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "KeyMouseRank-backup-\(activity.today).json"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            backupNotice = "已导出备份：\(url.lastPathComponent)"
+        } catch {
+            backupNoticeIsError = true
+            backupNotice = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func selectJSONBackup() {
+        backupNotice = ""
+        backupNoticeIsError = false
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            pendingImportData = data
+            showImportModeAlert = true
+        } catch {
+            backupNoticeIsError = true
+            backupNotice = "无法读取备份文件。"
+        }
+    }
+
+    private func performImport(mode: BackupImportMode) {
+        guard let data = pendingImportData else { return }
+        pendingImportData = nil
+        do {
+            let count = try activity.importBackupJSON(data, mode: mode)
+            backupNoticeIsError = false
+            backupNotice = "已成功导入 \(count) 天汇总记录。"
+        } catch {
+            backupNoticeIsError = true
+            backupNotice = error.localizedDescription
+        }
+    }
+
+    private func exportCSVTable() {
+        backupNotice = ""
+        backupNoticeIsError = false
+        let csv = activity.exportSummaryCSV()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "KeyMouseRank-summary-\(activity.today).csv"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(csv.utf8).write(to: url, options: .atomic)
+            backupNotice = "已导出 CSV：\(url.lastPathComponent)"
+        } catch {
+            backupNoticeIsError = true
+            backupNotice = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func checkForUpdates(currentVersion: String) async {
+        checkingUpdate = true
+        updateMessage = ""
+        updateReleaseURL = nil
+        defer { checkingUpdate = false }
+        guard let endpoint = Bundle.main.object(forInfoDictionaryKey: "ReleaseMetadataURL") as? String,
+              let url = URL(string: endpoint), url.scheme == "https", url.host != nil else {
+            updateMessage = "更新服务尚未配置。"
+            return
+        }
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 8
+        struct ReleaseMetadata: Decodable {
+            let tag_name: String
+            let html_url: String
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  http.url?.scheme == url.scheme, http.url?.host == url.host, http.url?.port == url.port else {
+                updateMessage = "暂时无法获取最新版本信息。"
+                return
+            }
+            let release = try JSONDecoder().decode(ReleaseMetadata.self, from: data)
+            if Self.isVersionNewer(release.tag_name, than: currentVersion) {
+                guard let releaseURL = URL(string: release.html_url), releaseURL.scheme == url.scheme,
+                      releaseURL.host == url.host, releaseURL.port == url.port, releaseURL.user == nil,
+                      releaseURL.password == nil else {
+                    updateMessage = "发布页地址无效。"
+                    return
+                }
+                updateMessage = "发现新版本 \(release.tag_name)（当前 v\(currentVersion)）"
+                updateReleaseURL = releaseURL
+            } else {
+                updateMessage = "当前已是最新版本（v\(currentVersion)）。"
+            }
+        } catch {
+            updateMessage = "检查更新失败，请检查网络连接。"
+        }
+    }
+
+    private static func isVersionNewer(_ remote: String, than local: String) -> Bool {
+        func parts(_ text: String) -> [Int] {
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: #"^[vV]"#, with: "", options: .regularExpression)
+                .split(separator: "-", maxSplits: 1).first.map(String.init) ?? ""
+            return cleaned.split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let r = parts(remote)
+        let l = parts(local)
+        let count = max(r.count, l.count)
+        for index in 0..<count {
+            let rv = index < r.count ? r[index] : 0
+            let lv = index < l.count ? l[index] : 0
+            if rv != lv { return rv > lv }
+        }
+        return false
     }
 
     private func updateLogin(_ enabled: Bool) {

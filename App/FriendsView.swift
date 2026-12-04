@@ -35,8 +35,15 @@ struct FriendsView: View {
         }
     }
 
+    private enum JoinMode: String, CaseIterable, Identifiable {
+        case join = "加入小组"
+        case create = "创建小组"
+        case recover = "找回身份"
+        var id: Self { self }
+    }
+
     private enum Sheet: String, Identifiable {
-        case management, awards, invitation, recap
+        case management, awards, invitation, recap, nickname, recovery
         var id: Self { self }
     }
 
@@ -50,28 +57,36 @@ struct FriendsView: View {
     @State private var day = RankDay.key()
     @State private var sort = Column.presses
     @State private var ascending = false
-    @State private var create = false
+    @State private var joinMode = JoinMode.join
+    @State private var addingGroup = false
     @State private var confirm = false
     @State private var nickname = ""
     @State private var invite = ""
     @State private var title = ""
+    @State private var recoveryInput = ""
     @State private var joiningTitle = ""
-    @State private var showEndpoint = false
+    @State private var showCustomEndpoint = false
+    @State private var diagnostic: ConnectionDiagnostic?
+    @State private var testingConnection = false
     @State private var sheet: Sheet?
     @State private var confirmingParticipation = false
     @State private var removing: FriendRow?
+    @State private var transferring: FriendRow?
     @State private var inviteFeedback = ""
+    @State private var editingNickname = ""
+    @State private var generatedRecovery: RecoveryCodeReply?
+    @State private var recoveryFeedback = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            if let membership = friends.membership {
-                board(membership)
+            if let session = friends.activeSession, !addingGroup {
+                board(session)
             } else if confirm {
                 consent
             } else {
                 joinForm
             }
-            if let notice = friends.notice, !friends.offline || friends.membership == nil {
+            if let notice = friends.notice, !friends.offline || friends.membership == nil || addingGroup {
                 Text(notice).font(.callout).foregroundStyle(.orange)
             }
         }
@@ -86,8 +101,13 @@ struct FriendsView: View {
         .onChange(of: activity.today) { previous in
             if day == previous || !RankDay.recent().contains(day) { day = activity.today }
         }
-        .onChange(of: friends.membership?.id) { id in
-            if id != nil { confirm = false; sheet = nil; inviteFeedback = "" }
+        .onChange(of: friends.activeGroupID) { _ in
+            confirm = false
+            sheet = nil
+            inviteFeedback = ""
+            if friends.activeSession != nil && friends.incomingInvitation == nil {
+                addingGroup = false
+            }
         }
         .sheet(item: $sheet) { item in
             Group {
@@ -104,10 +124,14 @@ struct FriendsView: View {
                     }
                 case .recap:
                     if let membership = friends.membership, let challenge = friends.challenge, let recaps = challenge.recaps {
-                        GroupRecapView(title: membership.title, recaps: recaps, awards: challenge.awards,
+                        GroupRecapView(title: membership.title, memberID: membership.id, recaps: recaps, awards: challenge.awards,
                                        activity: activity, includesPersonalActivity: friends.challengeSharing,
                                        theme: theme)
                     }
+                case .nickname:
+                    nicknameSheet
+                case .recovery:
+                    recoverySheet
                 }
             }
             .tint(theme.primary)
@@ -123,57 +147,124 @@ struct FriendsView: View {
 
     private func applyInvitation(_ invitation: GroupInvitation?) {
         guard let invitation else { return }
-        create = false
+        addingGroup = true
+        joinMode = .join
         confirm = false
         invite = invitation.code
-        showEndpoint = true
+        showCustomEndpoint = friends.serviceMode == .custom
+        diagnostic = nil
     }
 
     private var cardSurface: Color {
         Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72)
     }
 
+    private var canProceedJoinForm: Bool {
+        guard !friends.busy, !friends.activeEndpointText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        switch joinMode {
+        case .join: return !nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !invite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .create: return !nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .recover: return !recoveryInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private var currentServiceLabel: String {
+        if friends.serviceMode == .official, FriendsServiceConfig.hasOfficialEndpoint {
+            return "官方托管服务"
+        }
+        let raw = friends.activeEndpointText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: raw), let host = url.host {
+            if ["127.0.0.1", "localhost"].contains(host) { return "本机联调（\(host)）" }
+            return "自定义服务（\(host)）"
+        }
+        return "自定义 / 自建服务"
+    }
+
     private var joinForm: some View {
         HStack(alignment: .top, spacing: 18) {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(create ? "创建好友小组" : "加入好友小组").font(.title2.bold())
-                    Text("与同事或好友组队，每日轻松比拼键鼠活跃度。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    if create { TextField("小组名称", text: $title) }
-                    else { TextField("8 位小组邀请码", text: $invite) }
-                    TextField("组内昵称", text: $nickname)
-                    if showEndpoint || friends.endpoint.isEmpty {
-                        TextField("好友榜服务地址", text: $friends.endpoint)
-                            .help("远程服务使用 HTTPS。本地联调用 http://127.0.0.1:8765。")
-                    } else {
-                        Button("更改服务地址（当前：\(friends.endpoint)）") { showEndpoint = true }
-                            .buttonStyle(.link)
-                            .font(.caption)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(joinMode == .create ? "创建好友小组" : joinMode == .recover ? "恢复小组身份" : "加入好友小组")
+                            .font(.title2.bold())
+                        Text(joinMode == .recover
+                             ? "在新 Mac 上凭恢复口令找回原有成员或群主身份，原设备凭证将自动失效。"
+                             : "与同事或好友组队，每日轻松比拼键鼠活跃度。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if addingGroup && !friends.groups.isEmpty {
+                        Button("返回小组") {
+                            addingGroup = false
+                            confirm = false
+                            friends.clearIncomingInvitation()
+                        }
                     }
                 }
+
+                Picker("模式", selection: $joinMode) {
+                    ForEach(JoinMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: joinMode) { _ in confirm = false }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    switch joinMode {
+                    case .join:
+                        TextField("8 位小组邀请码", text: $invite)
+                        TextField("组内昵称", text: $nickname)
+                    case .create:
+                        TextField("小组名称", text: $title)
+                        TextField("组内昵称", text: $nickname)
+                    case .recover:
+                        TextField("恢复口令（例如 KMR-REC-XXXX-XXXX-XXXX-XXXX）", text: $recoveryInput)
+                            .monospaced()
+                    }
+
+                    endpointConfigurator
+                }
+
                 Spacer(minLength: 0)
                 Divider()
                 HStack {
-                    Button(create ? "切换为加入小组" : "切换为创建小组") { create.toggle() }
+                    Text("将连接至：\(currentServiceLabel)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Spacer()
-                    Button("继续") {
-                        if create {
-                            confirm = true
-                        } else {
+                    if joinMode == .recover {
+                        Button("找回并恢复身份") {
                             Task {
-                                if let name = await friends.groupTitle(invite: invite) {
-                                    joiningTitle = name
-                                    confirm = true
+                                if await friends.recoverMembership(recoveryCode: recoveryInput) {
+                                    addingGroup = false
+                                    recoveryInput = ""
                                 }
                             }
                         }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canProceedJoinForm)
+                    } else {
+                        Button("继续") {
+                            if joinMode == .create {
+                                confirm = true
+                            } else {
+                                Task {
+                                    if let name = await friends.groupTitle(invite: invite) {
+                                        joiningTitle = name
+                                        confirm = true
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canProceedJoinForm)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(friends.busy || nickname.isEmpty || friends.endpoint.isEmpty ||
-                              (create ? title.isEmpty : invite.isEmpty))
                 }
             }
             .textFieldStyle(.roundedBorder)
@@ -187,14 +278,69 @@ struct FriendsView: View {
         }
     }
 
+    @ViewBuilder
+    private var endpointConfigurator: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if FriendsServiceConfig.hasOfficialEndpoint {
+                HStack {
+                    Picker("服务", selection: $friends.serviceMode) {
+                        ForEach(FriendsServiceMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 230)
+
+                    Spacer()
+                    testConnectionButton
+                }
+                if friends.serviceMode == .custom || showCustomEndpoint {
+                    TextField("自定义好友榜服务地址", text: $friends.endpoint)
+                        .help("远程服务使用 HTTPS。本地联调用 http://127.0.0.1:8765。")
+                }
+            } else {
+                HStack(spacing: 8) {
+                    TextField("好友榜服务地址", text: $friends.endpoint)
+                        .help("远程服务使用 HTTPS。本地联调用 http://127.0.0.1:8765。")
+                    testConnectionButton
+                }
+                Text("官方托管服务上线后将支持免填地址直连；当前可填写自建 HTTPS 地址或本机联调 http://127.0.0.1:8765。")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            if let diagnostic {
+                Label(diagnostic.message, systemImage: diagnostic.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(diagnostic.ok ? .green : .orange)
+            }
+        }
+    }
+
+    private var testConnectionButton: some View {
+        Button {
+            testingConnection = true
+            Task {
+                diagnostic = await friends.testConnection()
+                testingConnection = false
+            }
+        } label: {
+            Text(testingConnection ? "测试中…" : "测试连接")
+        }
+        .disabled(testingConnection || friends.activeEndpointText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
     private var consent: some View {
-        HStack(alignment: .top, spacing: 18) {
+        let isCreate = joinMode == .create
+        return HStack(alignment: .top, spacing: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("确认榜单共享").font(.title2.bold())
-                Text(create ? "创建「\(title)」" : "加入「\(joiningTitle)」").font(.headline)
+                Text(isCreate ? "创建「\(title)」" : "加入「\(joiningTitle)」").font(.headline)
+                Label("同步服务：\(currentServiceLabel)", systemImage: "server.rack")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text("小组成员可看到以下内容").font(.callout).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("组内昵称", systemImage: "person.fill")
+                    Label("组内昵称（\(nickname)）", systemImage: "person.fill")
                     Divider()
                     Label("每日按键总次数", systemImage: "keyboard")
                     Divider()
@@ -205,7 +351,7 @@ struct FriendsView: View {
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
                 Text("逐键和快捷键次数仅保存在本机。榜单从开启共享后开始累计。")
                     .font(.caption).foregroundStyle(.secondary)
-                if !create {
+                if !isCreate {
                     Text("加入后，可在好友榜查看挑战进度，再选择「参加挑战」。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -214,8 +360,16 @@ struct FriendsView: View {
                 HStack {
                     Spacer()
                     Button("返回") { confirm = false }.disabled(friends.busy)
-                    Button(create ? "同意并创建" : "同意并加入") {
-                        Task { await friends.join(invite: invite, title: title, nickname: nickname, create: create) }
+                    Button(isCreate ? "同意并创建" : "同意并加入") {
+                        Task {
+                            if await friends.join(invite: invite, title: title, nickname: nickname, create: isCreate) {
+                                addingGroup = false
+                                confirm = false
+                                invite = ""
+                                title = ""
+                                nickname = ""
+                            }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(friends.busy)
@@ -242,6 +396,9 @@ struct FriendsView: View {
             guideRow(icon: "figure.run", color: theme.tertiary,
                      title: "光标马拉松阶梯奖牌 & 本周趣榜",
                      detail: "至少 2 人接力冲刺 1k / 2k 青铜 / 5k 白银 / 10k 黄金，周末生成小组趣味颁奖。")
+            guideRow(icon: "person.3.fill", color: .blue,
+                     title: "免账号多小组切换",
+                     detail: "无需注册手机号或邮箱，可同时加入多个小组并随时通过恢复口令换机迁移。")
             guideRow(icon: "lock.shield.fill", color: .green,
                      title: "隐私可控，随时撤回",
                      detail: "逐键明细、快捷键与输入内容永不上传；关闭共享立即撤回服务端个人记录。")
@@ -270,33 +427,98 @@ struct FriendsView: View {
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
     }
 
-    private func board(_ membership: FriendMembership) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(membership.title).font(.title2.bold()).lineLimit(1)
+    private func board(_ session: FriendsStore.GroupSession) -> some View {
+        let membership = session.membership
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if friends.groups.count > 1 {
+                    Menu {
+                        ForEach(friends.groups) { item in
+                            Button {
+                                friends.selectGroup(item.id)
+                            } label: {
+                                if item.id == session.id {
+                                    Label("\(item.membership.title)（\(item.membership.nickname)）", systemImage: "checkmark")
+                                } else {
+                                    Text("\(item.membership.title)（\(item.membership.nickname)）")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(membership.title).font(.title2.bold()).lineLimit(1)
+                            Image(systemName: "chevron.down.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                } else {
+                    Text(membership.title).font(.title2.bold()).lineLimit(1)
+                }
+
+                Text(friends.serviceOriginLabel(for: session.url))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+                    .lineLimit(1)
+
+                Button {
+                    joinMode = .join
+                    confirm = false
+                    diagnostic = nil
+                    addingGroup = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .help("加入或创建新小组")
+
+                Spacer()
+
+                Button("改昵称") {
+                    editingNickname = membership.nickname
+                    sheet = .nickname
+                }
+                .disabled(friends.busy || friends.pending == .leave)
+
+                Button("恢复口令") {
+                    generatedRecovery = nil
+                    recoveryFeedback = ""
+                    sheet = .recovery
+                }
+                .disabled(friends.busy || friends.pending == .leave)
+
                 if membership.owner {
                     Button("管理") { sheet = .management }.disabled(friends.pending == .leave)
                 }
-                Spacer()
+
                 Picker("日期", selection: $day) {
                     ForEach(RankDay.recent(), id: \.self) { date in
                         Text(date == activity.today ? "今天 · \(RankDay.label(date))" : RankDay.label(date)).tag(date)
                     }
                 }.labelsHidden().frame(width: 144)
+
                 Button { sheet = .awards } label: { Label("小组奖章", systemImage: "medal") }
                     .disabled(friends.challenge == nil)
+
                 if friends.invitation != nil {
                     Button { sheet = .invitation } label: { Label("邀请好友", systemImage: "person.badge.plus") }
                         .buttonStyle(.borderedProminent)
                         .disabled((friends.challenge.map { $0.weekEnd < activity.today } ?? true) || friends.pending != nil)
                 }
             }
+
             if let challenge = friends.challenge {
                 let participating = friends.challengeSharing && challenge.weekStart <= activity.today && activity.today <= challenge.weekEnd
+                let qKey = participating ? activity.todayQualifyingKey(for: membership.id) : nil
+                let qAltKey = participating ? activity.todayQualifyingAltKey(for: membership.id) : nil
                 GroupChallengeCards(
                     challenge: challenge,
-                    qualifyingKey: participating ? activity.todayQualifyingKey : nil,
-                    qualifyingAltKey: participating ? activity.todayQualifyingAltKey : nil,
+                    qualifyingKey: qKey,
+                    qualifyingAltKey: qAltKey,
                     personalAward: participating ? challenge.personalAwards?
                         .filter { $0.weekStart == challenge.weekStart }
                         .max(by: { $0.resolvedTier < $1.resolvedTier }) : nil,
@@ -304,8 +526,7 @@ struct FriendsView: View {
                 )
                 HStack {
                     Text(participating
-                         ? challenge.contributionPrompt(qualifyingKey: activity.todayQualifyingKey,
-                                                        qualifyingAltKey: activity.todayQualifyingAltKey) ?? "本周挑战进度很棒，继续保持！"
+                         ? challenge.contributionPrompt(qualifyingKey: qKey, qualifyingAltKey: qAltKey) ?? "本周挑战进度很棒，继续保持！"
                          : friends.challengeSharing ? "正在等待本周挑战进度更新。"
                          : "参加挑战后，你的常用键和光标里程可以为小组贡献进度。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -332,7 +553,8 @@ struct FriendsView: View {
             } else if friends.board(day) != nil && !friends.offline && !friends.busy {
                 Text("更新好友榜服务后可查看小组挑战。").font(.caption).foregroundStyle(.secondary)
             }
-            if friends.challengeSharing { challengeSyncStatus }
+
+            if friends.challengeSharing { challengeSyncStatus(memberID: membership.id) }
             if friends.pending != nil || friends.offline || !friends.sharing {
                 Text(friends.pending != nil ? "待同步移除 · 恢复连接后会自动重试" :
                         friends.offline ? "当前离线 · 恢复连接后自动补传" : "你已关闭榜单共享")
@@ -379,10 +601,10 @@ struct FriendsView: View {
         }
     }
 
-    private var challengeSyncStatus: some View {
+    private func challengeSyncStatus(memberID: String) -> some View {
         let week = RhythmDay.week(containing: RankDay.date(activity.today) ?? .now)
         let first = week.first ?? activity.today
-        let localMeters = activity.challengeMeters(from: first, through: activity.today)
+        let localMeters = activity.challengeMeters(for: memberID, from: first, through: activity.today)
         let receipt = friends.challengeReceipt
         let synced = receipt.flatMap { $0.weekStart == first ? $0.meters : nil }
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -396,10 +618,10 @@ struct FriendsView: View {
                 }
                 if let receipt {
                     let clock = receipt.syncedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: RankDay.zone))
-                    Text("今日记录 \(CursorDistance.formatted(meters: activity.todayChallengeMeters)) · 上次同步 \(RankDay.key(receipt.syncedAt)) \(clock)")
+                    Text("今日记录 \(CursorDistance.formatted(meters: activity.todayChallengeMeters(for: memberID))) · 上次同步 \(RankDay.key(receipt.syncedAt)) \(clock)")
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("今日记录 \(CursorDistance.formatted(meters: activity.todayChallengeMeters)) · 尚无已确认的同步时间")
+                    Text("今日记录 \(CursorDistance.formatted(meters: activity.todayChallengeMeters(for: memberID))) · 尚无已确认的同步时间")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -503,6 +725,7 @@ struct FriendsView: View {
         VStack(alignment: .leading, spacing: 13) {
             Text("小组管理").font(.title2.bold())
             if let membership = friends.membership, let invite = membership.invite {
+                let others = friends.managedMembers.filter { $0.id != membership.id }
                 HStack {
                     Text("邀请码").foregroundStyle(.secondary)
                     Text(invite).monospaced().textSelection(.enabled)
@@ -519,16 +742,25 @@ struct FriendsView: View {
                 }
                 if !inviteFeedback.isEmpty { Text(inviteFeedback).font(.caption).foregroundStyle(.secondary) }
                 Divider()
-                ScrollView {
-                    ForEach(friends.managedMembers.filter { $0.id != membership.id }) { member in
-                        HStack {
-                            Text(member.nickname)
-                            Spacer()
-                            Button("移除…", role: .destructive) { removing = member }
-                                .disabled(friends.busy || friends.pending != nil)
-                        }.padding(.vertical, 4)
-                    }
-                }.frame(maxHeight: 100)
+                if others.isEmpty {
+                    Text("暂无其他小组成员。").font(.caption).foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                } else {
+                    ScrollView {
+                        ForEach(others) { member in
+                            HStack(spacing: 8) {
+                                Text(member.nickname)
+                                Spacer()
+                                Button("设为群主…") { transferring = member }
+                                    .disabled(friends.busy || friends.pending != nil)
+                                Button("移除…", role: .destructive) { removing = member }
+                                    .disabled(friends.busy || friends.pending != nil)
+                            }.padding(.vertical, 4)
+                        }
+                    }.frame(maxHeight: 140)
+                }
+                Text("如需退出小组且仍有其他成员，建议先转让群主再退出。")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
             if let notice = friends.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
             HStack {
@@ -537,7 +769,7 @@ struct FriendsView: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
         .task { await friends.loadMembers() }
         .alert("移除小组成员？", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
@@ -550,5 +782,94 @@ struct FriendsView: View {
         } message: { member in
             Text("\(member.nickname) 将失去查看小组榜单的权限，个人本机历史会保留。")
         }
+        .alert("转让群主身份？", isPresented: Binding(
+            get: { transferring != nil }, set: { if !$0 { transferring = nil } }
+        ), presenting: transferring) { member in
+            Button("取消", role: .cancel) { transferring = nil }
+            Button("确认转让") {
+                transferring = nil
+                Task {
+                    if await friends.transferOwner(to: member.id) {
+                        sheet = nil
+                    }
+                }
+            }
+        } message: { member in
+            Text("转让后，\(member.nickname) 将成为新群主并接管邀请码与成员管理；你将变为普通成员。")
+        }
+    }
+
+    private var nicknameSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("修改组内昵称").font(.title3.bold())
+            TextField("新昵称（1 到 24 个可见字符）", text: $editingNickname)
+                .textFieldStyle(.roundedBorder)
+            Text("仅修改当前小组中的展示名称，历史与本周趣榜会即时更新。")
+                .font(.caption).foregroundStyle(.secondary)
+            if let notice = friends.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("取消") { sheet = nil }
+                Button("保存") {
+                    Task {
+                        if await friends.updateNickname(editingNickname) {
+                            sheet = nil
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(friends.busy || editingNickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+
+    private var recoverySheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("小组身份恢复口令").font(.title3.bold())
+            Text("无需注册账号。若需更换 Mac 或重装系统，可生成一枚 7 天有效的一次性口令，在新设备找回当前小组身份与历史进度；恢复后旧设备凭证将立即失效。")
+                .font(.caption).foregroundStyle(.secondary)
+
+            if let reply = generatedRecovery {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(reply.recoveryCode)
+                        .font(.title3.monospaced().bold())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(10)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    HStack {
+                        Text("有效期至 \(reply.expiresAt)（单次有效）")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("复制口令") {
+                            NSPasteboard.general.clearContents()
+                            let ok = NSPasteboard.general.setString(reply.recoveryCode, forType: .string)
+                            recoveryFeedback = ok ? "已复制恢复口令，请妥善保存" : "复制失败"
+                        }
+                    }
+                    if !recoveryFeedback.isEmpty {
+                        Text(recoveryFeedback).font(.caption).foregroundStyle(.green)
+                    }
+                }
+            }
+
+            if let notice = friends.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
+
+            HStack {
+                Button(generatedRecovery == nil ? "生成恢复口令" : "重新生成") {
+                    recoveryFeedback = ""
+                    Task {
+                        generatedRecovery = await friends.generateRecoveryCode()
+                    }
+                }
+                .disabled(friends.busy)
+                Spacer()
+                Button("完成") { sheet = nil }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 450)
     }
 }

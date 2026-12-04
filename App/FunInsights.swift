@@ -257,11 +257,18 @@ struct KeyboardHeatmapView: View {
         let width: CGFloat
     }
 
+    enum LayoutMode: String, CaseIterable, Identifiable {
+        case compact = "紧凑布局"
+        case full = "全尺寸（含小键盘）"
+        var id: Self { self }
+    }
+
     let keys: [String: Int]
     var compact = false
     var showCounts = true
     var theme: AppTheme = .ocean
     @State private var hoveredKey: KeySpec?
+    @State private var layoutMode = LayoutMode.compact
 
     static let macLayoutRows: [[KeySpec]] = [
         [
@@ -356,6 +363,38 @@ struct KeyboardHeatmapView: View {
         ]
     ]
 
+    static let numpadRows: [[KeySpec]] = [
+        [],
+        [
+            KeySpec(id: "np-clear", label: "⌧", keyName: "Clear", width: 1),
+            KeySpec(id: "np-eq", label: "=", keyName: "小键盘 =", width: 1),
+            KeySpec(id: "np-div", label: "/", keyName: "小键盘 /", width: 1),
+            KeySpec(id: "np-mul", label: "*", keyName: "小键盘 *", width: 1)
+        ],
+        [
+            KeySpec(id: "np-7", label: "7", keyName: "小键盘 7", width: 1),
+            KeySpec(id: "np-8", label: "8", keyName: "小键盘 8", width: 1),
+            KeySpec(id: "np-9", label: "9", keyName: "小键盘 9", width: 1),
+            KeySpec(id: "np-sub", label: "-", keyName: "小键盘 -", width: 1)
+        ],
+        [
+            KeySpec(id: "np-4", label: "4", keyName: "小键盘 4", width: 1),
+            KeySpec(id: "np-5", label: "5", keyName: "小键盘 5", width: 1),
+            KeySpec(id: "np-6", label: "6", keyName: "小键盘 6", width: 1),
+            KeySpec(id: "np-add", label: "+", keyName: "小键盘 +", width: 1)
+        ],
+        [
+            KeySpec(id: "np-1", label: "1", keyName: "小键盘 1", width: 1),
+            KeySpec(id: "np-2", label: "2", keyName: "小键盘 2", width: 1),
+            KeySpec(id: "np-3", label: "3", keyName: "小键盘 3", width: 1),
+            KeySpec(id: "np-enter", label: "⌤", keyName: "小键盘回车", width: 1)
+        ],
+        [
+            KeySpec(id: "np-0", label: "0", keyName: "小键盘 0", width: 2),
+            KeySpec(id: "np-dot", label: ".", keyName: "小键盘 .", width: 1)
+        ]
+    ]
+
     private var totalPresses: Int {
         keys.values.reduce(0, +)
     }
@@ -368,26 +407,38 @@ struct KeyboardHeatmapView: View {
     var body: some View {
         let spacing: CGFloat = compact ? 3 : 4
         let keyHeight: CGFloat = compact ? 22 : 30
+        let fullLayout = !compact && layoutMode == .full
+        let boardHeight = keyHeight * 5.76 + spacing * 5
+
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            VStack(spacing: spacing) {
-                ForEach(Array(Self.macLayoutRows.enumerated()), id: \.offset) { rowIndex, row in
-                    let height = rowIndex == 0 ? keyHeight * 0.76 : keyHeight
-                    GeometryReader { geometry in
-                        let totalUnits = row.reduce(CGFloat(0)) { $0 + $1.width }
-                        let available = max(1, geometry.size.width - spacing * CGFloat(row.count - 1))
-                        let unit = available / totalUnits
-                        HStack(spacing: spacing) {
-                            ForEach(row) { spec in
-                                let count = keys[spec.keyName, default: 0]
-                                let intensity = count > 0 ? log1p(Double(count)) / logMax : 0
-                                keycap(spec, count: count, intensity: intensity,
-                                       width: unit * spec.width, height: height)
-                            }
-                        }
+            if !compact {
+                HStack {
+                    Picker("键盘布局", selection: $layoutMode) {
+                        ForEach(LayoutMode.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    .frame(height: height)
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                    Spacer()
                 }
             }
+
+            GeometryReader { geometry in
+                let numpadGap: CGFloat = fullLayout ? 10 : 0
+                let totalWidth = max(1, geometry.size.width - numpadGap)
+                let mainWidth = fullLayout ? totalWidth * (14.5 / 18.5) : geometry.size.width
+                let numpadWidth = max(1, totalWidth - mainWidth)
+                HStack(alignment: .top, spacing: numpadGap) {
+                    mainKeyboard(width: mainWidth, spacing: spacing, keyHeight: keyHeight)
+                        .frame(width: mainWidth, height: boardHeight)
+                    if fullLayout {
+                        numpadKeyboard(width: numpadWidth, spacing: spacing, keyHeight: keyHeight)
+                            .frame(width: numpadWidth, height: boardHeight)
+                    }
+                }
+            }
+            .frame(height: boardHeight)
+
             if !compact {
                 HStack {
                     if let hovered = hoveredKey {
@@ -407,6 +458,65 @@ struct KeyboardHeatmapView: View {
                 }
             }
         }
+    }
+
+    private func mainKeyboard(width: CGFloat, spacing: CGFloat, keyHeight: CGFloat) -> some View {
+        VStack(spacing: spacing) {
+            ForEach(Array(Self.macLayoutRows.enumerated()), id: \.offset) { rowIndex, row in
+                let height = rowIndex == 0 ? keyHeight * 0.76 : keyHeight
+                let totalUnits = row.reduce(CGFloat(0)) { $0 + $1.width }
+                let available = max(1, width - spacing * CGFloat(max(0, row.count - 1)))
+                let unit = available / max(1, totalUnits)
+                HStack(spacing: spacing) {
+                    ForEach(row) { spec in
+                        keycapCell(spec, width: unit * spec.width, height: height)
+                    }
+                }
+                .frame(height: height)
+            }
+        }
+    }
+
+    private func numpadKeyboard(width: CGFloat, spacing: CGFloat, keyHeight: CGFloat) -> some View {
+        let available = max(1, width - spacing * 3)
+        let unit = available / 4.0
+        let enterSpec = Self.numpadRows[4][3]
+        return VStack(alignment: .leading, spacing: spacing) {
+            Color.clear.frame(height: keyHeight * 0.76)
+            ForEach(1...3, id: \.self) { rowIndex in
+                let row = Self.numpadRows[rowIndex]
+                HStack(spacing: spacing) {
+                    ForEach(row) { spec in
+                        keycapCell(spec, width: unit * spec.width, height: keyHeight)
+                    }
+                }
+                .frame(height: keyHeight)
+            }
+            HStack(alignment: .top, spacing: spacing) {
+                VStack(spacing: spacing) {
+                    HStack(spacing: spacing) {
+                        ForEach(Self.numpadRows[4].prefix(3)) { spec in
+                            keycapCell(spec, width: unit, height: keyHeight)
+                        }
+                    }
+                    .frame(height: keyHeight)
+                    HStack(spacing: spacing) {
+                        let zeroSpec = Self.numpadRows[5][0]
+                        let dotSpec = Self.numpadRows[5][1]
+                        keycapCell(zeroSpec, width: unit * 2 + spacing, height: keyHeight)
+                        keycapCell(dotSpec, width: unit, height: keyHeight)
+                    }
+                    .frame(height: keyHeight)
+                }
+                keycapCell(enterSpec, width: unit, height: keyHeight * 2 + spacing)
+            }
+        }
+    }
+
+    private func keycapCell(_ spec: KeySpec, width: CGFloat, height: CGFloat) -> some View {
+        let count = keys[spec.keyName, default: 0]
+        let intensity = count > 0 ? log1p(Double(count)) / logMax : 0
+        return keycap(spec, count: count, intensity: intensity, width: width, height: height)
     }
 
     private func keycap(_ spec: KeySpec, count: Int, intensity: Double, width: CGFloat, height: CGFloat) -> some View {

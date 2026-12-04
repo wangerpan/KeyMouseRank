@@ -1,6 +1,7 @@
 """Invite-only leaderboard for the macOS app. Start behind HTTPS for remote use."""
 import argparse
 import hashlib
+import html
 import json
 import re
 import secrets
@@ -13,17 +14,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic
 from threading import Lock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups (
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, invite TEXT NOT NULL UNIQUE
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, invite TEXT NOT NULL UNIQUE,
+    last_active_at TEXT
 );
 CREATE TABLE IF NOT EXISTS members (
     id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups ON DELETE CASCADE,
     nickname TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
-    owner INTEGER NOT NULL DEFAULT 0, sharing INTEGER NOT NULL DEFAULT 1
+    owner INTEGER NOT NULL DEFAULT 0, sharing INTEGER NOT NULL DEFAULT 1,
+    recovery_hash TEXT, recovery_expires_at TEXT
 );
 CREATE INDEX IF NOT EXISTS member_group ON members(group_id);
 CREATE TABLE IF NOT EXISTS scores (
@@ -155,16 +158,41 @@ def name(value, desc):
     return result
 
 
+ALPHABET = string.ascii_uppercase.replace("O", "").replace("I", "") + "23456789"
+RECOVERY_PATTERN = re.compile(r"^KMR-REC-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$")
+
+
 def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 def new_invite(db):
-    alphabet = string.ascii_uppercase.replace("O", "").replace("I", "") + "23456789"
     while True:
-        code = "".join(secrets.choice(alphabet) for _ in range(8))
+        code = "".join(secrets.choice(ALPHABET) for _ in range(8))
         if db.execute("SELECT 1 FROM groups WHERE invite = ?", (code,)).fetchone() is None:
             return code
+
+
+def new_recovery_code():
+    groups = ["".join(secrets.choice(ALPHABET) for _ in range(4)) for _ in range(4)]
+    return "KMR-REC-" + "-".join(groups)
+
+
+def ensure_schema(db):
+    db.executescript(SCHEMA)
+    score_cols = {row[1] for row in db.execute("PRAGMA table_info(challenge_scores)")}
+    if "alt_key" not in score_cols:
+        db.execute("ALTER TABLE challenge_scores ADD COLUMN alt_key TEXT")
+    if "alt_key_count" not in score_cols:
+        db.execute("ALTER TABLE challenge_scores ADD COLUMN alt_key_count INTEGER NOT NULL DEFAULT 0")
+    group_cols = {row[1] for row in db.execute("PRAGMA table_info(groups)")}
+    if "last_active_at" not in group_cols:
+        db.execute("ALTER TABLE groups ADD COLUMN last_active_at TEXT")
+    member_cols = {row[1] for row in db.execute("PRAGMA table_info(members)")}
+    if "recovery_hash" not in member_cols:
+        db.execute("ALTER TABLE members ADD COLUMN recovery_hash TEXT")
+    if "recovery_expires_at" not in member_cols:
+        db.execute("ALTER TABLE members ADD COLUMN recovery_expires_at TEXT")
 
 
 class RankServer(ThreadingHTTPServer):
@@ -172,6 +200,13 @@ class RankServer(ThreadingHTTPServer):
         self.database = database
         self.rate_lock = Lock()
         self.join_attempts = {}
+        self.create_attempts = {}
+        self.last_cleanup_at = 0.0
+        with closing(sqlite3.connect(self.database, timeout=5)) as db, db:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            ensure_schema(db)
         super().__init__(address, Handler)
 
     def limit_join(self, address):
@@ -188,9 +223,35 @@ class RankServer(ThreadingHTTPServer):
                 raise Problem(429, "申请过于频繁，请稍后再试。")
             self.join_attempts[address] = (started, count + 1)
 
+    def limit_create_group(self, address):
+        now = monotonic()
+        with self.rate_lock:
+            if len(self.create_attempts) > 500:
+                self.create_attempts = {
+                    key: state for key, state in self.create_attempts.items() if now - state[0] < 3600
+                }
+            started, count = self.create_attempts.get(address, (now, 0))
+            if now - started >= 3600:
+                started, count = now, 0
+            if count >= 20:
+                raise Problem(429, "创建小组过于频繁，请稍后再试。")
+            self.create_attempts[address] = (started, count + 1)
+
+    def maybe_cleanup(self, db):
+        now = monotonic()
+        with self.rate_lock:
+            if now - self.last_cleanup_at < 3600:
+                return
+            self.last_cleanup_at = now
+        cutoff = (today() - timedelta(days=29)).isoformat()
+        db.execute("DELETE FROM scores WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM challenge_scores WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM groups WHERE id NOT IN (SELECT DISTINCT group_id FROM members)")
+
     def connect(self):
         connection = sqlite3.connect(self.database, timeout=5)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=5000")
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
 
@@ -210,14 +271,27 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_request(self):
         parsed = urlsplit(self.path)
+        if self.command == "GET" and parsed.path.startswith("/join/"):
+            match = re.fullmatch(r"/join/([A-Z2-9]{8})", parsed.path)
+            if not match:
+                self.send_html(404, self.render_landing_page(None))
+            else:
+                self.send_html(200, self.render_landing_page(match.group(1)))
+            return
         try:
             with closing(self.server.connect()) as db, db:
-                if self.command in ("POST", "PUT", "DELETE") or parsed.path == "/v1/challenges":
+                if self.command in ("POST", "PUT", "DELETE"):
                     db.execute("BEGIN IMMEDIATE")
                 if self.command == "GET" and parsed.path == "/health":
-                    result = {"ready": True}
+                    result = {
+                        "ready": True,
+                        "version": "1.1",
+                        "capabilities": ["nickname", "transfer_owner", "recovery", "landing_join"],
+                    }
                 else:
                     result = self.route(db, parsed.path, parse_qs(parsed.query))
+                    if self.command in ("POST", "PUT", "DELETE"):
+                        self.server.maybe_cleanup(db)
             self.send_json(200, result)
         except Problem as error:
             self.send_json(error.status, {"message": error.message})
@@ -226,11 +300,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self, db, path, query):
         route = self.command, path
-        if route in (("POST", "/v1/groups"), ("POST", "/v1/memberships"), ("POST", "/v1/invitations/lookup")):
-            self.server.limit_join(self.client_address[0])
+        if route in (
+            ("POST", "/v1/groups"),
+            ("POST", "/v1/memberships"),
+            ("POST", "/v1/invitations/lookup"),
+            ("POST", "/v1/membership/recover"),
+        ):
+            ip = self.client_address[0]
+            self.server.limit_join(ip)
             payload = self.body()
             if path == "/v1/invitations/lookup":
                 return {"title": self.invited_group(db, payload.get("invite"))["title"]}
+            if path == "/v1/membership/recover":
+                return self.recover_membership(db, payload)
+            if path == "/v1/groups":
+                self.server.limit_create_group(ip)
             return self.join(db, payload, path == "/v1/groups")
 
         member = self.member(db)
@@ -275,6 +359,12 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("DELETE FROM scores WHERE member_id = ?", (member["id"],))
                 self.withdraw_challenges(db, member["id"])
             return {}
+        if route == ("PUT", "/v1/membership/nickname"):
+            return self.update_nickname(db, member, self.body())
+        if route == ("POST", "/v1/group/transfer-owner"):
+            return self.transfer_owner(db, member, self.body())
+        if route == ("POST", "/v1/membership/recovery"):
+            return self.create_recovery(db, member)
         if route == ("DELETE", "/v1/membership"):
             if member["owner"]:
                 db.execute("DELETE FROM groups WHERE id = ?", (member["group_id"],))
@@ -284,7 +374,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/invite" and self.command == "POST":
             self.require_owner(member)
             code = new_invite(db)
-            db.execute("UPDATE groups SET invite = ? WHERE id = ?", (code, member["group_id"]))
+            db.execute("UPDATE groups SET invite = ?, last_active_at = ? WHERE id = ?",
+                       (code, today().isoformat(), member["group_id"]))
             return {"invite": code}
         if route == ("GET", "/v1/members"):
             self.require_owner(member)
@@ -300,20 +391,107 @@ class Handler(BaseHTTPRequestHandler):
 
     def join(self, db, payload, create):
         nickname = name(payload.get("nickname"), "昵称")
+        now_day = today().isoformat()
         if create:
             group_id, title, code = uuid.uuid4().hex, name(payload.get("title"), "小组名称"), new_invite(db)
-            db.execute("INSERT INTO groups VALUES (?, ?, ?)", (group_id, title, code))
+            db.execute("INSERT INTO groups (id, title, invite, last_active_at) VALUES (?, ?, ?, ?)",
+                       (group_id, title, code, now_day))
         else:
             group = self.invited_group(db, payload.get("invite"))
             group_id, title, code = group["id"], group["title"], None
             size = db.execute("SELECT count(*) FROM members WHERE group_id = ?", (group_id,)).fetchone()[0]
             if size >= 50:
                 raise Problem(409, "小组人数已满。")
+            db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (now_day, group_id))
         member_id, token = uuid.uuid4().hex, secrets.token_urlsafe(32)
         db.execute("INSERT INTO members (id, group_id, nickname, token_hash, owner) VALUES (?, ?, ?, ?, ?)",
                    (member_id, group_id, nickname, token_hash(token), create))
         return {"membership": {"id": member_id, "title": title, "nickname": nickname,
-                               "owner": create, "invite": code}, "token": token}
+                               "owner": bool(create), "invite": code}, "token": token}
+
+    def update_nickname(self, db, member, payload):
+        nickname = name(payload.get("nickname"), "昵称")
+        db.execute("UPDATE members SET nickname = ? WHERE id = ?", (nickname, member["id"]))
+        db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (today().isoformat(), member["group_id"]))
+        return {"nickname": nickname}
+
+    def transfer_owner(self, db, member, payload):
+        self.require_owner(member)
+        target_id = payload.get("targetMemberId")
+        if not isinstance(target_id, str) or not re.fullmatch(r"[a-f0-9]{32}", target_id):
+            raise Problem(400, "请选择有效的成员。")
+        if target_id == member["id"]:
+            raise Problem(400, "你已经是当前群主。")
+        target = db.execute(
+            "SELECT id FROM members WHERE id = ? AND group_id = ?",
+            (target_id, member["group_id"]),
+        ).fetchone()
+        if target is None:
+            raise Problem(404, "未找到该小组成员。")
+        db.execute("UPDATE members SET owner = 0 WHERE id = ?", (member["id"],))
+        db.execute("UPDATE members SET owner = 1 WHERE id = ?", (target_id,))
+        db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (today().isoformat(), member["group_id"]))
+        group = db.execute("SELECT title FROM groups WHERE id = ?", (member["group_id"],)).fetchone()
+        return {
+            "membership": {
+                "id": member["id"],
+                "title": group["title"] if group else "",
+                "nickname": member["nickname"],
+                "owner": False,
+                "invite": None,
+            }
+        }
+
+    def create_recovery(self, db, member):
+        code = new_recovery_code()
+        expires_at = (datetime.now(BEIJING) + timedelta(days=7)).isoformat(timespec="seconds")
+        db.execute(
+            "UPDATE members SET recovery_hash = ?, recovery_expires_at = ? WHERE id = ?",
+            (token_hash(code), expires_at, member["id"]),
+        )
+        return {"recoveryCode": code, "expiresAt": expires_at}
+
+    def recover_membership(self, db, payload):
+        raw = payload.get("recoveryCode")
+        if not isinstance(raw, str):
+            raise Problem(401, "恢复口令无效或已过期。")
+        code = raw.strip().upper()
+        if not RECOVERY_PATTERN.fullmatch(code):
+            raise Problem(401, "恢复口令无效或已过期。")
+        row = db.execute(
+            "SELECT id, group_id, nickname, owner, recovery_expires_at FROM members WHERE recovery_hash = ?",
+            (token_hash(code),),
+        ).fetchone()
+        if row is None or not row["recovery_expires_at"]:
+            raise Problem(401, "恢复口令无效或已过期。")
+        try:
+            expires_at = datetime.fromisoformat(row["recovery_expires_at"])
+        except ValueError:
+            raise Problem(401, "恢复口令无效或已过期。") from None
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=BEIJING)
+        if datetime.now(BEIJING) > expires_at:
+            db.execute("UPDATE members SET recovery_hash = NULL, recovery_expires_at = NULL WHERE id = ?", (row["id"],))
+            raise Problem(401, "恢复口令无效或已过期。")
+        group = db.execute("SELECT title, invite FROM groups WHERE id = ?", (row["group_id"],)).fetchone()
+        if group is None:
+            raise Problem(401, "恢复口令无效或已过期。")
+        new_token = secrets.token_urlsafe(32)
+        db.execute(
+            "UPDATE members SET token_hash = ?, recovery_hash = NULL, recovery_expires_at = ? WHERE id = ?",
+            (token_hash(new_token), None, row["id"]),
+        )
+        is_owner = bool(row["owner"])
+        return {
+            "membership": {
+                "id": row["id"],
+                "title": group["title"],
+                "nickname": row["nickname"],
+                "owner": is_owner,
+                "invite": group["invite"] if is_owner else None,
+            },
+            "token": new_token,
+        }
 
     @staticmethod
     def invited_group(db, invite):
@@ -357,6 +535,7 @@ class Handler(BaseHTTPRequestHandler):
                     distance = max(scores.distance, excluded.distance)
             """, (member["id"], day, presses, distance))
         db.execute("DELETE FROM scores WHERE day < ?", ((today() - timedelta(days=29)).isoformat(),))
+        db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (today().isoformat(), member["group_id"]))
         return {}
 
     @staticmethod
@@ -406,6 +585,7 @@ class Handler(BaseHTTPRequestHandler):
                   right_clicks = max(right_clicks, excluded.right_clicks)
             """, (member["id"], day, key, count, total, meters, left, right, alt_key, alt_count))
         db.execute("DELETE FROM challenge_scores WHERE day < ?", ((today() - timedelta(days=29)).isoformat(),))
+        db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (today().isoformat(), member["group_id"]))
         return self.challenges(db, member)
 
     def challenges(self, db, member):
@@ -425,8 +605,32 @@ class Handler(BaseHTTPRequestHandler):
         for row in rows:
             week = week_start(date.fromisoformat(row["day"])).isoformat()
             weeks.setdefault(week, []).append(row)
-        progress = {week: self.settle_week(db, group, week, scores, current_key) for week, scores in weeks.items()}
+
+        existing_award_rows = db.execute(
+            "SELECT * FROM awards WHERE group_id = ? ORDER BY completed DESC, kind", (group,)
+        ).fetchall()
+        existing_award_keys = {(row["kind"], row["week"]) for row in existing_award_rows}
+        existing_personal = {
+            row["week"]
+            for row in db.execute("SELECT week FROM personal_milestones WHERE member_id = ?", (member["id"],))
+        }
+        existing_personal_tiers = {
+            (row["week"], row["tier"])
+            for row in db.execute("SELECT week, tier FROM personal_tier_milestones WHERE member_id = ?", (member["id"],))
+        }
+
+        progress = {}
+        pending_awards = []
+        for week, scores in weeks.items():
+            summary, new_awards = self.settle_week(week, scores, current_key)
+            progress[week] = summary
+            for award in new_awards:
+                if (award[1], award[2]) not in existing_award_keys:
+                    pending_awards.append(award)
+
         own_meters = 0.0
+        pending_personal = []
+        pending_personal_tiers = []
         for week, scores in weeks.items():
             meters = 0.0
             for row in scores:
@@ -434,19 +638,48 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 previous = meters
                 meters += row["meters"]
-                if previous < MARATHON_GOAL <= meters:
+                if previous < MARATHON_GOAL <= meters and week not in existing_personal:
+                    existing_personal.add(week)
+                    pending_personal.append((member["id"], week, row["day"]))
+                for tier in PERSONAL_TIERS:
+                    if previous < tier <= meters and (week, tier) not in existing_personal_tiers:
+                        existing_personal_tiers.add((week, tier))
+                        pending_personal_tiers.append((member["id"], week, tier, row["day"]))
+            if week == start_key:
+                own_meters = meters
+
+        if pending_awards or pending_personal or pending_personal_tiers:
+            if not db.in_transaction:
+                db.rollback()
+                db.execute("BEGIN IMMEDIATE")
+            for kind, week, completed, keys_json, distance in pending_awards:
+                db.execute("""INSERT INTO awards VALUES (?, ?, ?, ?, ?, ?, ?)
+                              ON CONFLICT(group_id, kind, week) DO NOTHING""",
+                           ("KMR-" + secrets.token_hex(8).upper(), group, kind, week,
+                            completed, keys_json, distance))
+            member_row = db.execute("SELECT sharing FROM members WHERE id = ?", (member["id"],)).fetchone()
+            still_participating = (
+                (pending_personal or pending_personal_tiers)
+                and member_row is not None
+                and member_row["sharing"] == 1
+                and db.execute("SELECT 1 FROM challenge_members WHERE member_id = ?", (member["id"],)).fetchone() is not None
+            )
+            if still_participating:
+                for mid, week, completed in pending_personal:
                     db.execute("""
                         INSERT INTO personal_milestones VALUES (?, ?, ?)
                         ON CONFLICT(member_id, week) DO NOTHING
-                    """, (member["id"], week, row["day"]))
-                for tier in PERSONAL_TIERS:
-                    if previous < tier <= meters:
-                        db.execute("""
-                            INSERT INTO personal_tier_milestones VALUES (?, ?, ?, ?)
-                            ON CONFLICT(member_id, week, tier) DO NOTHING
-                        """, (member["id"], week, tier, row["day"]))
-            if week == start_key:
-                own_meters = meters
+                    """, (mid, week, completed))
+                for mid, week, tier, completed in pending_personal_tiers:
+                    db.execute("""
+                        INSERT INTO personal_tier_milestones VALUES (?, ?, ?, ?)
+                        ON CONFLICT(member_id, week, tier) DO NOTHING
+                    """, (mid, week, tier, completed))
+            if pending_awards:
+                existing_award_rows = db.execute(
+                    "SELECT * FROM awards WHERE group_id = ? ORDER BY completed DESC, kind", (group,)
+                ).fetchall()
+
         personal_awards = [
             {"weekStart": row["week"], "completed": row["completed"], "tier": row["tier"]}
             for row in db.execute(
@@ -463,7 +696,7 @@ class Handler(BaseHTTPRequestHandler):
         awards = [
             {"id": row["id"], "kind": row["kind"], "weekStart": row["week"],
              "completed": row["completed"], "keys": json.loads(row["keys"]), "meters": row["meters"]}
-            for row in db.execute("SELECT * FROM awards WHERE group_id = ? ORDER BY completed DESC, kind", (group,))
+            for row in existing_award_rows
         ]
         for award in awards:
             award_week = award["weekStart"]
@@ -484,6 +717,17 @@ class Handler(BaseHTTPRequestHandler):
             for week, summary in sorted(progress.items(), reverse=True)
             if week == start_key or week >= earliest
         ]
+        group_row = db.execute("SELECT title, invite FROM groups WHERE id = ?", (group,)).fetchone()
+        membership_info = None
+        if group_row is not None:
+            is_owner = bool(member["owner"])
+            membership_info = {
+                "id": member["id"],
+                "title": group_row["title"],
+                "nickname": member["nickname"],
+                "owner": is_owner,
+                "invite": group_row["invite"] if is_owner else None,
+            }
         return {
             **progress[start_key], "weekStart": start_key, "weekEnd": (start + timedelta(days=6)).isoformat(),
             "snapshotDay": current_key, "todayMatch": matching_keys(row for row in weeks[start_key]
@@ -493,9 +737,11 @@ class Handler(BaseHTTPRequestHandler):
             "personalAwards": personal_awards,
             "participating": db.execute("SELECT 1 FROM challenge_members WHERE member_id = ?", (member["id"],)).fetchone() is not None,
             "awards": awards,
+            "membership": membership_info,
         }
 
-    def settle_week(self, db, group, week, scores, current):
+    @staticmethod
+    def settle_week(week, scores, current):
         keys, contributors = [], set()
         meters = 0.0
         key_completed = None
@@ -532,18 +778,13 @@ class Handler(BaseHTTPRequestHandler):
                     keys.append(alt_key)
                     if len(keys) == KEY_GOAL:
                         key_completed = day
+        pending_awards = []
         if key_completed is not None:
-            db.execute("""INSERT INTO awards VALUES (?, ?, ?, ?, ?, ?, ?)
-                          ON CONFLICT(group_id, kind, week) DO NOTHING""",
-                       ("KMR-" + secrets.token_hex(8).upper(), group, "keys", week,
-                        key_completed, json.dumps(keys, ensure_ascii=False), 0))
+            pending_awards.append(("keys", week, key_completed, json.dumps(keys, ensure_ascii=False), 0))
         for kind, (day, distance) in marathon_completed.items():
-            db.execute("""INSERT INTO awards VALUES (?, ?, ?, ?, ?, ?, ?)
-                          ON CONFLICT(group_id, kind, week) DO NOTHING""",
-                       ("KMR-" + secrets.token_hex(8).upper(), group, kind, week,
-                        day, "[]", distance))
+            pending_awards.append((kind, week, day, "[]", distance))
         return {"keys": keys, "meters": meters, "contributors": len(contributors),
-                "marathonComplete": "marathon" in marathon_completed}
+                "marathonComplete": "marathon" in marathon_completed}, pending_awards
 
     def body(self):
         try:
@@ -569,25 +810,88 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def send_html(self, status, body):
+        payload = body.encode("utf-8")
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(payload)
+        except OSError:
+            pass
+
+    def render_landing_page(self, code):
+        if code is None:
+            return """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>邀请链接无效 · 键鼠趣味榜</title></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:480px;margin:64px auto;padding:0 20px;color:#1d1d1f">
+<h2>邀请链接无效</h2>
+<p>请向群主确认最新的 8 位小组邀请码，或在 macOS 客户端内直接输入邀请码加入。</p>
+</body></html>"""
+        host = (self.headers.get("Host") or "").strip()
+        proto = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        scheme_url = f"keymouserank://join?invite={code}"
+        if re.fullmatch(r"[A-Za-z0-9.-]+(?::\d{1,5})?", host):
+            hostname = host.split(":", 1)[0].lower()
+            if proto == "https":
+                origin = f"https://{host}"
+                scheme_url = f"keymouserank://join?server={quote(origin, safe='')}&invite={code}"
+            elif hostname in ("127.0.0.1", "localhost"):
+                origin = f"http://{host}"
+                scheme_url = f"keymouserank://join?server={quote(origin, safe='')}&invite={code}"
+        safe_code = html.escape(code)
+        safe_url = html.escape(scheme_url, quote=True)
+        return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>加入键鼠趣味榜小组</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:32px 16px}}
+.card{{max-width:460px;margin:24px auto;background:#fff;border-radius:16px;padding:28px;box-shadow:0 8px 30px rgba(0,0,0,.06)}}
+.badge{{display:inline-block;font-size:12px;font-weight:600;color:#0a66c2;background:#e8f2fc;padding:4px 10px;border-radius:99px}}
+.code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:28px;font-weight:700;letter-spacing:3px;text-align:center;background:#f5f5f7;padding:14px;border-radius:10px;margin:16px 0}}
+.btn{{display:block;text-align:center;background:#0a66c2;color:#fff;text-decoration:none;font-weight:600;padding:12px 16px;border-radius:10px;margin-top:12px}}
+.btn-sub{{display:block;width:100%;box-sizing:border-box;text-align:center;background:#eef1f5;color:#1d1d1f;border:0;font-size:14px;font-weight:600;padding:10px 16px;border-radius:10px;margin-top:8px;cursor:pointer}}
+.hint{{font-size:13px;color:#6e6e73;line-height:1.6;margin-top:16px}}
+</style>
+</head>
+<body>
+<div class="card">
+<span class="badge">键鼠趣味榜 · macOS</span>
+<h1 style="font-size:22px;margin:12px 0 6px">邀请你加入好友小组</h1>
+<p style="font-size:14px;color:#6e6e73;margin:0">跨应用输入仅在本机内存聚合，只同步你授权的每日汇总。</p>
+<div class="code" id="code">{safe_code}</div>
+<a class="btn" href="{safe_url}">在键鼠趣味榜中打开</a>
+<button class="btn-sub" onclick="navigator.clipboard&&navigator.clipboard.writeText('{safe_code}').then(()=>this.textContent='已复制邀请码')">复制 8 位邀请码</button>
+<p class="hint">如尚未安装客户端，请先下载并打开 macOS 版「键鼠趣味榜」，进入「好友榜 → 加入小组」输入上方邀请码。</p>
+</div>
+</body>
+</html>"""
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=Path("leaderboard.sqlite3"))
     args = parser.parse_args()
     args.db.parent.mkdir(parents=True, exist_ok=True)
     args.db.touch(mode=0o600, exist_ok=True)
     with closing(sqlite3.connect(args.db)) as db, db:
-        db.executescript(SCHEMA)
-        cols = {row[1] for row in db.execute("PRAGMA table_info(challenge_scores)")}
-        if "alt_key" not in cols:
-            db.execute("ALTER TABLE challenge_scores ADD COLUMN alt_key TEXT")
-        if "alt_key_count" not in cols:
-            db.execute("ALTER TABLE challenge_scores ADD COLUMN alt_key_count INTEGER NOT NULL DEFAULT 0")
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        ensure_schema(db)
         db.execute("DELETE FROM scores WHERE day < ?", ((today() - timedelta(days=29)).isoformat(),))
         db.execute("DELETE FROM challenge_scores WHERE day < ?", ((today() - timedelta(days=29)).isoformat(),))
-    with RankServer(("127.0.0.1", args.port), args.db) as server:
-        print(f"Leaderboard listening on 127.0.0.1:{server.server_port}", flush=True)
+    with RankServer((args.host, args.port), args.db) as server:
+        print(f"Leaderboard listening on {args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -179,11 +179,11 @@ struct KeyPress {
 
 enum RankDay {
     static let zone = TimeZone(identifier: "Asia/Shanghai")!
-    static var calendar: Calendar {
+    static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         return calendar
-    }
+    }()
 
     static func key(_ date: Date = .now) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -270,7 +270,38 @@ private struct ActivityFile: Codable {
     var days: [String: DailyActivity] = [:]
     var shared: [String: SharedScore] = [:]
     var challenge: [String: ChallengeActivity]?
+    var groupShared: [String: [String: SharedScore]]?
+    var groupChallenge: [String: [String: ChallengeActivity]]?
     var unlockedShortcuts: [Shortcut.ID: String]?
+}
+
+struct LocalHistoryBackup: Codable, Equatable {
+    var version: Int
+    var exportedAt: String
+    var days: [String: DailyActivity]
+    var unlockedShortcuts: [Shortcut.ID: String]?
+}
+
+enum BackupImportMode {
+    case merge
+    case replace
+}
+
+enum BackupError: LocalizedError, Equatable {
+    case invalidFormat
+    case invalidDayKey(String)
+    case invalidValues(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidFormat:
+            return "备份文件格式无效，无法解析为本机汇总记录。"
+        case .invalidDayKey(let day):
+            return "备份中包含无效日期键「\(day)」，已取消导入。"
+        case .invalidValues(let day):
+            return "备份中「\(day)」的统计数值异常，已取消导入。"
+        }
+    }
 }
 
 @MainActor
@@ -282,9 +313,26 @@ final class ActivityStore: ObservableObject {
         case unavailable = "统计暂不可用"
     }
 
+    private struct PendingMove {
+        let day: String
+        let minuteStamp: Int
+        let startedAt: Date
+        var lastDate: Date
+        var points: Double = 0
+        var screenPoints: Double = 0
+        var screenMeters: Double = 0
+        var rhythmMeters: Double = 0
+    }
+
+    private static let moveFlushInterval: TimeInterval = 0.25
+
     @Published private(set) var status = Status.paused
     @Published private(set) var today = RankDay.key()
+    @Published private(set) var current = DailyActivity()
     @Published private(set) var days: [String: DailyActivity] = [:]
+    @Published private(set) var streak = WorkdayStreakStats(
+        currentStreak: 0, longestStreak: 0, weekendBonusDays: 0, bestPressDay: nil, bestDistanceDay: nil
+    )
     @Published private(set) var unlockedShortcuts: [Shortcut.ID: String] = [:]
     @Published private(set) var storageWarning: String?
     @Published private(set) var estimatedMetersPerPoint = CursorDistance.referenceMetersPerPoint
@@ -301,6 +349,7 @@ final class ActivityStore: ObservableObject {
     private var dirty = false
     private var cannotReadHistory = false
     private let fileURL: URL
+    private let saveQueue = DispatchQueue(label: "com.opc.keymouserank.save", qos: .utility)
     private let listener = InputListener()
     private var publishTimer: Timer?
     private var saveTimer: Timer?
@@ -317,24 +366,47 @@ final class ActivityStore: ObservableObject {
     private var rhythmMinute: (stamp: Int, slot: Int)?
     private var activeRhythmMinutes: Set<Int> = []
     private var resumedRhythmMinute: Int?
-    var sharesActivity = false {
+    private var pendingMove: PendingMove?
+    private var cachedDayKey = ""
+    private var cachedDayStart = Date.distantFuture
+    private var cachedNextMidnight = Date.distantPast
+    private var todayInputDirty = false
+    private var observedSecondsDirty = false
+    private var observedTickCount = 0
+    private var unlockedShortcutsDirty = true
+    private var todayQualifiesStreak = false
+    var activeSharedMemberIDs: Set<String> = [] {
         didSet {
-            if oldValue != sharesActivity {
+            if oldValue != activeSharedMemberIDs {
+                flushPendingMove()
                 lastPoint = nil
                 lastPointDay = nil
             }
         }
     }
-    var sharesChallengeDetails = false {
+    var activeChallengeMemberIDs: Set<String> = [] {
         didSet {
-            if sharesChallengeDetails != oldValue { lastPoint = nil }
+            if oldValue != activeChallengeMemberIDs {
+                flushPendingMove()
+                lastPoint = nil
+            }
         }
     }
 
-    var current: DailyActivity { days[today, default: DailyActivity()] }
-    var todayQualifyingKey: String? { data.challenge?[today]?.score(day: today).qualifyingKey }
-    var todayQualifyingAltKey: String? { data.challenge?[today]?.score(day: today).qualifyingAltKey }
-    var todayChallengeMeters: Double { data.challenge?[today]?.meters ?? 0 }
+    func todayQualifyingKey(for memberID: String) -> String? {
+        data.groupChallenge?[memberID]?[today]?.score(day: today).qualifyingKey
+    }
+
+    func todayQualifyingAltKey(for memberID: String) -> String? {
+        data.groupChallenge?[memberID]?[today]?.score(day: today).qualifyingAltKey
+    }
+
+    func todayChallengeMeters(for memberID: String) -> Double {
+        let saved = data.groupChallenge?[memberID]?[today]?.meters ?? 0
+        guard activeSharedMemberIDs.contains(memberID), activeChallengeMemberIDs.contains(memberID),
+              let pending = pendingMove, pending.day == today else { return saved }
+        return saved + pending.screenMeters
+    }
 
     var hasLastWeekReport: Bool {
         let lastWeek = RhythmDay.week(containing: RankDay.date(today) ?? .now, offset: -1)
@@ -349,14 +421,18 @@ final class ActivityStore: ObservableObject {
         return ShortcutCatalog.lookup(id)
     }
 
-    func challengeMeters(from first: String, through last: String) -> Double {
-        data.challenge?.reduce(0.0) { total, entry in
+    func challengeMeters(for memberID: String, from first: String, through last: String) -> Double {
+        let saved = data.groupChallenge?[memberID]?.reduce(0.0) { total, entry in
             entry.key >= first && entry.key <= last ? total + entry.value.meters : total
         } ?? 0
+        guard activeSharedMemberIDs.contains(memberID), activeChallengeMemberIDs.contains(memberID),
+              let pending = pendingMove, pending.day >= first, pending.day <= last else { return saved }
+        return saved + pending.screenMeters
     }
 
     func tags(for day: String) -> DayTagReport {
-        guard let record = days[day] else { return DayTagReport() }
+        let record = day == today ? current : days[day]
+        guard let record else { return DayTagReport() }
         return DayTagEngine.evaluate(TagDay(date: day, activity: record),
                                      history: tagHistory, theme: tagTheme, live: day == today)
     }
@@ -366,10 +442,15 @@ final class ActivityStore: ObservableObject {
             !tags(for: today).confirmed.isEmpty || RhythmDay(current.rhythm).insight != nil
     }
 
+    private var archiveDirectory: URL {
+        fileURL.deletingLastPathComponent().appending(path: "archives", directoryHint: .isDirectory)
+    }
+
     init(fileURL: URL = URL.applicationSupportDirectory.appending(path: "KeyMouseRank/activity.json")) {
         self.fileURL = fileURL
         do {
             data = try JSONDecoder().decode(ActivityFile.self, from: Data(contentsOf: fileURL))
+            loadYearlyArchivesIfPresent()
             backfillUnlockedShortcuts()
             if let modified = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                RhythmDay.minuteStamp(modified) == RhythmDay.minuteStamp(.now) {
@@ -385,12 +466,26 @@ final class ActivityStore: ObservableObject {
         listener.onInterrupted = { [weak self] in self?.resetInput() }
         observeSession()
         refreshDisplays()
+        publish(forceHistoryRebuild: true)
         tick()
         publishTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         saveTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.save() }
+        }
+    }
+
+    private func loadYearlyArchivesIfPresent() {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: archiveDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return }
+        for url in files where url.pathExtension == "json" {
+            guard let archive = try? JSONDecoder().decode([String: DailyActivity].self, from: Data(contentsOf: url))
+            else { continue }
+            for (day, record) in archive where data.days[day] == nil {
+                data.days[day] = record
+            }
         }
     }
 
@@ -411,10 +506,20 @@ final class ActivityStore: ObservableObject {
     }
 
     func toggleTracking() {
+        if status == .unavailable {
+            if CGPreflightListenEventAccess() {
+                UserDefaults.standard.set(true, forKey: "collectActivity")
+                listener.stop()
+            } else {
+                requestPermission()
+            }
+            tick()
+            return
+        }
         if UserDefaults.standard.bool(forKey: "collectActivity"), status != .unauthorized {
             UserDefaults.standard.set(false, forKey: "collectActivity")
             listener.stop()
-            save()
+            save(synchronous: true)
         } else if CGPreflightListenEventAccess() {
             UserDefaults.standard.set(true, forKey: "collectActivity")
         } else {
@@ -424,8 +529,10 @@ final class ActivityStore: ObservableObject {
     }
 
     func clearLocalHistory() {
+        pendingMove = nil
         data.days.removeAll()
         data.unlockedShortcuts = nil
+        try? FileManager.default.removeItem(at: archiveDirectory)
         activeRhythmMinutes.removeAll()
         resumedRhythmMinute = nil
         rhythmMinute = nil
@@ -433,10 +540,11 @@ final class ActivityStore: ObservableObject {
         observedAt = nil
         cannotReadHistory = false
         storageWarning = nil
+        unlockedShortcutsDirty = true
         resetInput()
         dirty = true
-        publish()
-        save()
+        publish(forceHistoryRebuild: true)
+        save(synchronous: true)
     }
 
     private func backfillUnlockedShortcuts() {
@@ -450,67 +558,302 @@ final class ActivityStore: ObservableObject {
         if !unlocked.isEmpty { data.unlockedShortcuts = unlocked }
     }
 
-    func clearSharedScores() {
-        data.shared.removeAll()
-        data.challenge = nil
-        dirty = true
-        save()
+    func migrateLegacyGroupData(to memberID: String) {
+        var migrated = false
+        if !data.shared.isEmpty {
+            let legacyShared = data.shared
+            var groupShared = data.groupShared ?? [:]
+            if groupShared[memberID] == nil {
+                groupShared[memberID] = legacyShared
+            }
+            data.groupShared = groupShared
+            data.shared.removeAll()
+            migrated = true
+        }
+        if let legacyChallenge = data.challenge {
+            var groupChallenge = data.groupChallenge ?? [:]
+            if groupChallenge[memberID] == nil {
+                groupChallenge[memberID] = legacyChallenge
+            }
+            data.groupChallenge = groupChallenge
+            data.challenge = nil
+            migrated = true
+        }
+        if migrated {
+            dirty = true
+            save(synchronous: true)
+        }
     }
 
-    func clearChallengeScores() {
-        data.challenge = nil
+    func clearSharedScores(for memberID: String) {
+        flushPendingMove()
+        data.groupShared?.removeValue(forKey: memberID)
+        if data.groupShared?.isEmpty == true { data.groupShared = nil }
+        data.groupChallenge?.removeValue(forKey: memberID)
+        if data.groupChallenge?.isEmpty == true { data.groupChallenge = nil }
         dirty = true
-        save()
+        save(synchronous: true)
     }
 
-    func scores() -> [SharedScore] {
+    func clearChallengeScores(for memberID: String) {
+        flushPendingMove()
+        data.groupChallenge?.removeValue(forKey: memberID)
+        if data.groupChallenge?.isEmpty == true { data.groupChallenge = nil }
+        dirty = true
+        save(synchronous: true)
+    }
+
+    func scores(for memberID: String) -> [SharedScore] {
+        flushPendingMove()
         let dates = Set(RankDay.recent())
-        return data.shared.values.filter { dates.contains($0.day) }.sorted { $0.day < $1.day }
+        return (data.groupShared?[memberID]?.values.filter { dates.contains($0.day) } ?? [])
+            .sorted { $0.day < $1.day }
     }
 
-    func challengeScores() -> [ChallengeScore] {
-        RankDay.recent().compactMap { day in
-            guard let contribution = data.challenge?[day], contribution.hasActivity else { return nil }
+    func challengeScores(for memberID: String) -> [ChallengeScore] {
+        flushPendingMove()
+        let entries = data.groupChallenge?[memberID]
+        return RankDay.recent().compactMap { day in
+            guard let contribution = entries?[day], contribution.hasActivity else { return nil }
             return contribution.score(day: day)
         }
     }
 
-    func save() {
+    func exportBackupJSON() throws -> Data {
+        flushPendingMove()
+        let backup = LocalHistoryBackup(
+            version: 1,
+            exportedAt: ISO8601DateFormatter().string(from: .now),
+            days: data.days,
+            unlockedShortcuts: data.unlockedShortcuts
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(backup)
+    }
+
+    @discardableResult
+    func importBackupJSON(_ rawData: Data, mode: BackupImportMode) throws -> Int {
+        guard let backup = try? JSONDecoder().decode(LocalHistoryBackup.self, from: rawData),
+              backup.version == 1 else {
+            throw BackupError.invalidFormat
+        }
+        for (day, record) in backup.days {
+            guard Self.isValidDayKey(day) else { throw BackupError.invalidDayKey(day) }
+            guard record.presses >= 0,
+                  record.distance.isFinite, record.distance >= 0,
+                  (record.observedSeconds ?? 0).isFinite, (record.observedSeconds ?? 0) >= 0,
+                  (record.mouseClicks?.left ?? 0) >= 0, (record.mouseClicks?.right ?? 0) >= 0,
+                  record.keys.values.allSatisfy({ $0 >= 0 }),
+                  record.shortcuts.values.allSatisfy({ $0 >= 0 }) else {
+                throw BackupError.invalidValues(day)
+            }
+        }
+        if let unlocked = backup.unlockedShortcuts {
+            for (_, unlockDay) in unlocked {
+                guard Self.isValidDayKey(unlockDay) else { throw BackupError.invalidDayKey(unlockDay) }
+            }
+        }
+
+        flushPendingMove()
+        switch mode {
+        case .replace:
+            pendingMove = nil
+            data.days = backup.days
+            data.unlockedShortcuts = backup.unlockedShortcuts
+            try? FileManager.default.removeItem(at: archiveDirectory)
+        case .merge:
+            for (day, incoming) in backup.days {
+                if let existing = data.days[day] {
+                    if incoming.presses > existing.presses ||
+                        (incoming.presses == existing.presses && incoming.distance > existing.distance) {
+                        data.days[day] = incoming
+                    }
+                } else {
+                    data.days[day] = incoming
+                }
+            }
+            if let unlocked = backup.unlockedShortcuts {
+                if data.unlockedShortcuts == nil { data.unlockedShortcuts = [:] }
+                for (id, unlockDay) in unlocked {
+                    if let existingDay = data.unlockedShortcuts?[id] {
+                        if unlockDay < existingDay { data.unlockedShortcuts?[id] = unlockDay }
+                    } else {
+                        data.unlockedShortcuts?[id] = unlockDay
+                    }
+                }
+            }
+        }
+
+        backfillUnlockedShortcuts()
+        cannotReadHistory = false
+        storageWarning = nil
+        unlockedShortcutsDirty = true
+        dirty = true
+        publish(forceHistoryRebuild: true)
+        save(synchronous: true)
+        return backup.days.count
+    }
+
+    func exportSummaryCSV() -> String {
+        flushPendingMove()
+        var lines = ["date,presses,cursor_meters,left_clicks,right_clicks,active_minutes,shortcuts"]
+        for day in data.days.keys.sorted() {
+            guard let record = data.days[day] else { continue }
+            let meters = String(format: "%.2f", record.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint))
+            let left = record.mouseClicks?.left ?? 0
+            let right = record.mouseClicks?.right ?? 0
+            let activeMinutes = record.rhythm.map { RhythmDay($0).total.activeMinutes } ?? 0
+            lines.append("\(day),\(record.presses),\(meters),\(left),\(right),\(activeMinutes),\(record.shortcutTotal)")
+        }
+        return "\u{FEFF}" + lines.joined(separator: "\n") + "\n"
+    }
+
+    private static func isValidDayKey(_ day: String) -> Bool {
+        guard day.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil,
+              let parsed = RankDay.date(day) else { return false }
+        return RankDay.key(parsed) == day
+    }
+
+    private nonisolated static func writeSnapshot(_ snapshot: ActivityFile, to targetURL: URL) throws {
+        try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(snapshot).write(to: targetURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetURL.path)
+    }
+
+    func save(synchronous: Bool = false) {
+        flushPendingMove()
         guard dirty, !cannotReadHistory else { return }
-        do {
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(data).write(to: fileURL, options: .atomic)
-            dirty = false
-            if storageWarning != nil { storageWarning = nil }
-        } catch {
-            if storageWarning == nil { storageWarning = "无法保存累计数据。应用会继续尝试保存。" }
+        let snapshot = data
+        let targetURL = fileURL
+        dirty = false
+        if synchronous {
+            var failed = false
+            saveQueue.sync {
+                do {
+                    try Self.writeSnapshot(snapshot, to: targetURL)
+                } catch {
+                    failed = true
+                }
+            }
+            if failed {
+                dirty = true
+                if storageWarning == nil { storageWarning = "无法保存累计数据。应用会继续尝试保存。" }
+            } else if storageWarning != nil {
+                storageWarning = nil
+            }
+            return
+        }
+        saveQueue.async { [weak self] in
+            do {
+                try Self.writeSnapshot(snapshot, to: targetURL)
+                Task { @MainActor [weak self] in
+                    if self?.storageWarning != nil { self?.storageWarning = nil }
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.dirty = true
+                    if self.storageWarning == nil { self.storageWarning = "无法保存累计数据。应用会继续尝试保存。" }
+                }
+            }
         }
     }
 
     private var lastPoint: CGPoint?
     private var lastPointDay: String?
 
+    private func dayKey(for date: Date) -> String {
+        if date >= cachedDayStart, date < cachedNextMidnight, !cachedDayKey.isEmpty {
+            return cachedDayKey
+        }
+        let key = RankDay.key(date)
+        let start = RankDay.calendar.startOfDay(for: date)
+        if let next = RankDay.calendar.date(byAdding: .day, value: 1, to: start) {
+            cachedDayKey = key
+            cachedDayStart = start
+            cachedNextMidnight = next
+        } else {
+            cachedDayKey = ""
+            cachedDayStart = .distantFuture
+            cachedNextMidnight = .distantPast
+        }
+        return key
+    }
+
+    private func flushPendingMove() {
+        guard let move = pendingMove else { return }
+        pendingMove = nil
+        guard move.points > 0 || move.screenPoints > 0 || move.screenMeters > 0 else { return }
+        var record = data.days[move.day, default: DailyActivity()]
+        record.screenDistance = CursorDistance(
+            points: (record.screenDistance?.points ?? 0) + move.screenPoints,
+            meters: (record.screenDistance?.meters ?? 0) + move.screenMeters
+        )
+        record.distance += move.points
+        data.days[move.day] = record
+        if !activeSharedMemberIDs.isEmpty {
+            if data.groupShared == nil { data.groupShared = [:] }
+            for memberID in activeSharedMemberIDs {
+                var scores = data.groupShared?[memberID] ?? [:]
+                scores[move.day, default: SharedScore(day: move.day)].distance += move.points
+                data.groupShared?[memberID] = scores
+            }
+        }
+        if move.screenMeters > 0 {
+            let challengeMembers = activeSharedMemberIDs.intersection(activeChallengeMemberIDs)
+            if !challengeMembers.isEmpty {
+                if data.groupChallenge == nil { data.groupChallenge = [:] }
+                for memberID in challengeMembers {
+                    var entries = data.groupChallenge?[memberID] ?? [:]
+                    entries[move.day, default: ChallengeActivity()].meters += move.screenMeters
+                    data.groupChallenge?[memberID] = entries
+                }
+            }
+        }
+        recordRhythm(at: move.lastDate, day: move.day, presses: 0, meters: move.rhythmMeters, click: nil)
+        health.recordActivity(at: move.lastDate, day: move.day)
+        dirty = true
+        todayInputDirty = true
+    }
+
     private func record(_ input: InputListener.Input) {
         guard status == .active else { return }
         let now = Date.now
-        let day = RankDay.key(now)
+        let day = dayKey(for: now)
         let presses: Int
-        let meters: Double
         let click: MouseButton?
-        var challenge = sharesActivity && sharesChallengeDetails ? (data.challenge?[day] ?? ChallengeActivity()) : nil
         switch input {
         case .key(let press):
+            flushPendingMove()
             data.days[day, default: DailyActivity()].record(press, countShortcuts: countsShortcuts)
             if countsShortcuts, let id = press.shortcutID, data.unlockedShortcuts?[id] == nil {
                 if data.unlockedShortcuts == nil { data.unlockedShortcuts = [:] }
                 data.unlockedShortcuts?[id] = day
+                unlockedShortcutsDirty = true
             }
-            if sharesActivity { data.shared[day, default: SharedScore(day: day)].presses += 1 }
-            if !KeyboardKey.nonPrimaryNames.contains(press.name) { challenge?.keys[press.name, default: 0] += 1 }
+            if !activeSharedMemberIDs.isEmpty {
+                if data.groupShared == nil { data.groupShared = [:] }
+                for memberID in activeSharedMemberIDs {
+                    var scores = data.groupShared?[memberID] ?? [:]
+                    scores[day, default: SharedScore(day: day)].presses += 1
+                    data.groupShared?[memberID] = scores
+                }
+            }
+            if !KeyboardKey.nonPrimaryNames.contains(press.name) {
+                let challengeMembers = activeSharedMemberIDs.intersection(activeChallengeMemberIDs)
+                if !challengeMembers.isEmpty {
+                    if data.groupChallenge == nil { data.groupChallenge = [:] }
+                    for memberID in challengeMembers {
+                        var entries = data.groupChallenge?[memberID] ?? [:]
+                        entries[day, default: ChallengeActivity()].keys[press.name, default: 0] += 1
+                        data.groupChallenge?[memberID] = entries
+                    }
+                }
+            }
             presses = 1
-            meters = 0
             click = nil
         case .move(let point):
             defer {
@@ -520,34 +863,58 @@ final class ActivityStore: ObservableObject {
             guard let previous = lastPoint, lastPointDay == day else { return }
             let segment = hypot(point.x - previous.x, point.y - previous.y)
             guard segment.isFinite, segment > 0 else { return }
-            var record = data.days[day, default: DailyActivity()]
             var movement = CursorDistance()
             movement.record(from: previous, to: point, length: segment, displays: displays)
-            record.screenDistance = CursorDistance(points: (record.screenDistance?.points ?? 0) + movement.points,
-                                                   meters: (record.screenDistance?.meters ?? 0) + movement.meters)
-            record.distance += segment
-            data.days[day] = record
-            if sharesActivity { data.shared[day, default: SharedScore(day: day)].distance += segment }
-            challenge?.meters += movement.meters
-            presses = 0
-            meters = movement.meters + max(0, segment - movement.points) * estimatedMetersPerPoint
-            click = nil
+            let rhythmMeters = movement.meters + max(0, segment - movement.points) * estimatedMetersPerPoint
+            let stamp = RhythmDay.minuteStamp(now)
+            if let existing = pendingMove,
+               (existing.day != day || existing.minuteStamp != stamp) {
+                flushPendingMove()
+            }
+            if var move = pendingMove {
+                move.lastDate = now
+                move.points += segment
+                move.screenPoints += movement.points
+                move.screenMeters += movement.meters
+                move.rhythmMeters += rhythmMeters
+                pendingMove = move
+                if now.timeIntervalSince(move.startedAt) >= Self.moveFlushInterval {
+                    flushPendingMove()
+                }
+            } else {
+                pendingMove = PendingMove(
+                    day: day,
+                    minuteStamp: stamp,
+                    startedAt: now,
+                    lastDate: now,
+                    points: segment,
+                    screenPoints: movement.points,
+                    screenMeters: movement.meters,
+                    rhythmMeters: rhythmMeters
+                )
+            }
+            return
         case .click(let button):
+            flushPendingMove()
             presses = 0
-            meters = 0
             click = button
-            challenge?.clicks.record(button)
+            var clicks = data.days[day]?.mouseClicks ?? MouseClicks()
+            clicks.record(button)
+            data.days[day, default: DailyActivity()].mouseClicks = clicks
+            let challengeMembers = activeSharedMemberIDs.intersection(activeChallengeMemberIDs)
+            if !challengeMembers.isEmpty {
+                if data.groupChallenge == nil { data.groupChallenge = [:] }
+                for memberID in challengeMembers {
+                    var entries = data.groupChallenge?[memberID] ?? [:]
+                    entries[day, default: ChallengeActivity()].clicks.record(button)
+                    data.groupChallenge?[memberID] = entries
+                }
+            }
         }
-        if let challenge, challenge.hasActivity {
-            if data.challenge == nil { data.challenge = [:] }
-            data.challenge?[day] = challenge
-        }
-        var clicks = data.days[day]?.mouseClicks ?? MouseClicks()
-        if let click { clicks.record(click) }
-        data.days[day, default: DailyActivity()].mouseClicks = clicks
-        recordRhythm(at: now, day: day, presses: presses, meters: meters, click: click)
+        recordRhythm(at: now, day: day, presses: presses, meters: 0, click: click)
         health.recordActivity(at: now, day: day)
         dirty = true
+        todayInputDirty = true
     }
 
     private func recordRhythm(at date: Date, day: String, presses: Int, meters: Double, click: MouseButton?) {
@@ -567,6 +934,7 @@ final class ActivityStore: ObservableObject {
     }
 
     private func resetInput() {
+        flushPendingMove()
         lastPoint = nil
         lastPointDay = nil
         listener.resetState()
@@ -592,24 +960,59 @@ final class ActivityStore: ObservableObject {
         let reference = current.first(where: { $0.id == CGMainDisplayID() })?.display ?? displays.first
         estimatedMetersPerPoint = reference?.metersPerPoint ?? CursorDistance.referenceMetersPerPoint
         resetInput()
+        streak = WorkdayStreakStats.compute(days: data.days, today: today, estimatedMetersPerPoint: estimatedMetersPerPoint)
     }
 
-    private func publish() {
-        let day = RankDay.key()
-        if tagHistoryDate != day {
+    private func qualifiesStreak(_ activity: DailyActivity) -> Bool {
+        if activity.presses >= 500 { return true }
+        return (activity.rhythm.map { RhythmDay($0).total.activeMinutes } ?? 0) >= 30
+    }
+
+    private func publish(forceHistoryRebuild: Bool = false) {
+        let day = dayKey(for: .now)
+        let dayChanged = day != today || tagHistoryDate != day
+        if dayChanged || forceHistoryRebuild {
             tagHistory = data.days.compactMap { date, activity in
                 date < day ? TagDay(date: date, activity: activity) : nil
             }
             tagHistoryDate = day
             settledKeyDiscovery = DayTagEngine.settledKeyDiscovery(in: tagHistory, relativeTo: day)
+            if today != day { today = day }
+            days = data.days
+            let nextCurrent = data.days[day, default: DailyActivity()]
+            current = nextCurrent
+            todayQualifiesStreak = qualifiesStreak(nextCurrent)
+            streak = WorkdayStreakStats.compute(days: data.days, today: day, estimatedMetersPerPoint: estimatedMetersPerPoint)
+            todayInputDirty = false
+            observedSecondsDirty = false
+            observedTickCount = 0
+        } else if todayInputDirty || (observedSecondsDirty && observedTickCount >= 15) {
+            let nextCurrent = data.days[day, default: DailyActivity()]
+            if current != nextCurrent { current = nextCurrent }
+            if let existing = data.days[day] {
+                days[day] = existing
+            }
+            if !todayQualifiesStreak && qualifiesStreak(nextCurrent) {
+                todayQualifiesStreak = true
+                streak = WorkdayStreakStats.compute(days: data.days, today: day, estimatedMetersPerPoint: estimatedMetersPerPoint)
+            }
+            todayInputDirty = false
+            if observedTickCount >= 15 {
+                observedTickCount = 0
+                observedSecondsDirty = false
+            }
+        } else if observedSecondsDirty {
+            observedTickCount += 1
         }
-        if today != day { today = day }
-        if days != data.days { days = data.days }
-        let unlocked = data.unlockedShortcuts ?? [:]
-        if unlockedShortcuts != unlocked { unlockedShortcuts = unlocked }
+        if unlockedShortcutsDirty {
+            let unlocked = data.unlockedShortcuts ?? [:]
+            if unlockedShortcuts != unlocked { unlockedShortcuts = unlocked }
+            unlockedShortcutsDirty = false
+        }
     }
 
     private func tick() {
+        flushPendingMove()
         updateObservedTime()
         let allowed = CGPreflightListenEventAccess()
         let requested = UserDefaults.standard.bool(forKey: "collectActivity")
@@ -633,6 +1036,32 @@ final class ActivityStore: ObservableObject {
             data.challenge = contributions.filter { $0.key >= cutoff }
             dirty = true
         }
+        if var allShared = data.groupShared {
+            var changed = false
+            for (memberID, entries) in allShared where entries.keys.contains(where: { $0 < cutoff }) {
+                let filtered = entries.filter { $0.key >= cutoff }
+                if filtered.isEmpty { allShared.removeValue(forKey: memberID) }
+                else { allShared[memberID] = filtered }
+                changed = true
+            }
+            if changed {
+                data.groupShared = allShared.isEmpty ? nil : allShared
+                dirty = true
+            }
+        }
+        if var allChallenge = data.groupChallenge {
+            var changed = false
+            for (memberID, entries) in allChallenge where entries.keys.contains(where: { $0 < cutoff }) {
+                let filtered = entries.filter { $0.key >= cutoff }
+                if filtered.isEmpty { allChallenge.removeValue(forKey: memberID) }
+                else { allChallenge[memberID] = filtered }
+                changed = true
+            }
+            if changed {
+                data.groupChallenge = allChallenge.isEmpty ? nil : allChallenge
+                dirty = true
+            }
+        }
         publish()
     }
 
@@ -642,21 +1071,22 @@ final class ActivityStore: ObservableObject {
         guard status == .active, let previous = observedAt else { return }
         let elapsed = now.timeIntervalSince(previous)
         guard elapsed > 0, elapsed <= 10 else { return }
-        let day = RankDay.key(now)
-        guard RankDay.key(previous) == day, var record = data.days[day] else { return }
+        let day = dayKey(for: now)
+        guard dayKey(for: previous) == day, var record = data.days[day] else { return }
         record.observedSeconds = (record.observedSeconds ?? 0) + elapsed
         data.days[day] = record
         dirty = true
+        observedSecondsDirty = true
     }
 
     private func observeSession() {
         let center = NSWorkspace.shared.notificationCenter
-        observe(center, NSWorkspace.willSleepNotification) { $0.isSuspended = true; $0.tick(); $0.save() }
+        observe(center, NSWorkspace.willSleepNotification) { $0.isSuspended = true; $0.tick(); $0.save(synchronous: true) }
         observe(center, NSWorkspace.didWakeNotification) { $0.isSuspended = false; $0.resetInput(); $0.tick() }
-        observe(center, NSWorkspace.sessionDidResignActiveNotification) { $0.sessionInactive = true; $0.tick(); $0.save() }
+        observe(center, NSWorkspace.sessionDidResignActiveNotification) { $0.sessionInactive = true; $0.tick(); $0.save(synchronous: true) }
         observe(center, NSWorkspace.sessionDidBecomeActiveNotification) { $0.sessionInactive = false; $0.resetInput(); $0.tick() }
         let distributed = DistributedNotificationCenter.default()
-        observe(distributed, .init("com.apple.screenIsLocked")) { $0.screenLocked = true; $0.tick(); $0.save() }
+        observe(distributed, .init("com.apple.screenIsLocked")) { $0.screenLocked = true; $0.tick(); $0.save(synchronous: true) }
         observe(distributed, .init("com.apple.screenIsUnlocked")) { $0.screenLocked = false; $0.resetInput(); $0.tick() }
         observe(.default, NSApplication.didChangeScreenParametersNotification) { $0.refreshDisplays() }
     }
@@ -726,12 +1156,22 @@ private final class InputListener {
     private func receive(_ type: CGEventType, _ event: CGEvent) {
         switch type {
         case .keyDown:
+            if IsSecureEventInputEnabled() {
+                downModifiers.removeAll()
+                fnHeld = false
+                return
+            }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             if let press = KeyPress(code: code, flags: event.flags, isRepeat: isRepeat, fnHeld: fnHeld) {
                 onInput?(.key(press))
             }
         case .flagsChanged:
+            if IsSecureEventInputEnabled() {
+                downModifiers.removeAll()
+                fnHeld = false
+                return
+            }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             if code == Int64(kVK_Function) {
                 fnHeld = event.flags.contains(.maskSecondaryFn)
