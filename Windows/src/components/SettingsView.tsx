@@ -1,0 +1,551 @@
+import { useEffect, useState } from "react";
+import { api, isOfficialUrl, OFFICIAL_FRIENDS_ENDPOINT, serviceOriginLabel } from "../api";
+import type {
+  BackupImportMode,
+  ConnectionDiagnostic,
+  DashboardSnapshot,
+  FriendsStateSnapshot,
+  GroupSession,
+} from "../types";
+import {
+  APPEARANCE_OPTIONS,
+  MACOS_THEMES,
+  normalizeAppearanceId,
+  normalizeThemeId,
+} from "../utils/themes";
+
+export function SettingsView({
+  snapshot,
+  friends,
+  onSnapshotChange,
+  onFriendsChange,
+}: {
+  snapshot: DashboardSnapshot;
+  friends: FriendsStateSnapshot;
+  onSnapshotChange: (s: DashboardSnapshot) => void;
+  onFriendsChange: (f: FriendsStateSnapshot) => void;
+}) {
+  const s = snapshot.settings;
+  const [deviceLabel, setDeviceLabel] = useState(s.deviceLabel);
+  const [countsShortcuts, setCountsShortcuts] = useState(s.countsShortcuts);
+  const [autostart, setAutostart] = useState(s.autostart);
+  const [theme, setTheme] = useState(normalizeThemeId(s.theme));
+  const [appearance, setAppearance] = useState(normalizeAppearanceId(s.appearance));
+  const [serviceMode, setServiceMode] = useState<"official" | "custom">(
+    s.serviceMode === "official" || !s.customEndpoint.trim() || isOfficialUrl(s.customEndpoint)
+      ? "official"
+      : "custom"
+  );
+  const [customEndpoint, setCustomEndpoint] = useState(
+    s.customEndpoint.trim() && !isOfficialUrl(s.customEndpoint)
+      ? s.customEndpoint.trim()
+      : "http://127.0.0.1:8765"
+  );
+  const [diagnostic, setDiagnostic] = useState<ConnectionDiagnostic | null>(null);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [leavingGroup, setLeavingGroup] = useState<GroupSession | null>(null);
+  const [forceRemovingGroup, setForceRemovingGroup] = useState<GroupSession | null>(null);
+  const [friendsErr, setFriendsErr] = useState<string | null>(null);
+  const [importMode, setImportMode] = useState<BackupImportMode>("externalDevice");
+  const [externalLabel, setExternalLabel] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const runFriendsAction = async (fn: () => Promise<FriendsStateSnapshot>) => {
+    setFriendsErr(null);
+    try {
+      onFriendsChange(await fn());
+    } catch (e) {
+      const msg = typeof e === "string" ? e : (e as Error).message || "操作失败";
+      setFriendsErr(msg);
+      setNotice(msg);
+    }
+  };
+
+  useEffect(() => {
+    setTheme(normalizeThemeId(s.theme));
+    setAppearance(normalizeAppearanceId(s.appearance));
+  }, [s.theme, s.appearance]);
+
+  const saveSettings = async (overrides?: Partial<typeof s>) => {
+    const nextMode = (overrides?.serviceMode ?? serviceMode) === "official" ? "official" : "custom";
+    const nextEndpoint =
+      overrides?.customEndpoint ?? (nextMode === "official" ? OFFICIAL_FRIENDS_ENDPOINT : customEndpoint.trim());
+    try {
+      const next = await api.updateSettings({
+        deviceLabel: overrides?.deviceLabel ?? deviceLabel,
+        countsShortcuts: overrides?.countsShortcuts ?? countsShortcuts,
+        autostart: overrides?.autostart ?? autostart,
+        theme: overrides?.theme ?? theme,
+        appearance: overrides?.appearance ?? appearance,
+        serviceMode: nextMode,
+        customEndpoint: nextEndpoint,
+      });
+      onSnapshotChange(next);
+      setNotice("设置已保存");
+    } catch (e) {
+      setNotice(String(e));
+    }
+  };
+
+  const handleExportBackup = async () => {
+    const json = await api.exportBackupJson();
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `KeyMouseRank-backup-${snapshot.today}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice("已导出本机备份 JSON（v2 格式，支持跨 Mac / Win 导入或合账）");
+  };
+
+  const handleImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const count = await api.importBackupJson(text, importMode, externalLabel || undefined);
+      onSnapshotChange(await api.getSnapshot());
+      setExternalLabel("");
+      setNotice(
+        `已成功导入 ${count} 天记录（模式：${
+          importMode === "externalDevice" ? "多设备叠加合账" : importMode === "merge" ? "合并取大值" : "覆盖"
+        }）`
+      );
+    } catch (e) {
+      setNotice(`导入失败：${String(e)}`);
+    }
+  };
+
+  const handleExportCSV = async () => {
+    const csv = await api.exportSummaryCsv();
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `KeyMouseRank-summary-${snapshot.today}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice("已导出每日统计汇总 CSV");
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 820 }}>
+      {notice && (
+        <div className="card" style={{ padding: 10, fontSize: 13, color: "var(--primary)" }}>
+          {notice}
+        </div>
+      )}
+
+      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="row-bar">
+          <strong style={{ fontSize: 15 }}>外观与主题（与 macOS 一致）</strong>
+          <div className="segmented">
+            {APPEARANCE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                className={`seg-btn ${appearance === opt.id ? "active" : ""}`}
+                onClick={() => {
+                  setAppearance(opt.id);
+                  void saveSettings({ appearance: opt.id });
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="theme-grid">
+          {MACOS_THEMES.map((item) => {
+            const selected = theme === item.id;
+            return (
+              <button
+                key={item.id}
+                className={`theme-swatch-card ${selected ? "selected" : ""}`}
+                onClick={() => {
+                  setTheme(item.id);
+                  void saveSettings({ theme: item.id });
+                }}
+              >
+                <div className="row-bar">
+                  <strong style={{ fontSize: 13 }}>{item.name}</strong>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    {item.preview.map((c, idx) => (
+                      <span
+                        key={idx}
+                        style={{
+                          width: 9,
+                          height: 9,
+                          borderRadius: "50%",
+                          background: c,
+                          display: "inline-block",
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{item.subtitle}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <strong style={{ fontSize: 15 }}>采集、安全与设备信息</strong>
+        <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={snapshot.status === "active"}
+            onChange={async (e) => onSnapshotChange(await api.setCollectActivity(e.target.checked))}
+          />
+          开启全局键鼠只读统计（基于 Win32 Raw Input，不注入钩子、不存原始按键）
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={countsShortcuts}
+            onChange={(e) => {
+              setCountsShortcuts(e.target.checked);
+              void saveSettings({ countsShortcuts: e.target.checked });
+            }}
+          />
+          统计 Windows 常见快捷键组合（仅存本机）
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={autostart}
+            onChange={(e) => {
+              setAutostart(e.target.checked);
+              void saveSettings({ autostart: e.target.checked });
+            }}
+          />
+          开机自动启动并常驻系统托盘
+        </label>
+        <div style={{ fontSize: 12, color: "var(--text-muted)", background: "var(--surface-muted)", padding: 10, borderRadius: 8 }}>
+          隐私与 UIPI 说明：锁屏（Win+L）、休眠与切换用户期间自动暂停统计；受 Windows 安全边界限制，普通权限下不会统计“以管理员身份运行”窗口或 UAC 安全桌面的输入。
+        </div>
+        <div className="row-bar">
+          <label style={{ fontSize: 13 }}>
+            本机设备名称（用于双持导出合账）：
+            <input
+              className="input"
+              style={{ width: 220, marginLeft: 8, display: "inline-block" }}
+              value={deviceLabel}
+              onChange={(e) => setDeviceLabel(e.target.value)}
+            />
+          </label>
+          <button className="btn" onClick={() => void saveSettings()}>
+            保存设备名
+          </button>
+        </div>
+      </div>
+
+      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <strong style={{ fontSize: 15 }}>好友榜</strong>
+        {friends.workspace.groups.length === 0 ? (
+          <span style={{ fontSize: 13, color: "var(--text-muted)" }}>尚未加入任何好友小组。</span>
+        ) : (
+          friends.workspace.groups.map((g) => {
+            const isOffline = friends.offlineByGroup[g.membership.id] === true;
+            return (
+              <div
+                key={g.membership.id}
+                style={{ padding: 10, background: "var(--surface-muted)", borderRadius: 8, display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <div className="row-bar">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <strong>{g.membership.title}</strong>
+                    {g.membership.owner && (
+                      <span className="pill" style={{ background: "var(--primary-soft)", color: "var(--primary)", fontSize: 11 }}>
+                        群主
+                      </span>
+                    )}
+                  </div>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{serviceOriginLabel(g.url)}</span>
+                </div>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>昵称：{g.membership.nickname}</span>
+                <label style={{ fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    disabled={g.pending != null}
+                    checked={g.sharing}
+                    onChange={(e) => void runFriendsAction(() => api.friendsSetSharing(g.membership.id, e.target.checked))}
+                  />{" "}
+                  共享每日总量（关闭立即撤回服务端个人记录）
+                </label>
+                <label style={{ fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    disabled={!g.sharing || g.pending != null}
+                    checked={g.sharing && g.sharePlatform === true}
+                    onChange={(e) => void runFriendsAction(() => api.friendsSetSharePlatform(g.membership.id, e.target.checked))}
+                  />{" "}
+                  在好友榜展示设备平台（Windows）
+                </label>
+                {g.pending != null && (
+                  <span style={{ fontSize: 12, color: "#ea580c" }}>待同步移除。联网后会自动重试。</span>
+                )}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 2 }}>
+                  <button
+                    className="btn btn-danger"
+                    disabled={g.pending === "leave"}
+                    onClick={() => setLeavingGroup(g)}
+                  >
+                    {g.membership.owner ? "解散 / 退出…" : "退出小组…"}
+                  </button>
+                  {(g.pending === "leave" || isOffline) && (
+                    <button
+                      className="btn btn-danger"
+                      onClick={() => setForceRemovingGroup(g)}
+                    >
+                      仅从本机移除…
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="row-bar">
+            <span style={{ fontSize: 13, fontWeight: 600 }}>新小组服务模式</span>
+            <div className="segmented">
+              <button
+                className={`seg-btn ${serviceMode === "official" ? "active" : ""}`}
+                onClick={() => {
+                  setServiceMode("official");
+                  setDiagnostic(null);
+                  void saveSettings({ serviceMode: "official", customEndpoint: OFFICIAL_FRIENDS_ENDPOINT });
+                }}
+              >
+                官方托管
+              </button>
+              <button
+                className={`seg-btn ${serviceMode === "custom" ? "active" : ""}`}
+                onClick={() => {
+                  setServiceMode("custom");
+                  setDiagnostic(null);
+                  void saveSettings({ serviceMode: "custom", customEndpoint: customEndpoint.trim() });
+                }}
+              >
+                自定义 / 自建
+              </button>
+            </div>
+          </div>
+
+          {serviceMode === "official" ? (
+            <div className="row-bar">
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>默认直连官方托管服务（{OFFICIAL_FRIENDS_ENDPOINT}）。</span>
+              <button
+                className="btn"
+                disabled={testingConnection}
+                onClick={async () => {
+                  setTestingConnection(true);
+                  setDiagnostic(await api.friendsTestConnection(OFFICIAL_FRIENDS_ENDPOINT));
+                  setTestingConnection(false);
+                }}
+              >
+                {testingConnection ? "测试中…" : "测试连接"}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="row-bar">
+                <input
+                  className="input"
+                  placeholder={`默认好友榜服务地址（如 ${OFFICIAL_FRIENDS_ENDPOINT}）`}
+                  value={customEndpoint}
+                  onChange={(e) => setCustomEndpoint(e.target.value)}
+                />
+                <button
+                  className="btn"
+                  disabled={testingConnection || !customEndpoint.trim()}
+                  onClick={async () => {
+                    setTestingConnection(true);
+                    setDiagnostic(await api.friendsTestConnection(customEndpoint.trim()));
+                    setTestingConnection(false);
+                  }}
+                >
+                  {testingConnection ? "测试中…" : "测试连接"}
+                </button>
+                <button className="btn" onClick={() => void saveSettings({ serviceMode: "custom", customEndpoint: customEndpoint.trim() })}>
+                  保存地址
+                </button>
+              </div>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                加入小组前填写好友榜服务地址。远程服务要求 HTTPS，本地联调填写 http://127.0.0.1:8765。
+              </span>
+            </>
+          )}
+
+          {diagnostic && (
+            <div style={{ fontSize: 12, color: diagnostic.ok ? "#16a34a" : "#ea580c" }}>
+              {diagnostic.ok ? "✓ " : "⚠ "}
+              {diagnostic.message}
+            </div>
+          )}
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>逐键和快捷键次数仅保存在本机。</span>
+          {friendsErr && <span style={{ fontSize: 12, color: "#dc2626" }}>{friendsErr}</span>}
+          {friends.notice && <span style={{ fontSize: 12, color: "#ea580c" }}>{friends.notice}</span>}
+        </div>
+      </div>
+
+      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <strong style={{ fontSize: 15 }}>数据备份、双持多设备合账与导出</strong>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="btn btn-primary" onClick={handleExportBackup}>
+            导出本机备份 (JSON v2)
+          </button>
+          <button className="btn" onClick={handleExportCSV}>
+            导出每日汇总 (CSV)
+          </button>
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <strong style={{ fontSize: 13 }}>导入其他设备 / 历史备份</strong>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <select
+              className="select"
+              value={importMode}
+              onChange={(e) => setImportMode(e.target.value as BackupImportMode)}
+            >
+              <option value="externalDevice">作为其他设备叠加合账（推荐 Mac+Win 双持）</option>
+              <option value="merge">单设备合并（同日保留较大值）</option>
+              <option value="replace">完全覆盖本机记录</option>
+            </select>
+            {importMode === "externalDevice" && (
+              <input
+                className="input"
+                style={{ width: 180 }}
+                placeholder="设备备注名（如 家里 Mac）"
+                value={externalLabel}
+                onChange={(e) => setExternalLabel(e.target.value)}
+              />
+            )}
+            <label className="btn" style={{ cursor: "pointer" }}>
+              选择备份 JSON 导入…
+              <input
+                type="file"
+                accept=".json,application/json"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  void handleImportFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            合账数据仅用于本机历史、热力图与年度报告展示，绝不混入好友榜或挑战上报。
+          </span>
+        </div>
+
+        {snapshot.externalDevices.length > 0 && (
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+            <strong style={{ fontSize: 13 }}>已合账的外部设备</strong>
+            {snapshot.externalDevices.map((ext) => (
+              <div key={ext.deviceId} className="row-bar" style={{ padding: 8, background: "var(--surface-muted)", borderRadius: 8, fontSize: 13 }}>
+                <span>
+                  {ext.label}
+                  {ext.platform && <span className={`badge-platform ${ext.platform === "macos" ? "mac" : "win"}`}>{ext.platform}</span>}
+                  {" · "}{ext.dayCount} 天 · {ext.totalPresses.toLocaleString()} 键
+                </span>
+                <button
+                  className="btn btn-danger"
+                  onClick={async () => {
+                    await api.removeExternalDevice(ext.deviceId);
+                    onSnapshotChange(await api.getSnapshot());
+                    setNotice(`已移除外部设备「${ext.label}」的合账数据`);
+                  }}
+                >
+                  移除合账
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+          {!confirmClear ? (
+            <button className="btn btn-danger" onClick={() => setConfirmClear(true)}>
+              清除本机历史记录…
+            </button>
+          ) : (
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span style={{ fontSize: 13, color: "#ef4444" }}>确认清空所有本机历史、快捷键解锁与合账数据？</span>
+              <button
+                className="btn btn-danger"
+                onClick={async () => {
+                  onSnapshotChange(await api.clearLocalHistory());
+                  setConfirmClear(false);
+                  setNotice("已清除本机历史记录");
+                }}
+              >
+                确认清除
+              </button>
+              <button className="btn" onClick={() => setConfirmClear(false)}>取消</button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {leavingGroup && (
+        <div className="modal-backdrop" onClick={() => setLeavingGroup(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <strong>{leavingGroup.membership.owner ? "解散或退出小组？" : "退出小组？"}</strong>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
+              {leavingGroup.membership.owner
+                ? `若「${leavingGroup.membership.title}」还有其他成员，建议先去「好友榜 → 管理」转让群主后再退出；直接解散将移除全部成员权限与组内榜单。`
+                : `你从「${leavingGroup.membership.title}」退出后，服务端榜单记录会被移除，本机个人历史继续保留。`}
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button className="btn" onClick={() => setLeavingGroup(null)}>
+                取消
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  const id = leavingGroup.membership.id;
+                  setLeavingGroup(null);
+                  void runFriendsAction(() => api.friendsLeaveGroup(id));
+                }}
+              >
+                {leavingGroup.membership.owner ? "直接解散小组" : "确认退出"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {forceRemovingGroup && (
+        <div className="modal-backdrop" onClick={() => setForceRemovingGroup(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <strong>仅从本机移除小组？</strong>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
+              将清除本机对「{forceRemovingGroup.membership.title}」的连接与本地缓存，服务端小组与成员记录不受影响；本机个人历史数据继续保留。
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button className="btn" onClick={() => setForceRemovingGroup(null)}>
+                取消
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  const id = forceRemovingGroup.membership.id;
+                  setForceRemovingGroup(null);
+                  void runFriendsAction(() => api.friendsForceRemoveGroup(id));
+                }}
+              >
+                仅从本机移除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,907 @@
+use chrono::{DateTime, FixedOffset, Utc};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::keymap::{is_non_primary_key, match_shortcut, vk_to_key_name};
+use crate::model::{
+    normalize_appearance_name, normalize_theme_name, ActivityFile, AppSettings, BackupImportMode,
+    ChallengeScore, CursorDistance, DailyActivity, DashboardSnapshot, DisplaySpec,
+    ExternalDeviceSnapshot, ExternalDeviceSummary, LocalHistoryBackup, MouseButton, MouseClicks,
+    MouseScroll, SharedScore, TrackingStatus, REFERENCE_METERS_PER_POINT,
+    WINDOWS_TO_REFERENCE_POINT_SCALE,
+};
+use crate::time_util::{
+    beijing_day_key, beijing_now, compute_workday_streak, is_valid_day_key, minute_stamp,
+    recent_days, rhythm_slot, today_key,
+};
+
+const MOVE_FLUSH_MS: i64 = 250;
+
+#[derive(Debug, Clone)]
+struct PendingMove {
+    day: String,
+    minute_stamp: i64,
+    started_at_ms: i64,
+    last_at: DateTime<FixedOffset>,
+    ref_points: f64,
+    screen_points: f64,
+    screen_meters: f64,
+    rhythm_meters: f64,
+}
+
+#[derive(Debug, Clone)]
+struct PendingScroll {
+    day: String,
+    minute_stamp: i64,
+    started_at_ms: i64,
+    last_at: DateTime<FixedOffset>,
+    vertical_points: f64,
+    horizontal_points: f64,
+    notches: u64,
+}
+
+pub struct ActivityEngine {
+    activity_path: PathBuf,
+    settings_path: PathBuf,
+    pub data: ActivityFile,
+    pub settings: AppSettings,
+    pub status: TrackingStatus,
+    pub is_suspended: bool,
+    pub session_locked: bool,
+    pub input_unavailable: bool,
+    pub input_error: Option<String>,
+    pub storage_warning: Option<String>,
+    pub displays: Vec<DisplaySpec>,
+    pub estimated_meters_per_point: f64,
+    pub active_shared_member_ids: HashSet<String>,
+    pub active_challenge_member_ids: HashSet<String>,
+    dirty: bool,
+    ui_dirty: bool,
+    last_point: Option<(f64, f64)>,
+    last_point_day: Option<String>,
+    rhythm_day: Option<String>,
+    active_rhythm_minutes: HashSet<i64>,
+    observed_at: Option<DateTime<FixedOffset>>,
+    pending_move: Option<PendingMove>,
+    pending_scroll: Option<PendingScroll>,
+}
+
+impl ActivityEngine {
+    pub fn load(data_dir: &Path) -> Self {
+        let activity_path = data_dir.join("activity.json");
+        let settings_path = data_dir.join("settings.json");
+        let mut storage_warning = None;
+
+        let mut settings: AppSettings = match fs::read(&settings_path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Err(_) => AppSettings::default(),
+        };
+        settings.theme = normalize_theme_name(&settings.theme);
+        settings.appearance = normalize_appearance_name(&settings.appearance);
+
+        let mut data = match fs::read(&activity_path) {
+            Ok(bytes) => match serde_json::from_slice::<ActivityFile>(&bytes) {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    storage_warning = Some("历史记录无法读取，清除本机历史后可重新保存。".to_string());
+                    ActivityFile::default()
+                }
+            },
+            Err(_) => ActivityFile::default(),
+        };
+
+        Self::backfill_unlocked_shortcuts(&mut data);
+
+        let status = if !settings.collect_activity {
+            TrackingStatus::Paused
+        } else {
+            TrackingStatus::Active
+        };
+
+        let engine = Self {
+            activity_path,
+            settings_path,
+            data,
+            settings,
+            status,
+            is_suspended: false,
+            session_locked: false,
+            input_unavailable: false,
+            input_error: None,
+            storage_warning,
+            displays: Vec::new(),
+            estimated_meters_per_point: REFERENCE_METERS_PER_POINT,
+            active_shared_member_ids: HashSet::new(),
+            active_challenge_member_ids: HashSet::new(),
+            dirty: false,
+            ui_dirty: false,
+            last_point: None,
+            last_point_day: None,
+            rhythm_day: None,
+            active_rhythm_minutes: HashSet::new(),
+            observed_at: None,
+            pending_move: None,
+            pending_scroll: None,
+        };
+        engine.save_settings();
+        engine
+    }
+
+    pub fn set_displays(&mut self, displays: Vec<DisplaySpec>) {
+        self.estimated_meters_per_point = displays
+            .first()
+            .map(|d| d.meters_per_point() / WINDOWS_TO_REFERENCE_POINT_SCALE)
+            .unwrap_or(REFERENCE_METERS_PER_POINT);
+        self.displays = displays;
+        self.reset_input_state();
+    }
+
+    pub fn set_collect_activity(&mut self, enabled: bool) {
+        self.settings.collect_activity = enabled;
+        self.save_settings();
+        self.refresh_status();
+        if !enabled {
+            self.flush_pending();
+            self.save();
+        }
+    }
+
+    pub fn set_suspended(&mut self, suspended: bool) {
+        self.is_suspended = suspended;
+        self.refresh_status();
+        if suspended {
+            self.flush_pending();
+            self.save();
+        }
+    }
+
+    pub fn set_session_locked(&mut self, locked: bool) {
+        self.session_locked = locked;
+        self.refresh_status();
+        if locked {
+            self.flush_pending();
+            self.save();
+        }
+    }
+
+    pub fn set_input_unavailable(&mut self, unavailable: bool) {
+        self.input_unavailable = unavailable;
+        self.refresh_status();
+    }
+
+    pub fn set_input_error(&mut self, error: Option<String>) {
+        self.input_error = error;
+        self.ui_dirty = true;
+    }
+
+    pub fn take_ui_dirty(&mut self) -> bool {
+        let was = self.ui_dirty;
+        self.ui_dirty = false;
+        was
+    }
+
+    pub fn refresh_status(&mut self) {
+        let next = if !self.settings.collect_activity || self.is_suspended || self.session_locked {
+            TrackingStatus::Paused
+        } else if self.input_unavailable {
+            TrackingStatus::Unavailable
+        } else {
+            TrackingStatus::Active
+        };
+        if next != self.status {
+            self.reset_input_state();
+            self.status = next;
+            self.ui_dirty = true;
+        }
+    }
+
+    pub fn reset_input_state(&mut self) {
+        self.flush_pending();
+        self.last_point = None;
+        self.last_point_day = None;
+    }
+
+    pub fn set_active_groups(&mut self, shared: HashSet<String>, challenge: HashSet<String>) {
+        if shared != self.active_shared_member_ids || challenge != self.active_challenge_member_ids {
+            self.flush_pending();
+            self.last_point = None;
+            self.last_point_day = None;
+            self.active_shared_member_ids = shared;
+            self.active_challenge_member_ids = challenge;
+        }
+    }
+
+    pub fn record_key_at(
+        &mut self,
+        now: DateTime<FixedOffset>,
+        vk: u16,
+        is_e0: bool,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        win_key: bool,
+    ) {
+        if self.status != TrackingStatus::Active {
+            return;
+        }
+        self.flush_pending();
+        let day = beijing_day_key(now);
+        let key_name = vk_to_key_name(vk, is_e0);
+        let shortcut = match_shortcut(vk, ctrl, shift, alt, win_key).map(|s| s.id);
+        let counts_shortcuts = self.settings.counts_shortcuts;
+
+        self.data
+            .days
+            .entry(day.clone())
+            .or_default()
+            .record_key(key_name, shortcut, counts_shortcuts);
+
+        if counts_shortcuts {
+            if let Some(id) = shortcut {
+                let unlocked = self.data.unlocked_shortcuts.get_or_insert_with(BTreeMap::new);
+                unlocked.entry(id.to_string()).or_insert_with(|| day.clone());
+            }
+        }
+
+        if !self.active_shared_member_ids.is_empty() {
+            let group_shared = self.data.group_shared.get_or_insert_with(BTreeMap::new);
+            for mid in &self.active_shared_member_ids {
+                let member_days = group_shared.entry(mid.clone()).or_default();
+                let score = member_days.entry(day.clone()).or_insert_with(|| SharedScore {
+                    day: day.clone(),
+                    presses: 0,
+                    distance: 0.0,
+                });
+                score.presses += 1;
+            }
+        }
+
+        if !is_non_primary_key(key_name) {
+            let challenge_ids: Vec<String> = self
+                .active_shared_member_ids
+                .intersection(&self.active_challenge_member_ids)
+                .cloned()
+                .collect();
+            if !challenge_ids.is_empty() {
+                let group_challenge = self.data.group_challenge.get_or_insert_with(BTreeMap::new);
+                for mid in challenge_ids {
+                    let entries = group_challenge.entry(mid).or_default();
+                    let entry = entries.entry(day.clone()).or_default();
+                    *entry.keys.entry(key_name.to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+
+        self.record_rhythm(now, &day, 1, 0.0, None);
+        self.dirty = true;
+        self.ui_dirty = true;
+    }
+
+    pub fn record_cursor_move_at(&mut self, now: DateTime<FixedOffset>, x: f64, y: f64) {
+        if self.status != TrackingStatus::Active {
+            return;
+        }
+        let day = beijing_day_key(now);
+        let prev = self.last_point;
+        let same_day = self.last_point_day.as_deref() == Some(day.as_str());
+        self.last_point = Some((x, y));
+        self.last_point_day = Some(day.clone());
+
+        let Some((px, py)) = prev else {
+            return;
+        };
+        if !same_day {
+            return;
+        }
+        let raw_px_segment = (x - px).hypot(y - py);
+        if !raw_px_segment.is_finite() || raw_px_segment <= 0.0 {
+            return;
+        }
+        // Scale 96 DPI Windows logical pixels to 72 pt/inch reference points so Mac & Win share one leaderboard scale.
+        let ref_points = raw_px_segment * WINDOWS_TO_REFERENCE_POINT_SCALE;
+
+        let mut movement = CursorDistance::default();
+        if !self.displays.is_empty() {
+            movement.record(px, py, x, y, raw_px_segment, &self.displays);
+        }
+        let screen_ref_points = movement.points * WINDOWS_TO_REFERENCE_POINT_SCALE;
+        let fallback_meters = (ref_points - screen_ref_points).max(0.0) * self.estimated_meters_per_point;
+        let rhythm_meters = movement.meters + fallback_meters;
+
+        let stamp = minute_stamp(now);
+        let now_ms = now.timestamp_millis();
+        if let Some(existing) = &self.pending_move {
+            if existing.day != day || existing.minute_stamp != stamp {
+                self.flush_move_buffer();
+            }
+        }
+        if let Some(move_buf) = self.pending_move.as_mut() {
+            move_buf.last_at = now;
+            move_buf.ref_points += ref_points;
+            move_buf.screen_points += screen_ref_points;
+            move_buf.screen_meters += movement.meters;
+            move_buf.rhythm_meters += rhythm_meters;
+            if now_ms - move_buf.started_at_ms >= MOVE_FLUSH_MS {
+                self.flush_move_buffer();
+            }
+        } else {
+            self.pending_move = Some(PendingMove {
+                day,
+                minute_stamp: stamp,
+                started_at_ms: now_ms,
+                last_at: now,
+                ref_points,
+                screen_points: screen_ref_points,
+                screen_meters: movement.meters,
+                rhythm_meters,
+            });
+        }
+    }
+
+    pub fn record_click_at(&mut self, now: DateTime<FixedOffset>, button: MouseButton) {
+        if self.status != TrackingStatus::Active {
+            return;
+        }
+        self.flush_pending();
+        let day = beijing_day_key(now);
+        let record = self.data.days.entry(day.clone()).or_default();
+        record.mouse_clicks.get_or_insert_with(MouseClicks::default).record(button);
+
+        if button != MouseButton::Middle {
+            let challenge_ids: Vec<String> = self
+                .active_shared_member_ids
+                .intersection(&self.active_challenge_member_ids)
+                .cloned()
+                .collect();
+            if !challenge_ids.is_empty() {
+                let group_challenge = self.data.group_challenge.get_or_insert_with(BTreeMap::new);
+                for mid in challenge_ids {
+                    let entries = group_challenge.entry(mid).or_default();
+                    entries.entry(day.clone()).or_default().clicks.record(button);
+                }
+            }
+        }
+
+        self.record_rhythm(now, &day, 0, 0.0, Some(button));
+        self.dirty = true;
+        self.ui_dirty = true;
+    }
+
+    pub fn record_scroll_at(
+        &mut self,
+        now: DateTime<FixedOffset>,
+        raw_delta: i16,
+        horizontal: bool,
+    ) {
+        if self.status != TrackingStatus::Active {
+            return;
+        }
+        let (v, h, notches) = MouseScroll::normalize_wheel_delta(raw_delta, horizontal);
+        if v <= 0.0 && h <= 0.0 && notches == 0 {
+            return;
+        }
+        let day = beijing_day_key(now);
+        let stamp = minute_stamp(now);
+        let now_ms = now.timestamp_millis();
+        if let Some(existing) = &self.pending_scroll {
+            if existing.day != day || existing.minute_stamp != stamp {
+                self.flush_scroll_buffer();
+            }
+        }
+        if let Some(scroll_buf) = self.pending_scroll.as_mut() {
+            scroll_buf.last_at = now;
+            scroll_buf.vertical_points += v;
+            scroll_buf.horizontal_points += h;
+            scroll_buf.notches += notches;
+            if now_ms - scroll_buf.started_at_ms >= MOVE_FLUSH_MS {
+                self.flush_scroll_buffer();
+            }
+        } else {
+            self.pending_scroll = Some(PendingScroll {
+                day,
+                minute_stamp: stamp,
+                started_at_ms: now_ms,
+                last_at: now,
+                vertical_points: v,
+                horizontal_points: h,
+                notches,
+            });
+        }
+    }
+
+    pub fn tick_at(&mut self, now: DateTime<FixedOffset>) {
+        self.flush_pending();
+        if let Some(prev) = self.observed_at {
+            if self.status == TrackingStatus::Active {
+                let elapsed = (now.timestamp_millis() - prev.timestamp_millis()) as f64 / 1000.0;
+                if elapsed > 0.0 && elapsed <= 10.0 {
+                    let day = beijing_day_key(now);
+                    if beijing_day_key(prev) == day {
+                        if let Some(record) = self.data.days.get_mut(&day) {
+                            record.observed_seconds = Some(record.observed_seconds.unwrap_or(0.0) + elapsed);
+                            self.dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+        self.observed_at = Some(now);
+        self.prune_shared_older_than_30_days(now);
+    }
+
+    pub fn flush_pending(&mut self) {
+        self.flush_move_buffer();
+        self.flush_scroll_buffer();
+    }
+
+    fn flush_move_buffer(&mut self) {
+        let Some(mv) = self.pending_move.take() else {
+            return;
+        };
+        if mv.ref_points <= 0.0 && mv.screen_points <= 0.0 && mv.screen_meters <= 0.0 {
+            return;
+        }
+        let record = self.data.days.entry(mv.day.clone()).or_default();
+        let existing_sd = record.screen_distance.take().unwrap_or_default();
+        record.screen_distance = Some(CursorDistance {
+            points: existing_sd.points + mv.screen_points,
+            meters: existing_sd.meters + mv.screen_meters,
+        });
+        record.distance += mv.ref_points;
+
+        if !self.active_shared_member_ids.is_empty() {
+            let group_shared = self.data.group_shared.get_or_insert_with(BTreeMap::new);
+            for mid in &self.active_shared_member_ids {
+                let member_days = group_shared.entry(mid.clone()).or_default();
+                let score = member_days.entry(mv.day.clone()).or_insert_with(|| SharedScore {
+                    day: mv.day.clone(),
+                    presses: 0,
+                    distance: 0.0,
+                });
+                score.distance += mv.ref_points;
+            }
+        }
+
+        if mv.screen_meters > 0.0 || mv.rhythm_meters > 0.0 {
+            let challenge_meters = if mv.screen_meters > 0.0 { mv.screen_meters } else { mv.rhythm_meters };
+            let challenge_ids: Vec<String> = self
+                .active_shared_member_ids
+                .intersection(&self.active_challenge_member_ids)
+                .cloned()
+                .collect();
+            if !challenge_ids.is_empty() {
+                let group_challenge = self.data.group_challenge.get_or_insert_with(BTreeMap::new);
+                for mid in challenge_ids {
+                    let entries = group_challenge.entry(mid).or_default();
+                    entries.entry(mv.day.clone()).or_default().meters += challenge_meters;
+                }
+            }
+        }
+
+        self.record_rhythm(mv.last_at, &mv.day, 0, mv.rhythm_meters, None);
+        self.dirty = true;
+        self.ui_dirty = true;
+    }
+
+    fn flush_scroll_buffer(&mut self) {
+        let Some(sc) = self.pending_scroll.take() else {
+            return;
+        };
+        if sc.vertical_points <= 0.0 && sc.horizontal_points <= 0.0 && sc.notches == 0 {
+            return;
+        }
+        let record = self.data.days.entry(sc.day.clone()).or_default();
+        record
+            .scroll
+            .get_or_insert_with(MouseScroll::default)
+            .record(sc.vertical_points, sc.horizontal_points, sc.notches);
+        self.record_rhythm(sc.last_at, &sc.day, 0, 0.0, None);
+        self.dirty = true;
+        self.ui_dirty = true;
+    }
+
+    fn record_rhythm(
+        &mut self,
+        dt: DateTime<FixedOffset>,
+        day: &str,
+        presses: u64,
+        meters: f64,
+        click: Option<MouseButton>,
+    ) {
+        if self.rhythm_day.as_deref() != Some(day) {
+            self.rhythm_day = Some(day.to_string());
+            self.active_rhythm_minutes.clear();
+        }
+        let stamp = minute_stamp(dt);
+        let slot = rhythm_slot(dt);
+        let first_in_minute = self.active_rhythm_minutes.insert(stamp);
+        let record = self.data.days.entry(day.to_string()).or_default();
+        let rhythm = record.rhythm.get_or_insert_with(BTreeMap::new);
+        rhythm.entry(slot).or_default().add(presses, meters, click, first_in_minute);
+    }
+
+    fn prune_shared_older_than_30_days(&mut self, now: DateTime<FixedOffset>) {
+        let cutoff = recent_days(30, now.date_naive()).pop().unwrap_or_else(|| beijing_day_key(now));
+        if let Some(group_shared) = self.data.group_shared.as_mut() {
+            let mut empty_members = Vec::new();
+            for (mid, map) in group_shared.iter_mut() {
+                let before = map.len();
+                map.retain(|day, _| day.as_str() >= cutoff.as_str());
+                if map.len() != before {
+                    self.dirty = true;
+                }
+                if map.is_empty() {
+                    empty_members.push(mid.clone());
+                }
+            }
+            for mid in empty_members {
+                group_shared.remove(&mid);
+            }
+            if group_shared.is_empty() {
+                self.data.group_shared = None;
+            }
+        }
+        if let Some(group_challenge) = self.data.group_challenge.as_mut() {
+            let mut empty_members = Vec::new();
+            for (mid, map) in group_challenge.iter_mut() {
+                let before = map.len();
+                map.retain(|day, _| day.as_str() >= cutoff.as_str());
+                if map.len() != before {
+                    self.dirty = true;
+                }
+                if map.is_empty() {
+                    empty_members.push(mid.clone());
+                }
+            }
+            for mid in empty_members {
+                group_challenge.remove(&mid);
+            }
+            if group_challenge.is_empty() {
+                self.data.group_challenge = None;
+            }
+        }
+    }
+
+    pub fn clear_shared_scores(&mut self, member_id: &str) {
+        self.flush_pending();
+        if let Some(gs) = self.data.group_shared.as_mut() {
+            gs.remove(member_id);
+            if gs.is_empty() {
+                self.data.group_shared = None;
+            }
+        }
+        if let Some(gc) = self.data.group_challenge.as_mut() {
+            gc.remove(member_id);
+            if gc.is_empty() {
+                self.data.group_challenge = None;
+            }
+        }
+        self.dirty = true;
+        self.save();
+    }
+
+    pub fn clear_challenge_scores(&mut self, member_id: &str) {
+        self.flush_pending();
+        if let Some(gc) = self.data.group_challenge.as_mut() {
+            gc.remove(member_id);
+            if gc.is_empty() {
+                self.data.group_challenge = None;
+            }
+        }
+        self.dirty = true;
+        self.save();
+    }
+
+    pub fn scores_for(&mut self, member_id: &str) -> Vec<SharedScore> {
+        self.flush_pending();
+        let valid: HashSet<String> = recent_days(30, beijing_now().date_naive()).into_iter().collect();
+        let mut out: Vec<SharedScore> = self
+            .data
+            .group_shared
+            .as_ref()
+            .and_then(|m| m.get(member_id))
+            .map(|days| days.values().filter(|s| valid.contains(&s.day)).cloned().collect())
+            .unwrap_or_default();
+        out.sort_by(|a, b| a.day.cmp(&b.day));
+        out
+    }
+
+    pub fn challenge_scores_for(&mut self, member_id: &str) -> Vec<ChallengeScore> {
+        self.flush_pending();
+        let recent = recent_days(30, beijing_now().date_naive());
+        let Some(entries) = self.data.group_challenge.as_ref().and_then(|m| m.get(member_id)) else {
+            return Vec::new();
+        };
+        recent
+            .into_iter()
+            .rev()
+            .filter_map(|day| {
+                entries.get(&day).filter(|c| c.has_activity()).map(|c| c.to_score(&day))
+            })
+            .collect()
+    }
+
+    pub fn clear_local_history(&mut self) {
+        self.pending_move = None;
+        self.pending_scroll = None;
+        self.data.days.clear();
+        self.data.unlocked_shortcuts = None;
+        self.data.external_devices = None;
+        self.rhythm_day = None;
+        self.active_rhythm_minutes.clear();
+        self.observed_at = None;
+        self.storage_warning = None;
+        self.reset_input_state();
+        self.dirty = true;
+        self.save();
+    }
+
+    pub fn combined_days(&self) -> BTreeMap<String, DailyActivity> {
+        let mut merged = self.data.days.clone();
+        if let Some(externals) = &self.data.external_devices {
+            for snapshot in externals.values() {
+                for (day, ext_record) in &snapshot.days {
+                    merged
+                        .entry(day.clone())
+                        .and_modify(|existing| existing.merge_additive(ext_record, self.estimated_meters_per_point))
+                        .or_insert_with(|| ext_record.clone());
+                }
+            }
+        }
+        merged
+    }
+
+    pub fn export_backup_json(&mut self) -> Result<String, String> {
+        self.flush_pending();
+        let backup = LocalHistoryBackup {
+            version: 2,
+            exported_at: Utc::now().to_rfc3339(),
+            device_id: Some(self.settings.device_id.clone()),
+            device_label: Some(self.settings.device_label.clone()),
+            platform: Some("windows".to_string()),
+            days: self.data.days.clone(),
+            unlocked_shortcuts: self.data.unlocked_shortcuts.clone(),
+        };
+        serde_json::to_string_pretty(&backup).map_err(|e| format!("序列化失败: {e}"))
+    }
+
+    pub fn import_backup_json(
+        &mut self,
+        raw_json: &str,
+        mode: BackupImportMode,
+        custom_label: Option<String>,
+    ) -> Result<usize, String> {
+        let backup: LocalHistoryBackup = serde_json::from_str(raw_json)
+            .map_err(|_| "备份文件格式无效，无法解析为键鼠汇总记录。".to_string())?;
+        if backup.version != 1 && backup.version != 2 {
+            return Err("不支持的备份文件版本。".to_string());
+        }
+        for (day, record) in &backup.days {
+            if !is_valid_day_key(day) {
+                return Err(format!("备份中包含无效日期键「{day}」，已取消导入。"));
+            }
+            if !record.distance.is_finite() || record.distance < 0.0 {
+                return Err(format!("备份中「{day}」的光标距离异常，已取消导入。"));
+            }
+            if let Some(sc) = &record.scroll {
+                if !sc.vertical_points.is_finite()
+                    || sc.vertical_points < 0.0
+                    || !sc.horizontal_points.is_finite()
+                    || sc.horizontal_points < 0.0
+                {
+                    return Err(format!("备份中「{day}」的滚轮数值异常，已取消导入。"));
+                }
+            }
+        }
+        if let Some(unlocked) = &backup.unlocked_shortcuts {
+            for unlock_day in unlocked.values() {
+                if !is_valid_day_key(unlock_day) {
+                    return Err(format!("备份中包含无效解锁日期「{unlock_day}」。"));
+                }
+            }
+        }
+
+        self.flush_pending();
+        match mode {
+            BackupImportMode::Replace => {
+                self.pending_move = None;
+                self.pending_scroll = None;
+                self.data.days = backup.days.clone();
+                self.data.unlocked_shortcuts = backup.unlocked_shortcuts.clone();
+            }
+            BackupImportMode::Merge => {
+                for (day, incoming) in &backup.days {
+                    match self.data.days.get(day) {
+                        Some(existing)
+                            if incoming.presses < existing.presses
+                                || (incoming.presses == existing.presses && incoming.distance <= existing.distance) => {}
+                        _ => {
+                            self.data.days.insert(day.clone(), incoming.clone());
+                        }
+                    }
+                }
+                if let Some(unlocked) = &backup.unlocked_shortcuts {
+                    let target = self.data.unlocked_shortcuts.get_or_insert_with(BTreeMap::new);
+                    for (id, d) in unlocked {
+                        match target.get(id) {
+                            Some(existing) if existing <= d => {}
+                            _ => {
+                                target.insert(id.clone(), d.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            BackupImportMode::ExternalDevice => {
+                let ext_id = backup
+                    .device_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty() && *s != self.settings.device_id)
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("ext-{}", uuid::Uuid::new_v4()));
+                let fallback_label = match backup.platform.as_deref() {
+                    Some("macos") => "导入的 Mac",
+                    Some("windows") => "导入的 Windows",
+                    _ => "其他设备",
+                };
+                let label = custom_label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| backup.device_label.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+                    .unwrap_or(fallback_label)
+                    .to_string();
+                let snapshot = ExternalDeviceSnapshot {
+                    device_id: ext_id.clone(),
+                    label,
+                    platform: backup.platform.clone(),
+                    imported_at: Utc::now().to_rfc3339(),
+                    days: backup.days.clone(),
+                };
+                self.data
+                    .external_devices
+                    .get_or_insert_with(BTreeMap::new)
+                    .insert(ext_id, snapshot);
+            }
+        }
+
+        Self::backfill_unlocked_shortcuts(&mut self.data);
+        self.storage_warning = None;
+        self.dirty = true;
+        self.save();
+        Ok(backup.days.len())
+    }
+
+    pub fn remove_external_device(&mut self, device_id: &str) -> bool {
+        let Some(map) = self.data.external_devices.as_mut() else {
+            return false;
+        };
+        let removed = map.remove(device_id).is_some();
+        if map.is_empty() {
+            self.data.external_devices = None;
+        }
+        if removed {
+            self.dirty = true;
+            self.save();
+        }
+        removed
+    }
+
+    pub fn export_summary_csv(&mut self) -> String {
+        self.flush_pending();
+        let days = self.combined_days();
+        let mut lines = vec![
+            "date,presses,cursor_meters,left_clicks,right_clicks,active_minutes,shortcuts,middle_clicks,scroll_meters,scroll_notches".to_string()
+        ];
+        for (day, record) in &days {
+            let meters = record.cursor_meters(self.estimated_meters_per_point);
+            let left = record.mouse_clicks.as_ref().map(|c| c.left).unwrap_or(0);
+            let right = record.mouse_clicks.as_ref().map(|c| c.right).unwrap_or(0);
+            let middle = record.mouse_clicks.as_ref().map(|c| c.middle_count()).unwrap_or(0);
+            let active_min: u64 = record
+                .rhythm
+                .as_ref()
+                .map(|r| r.values().map(|b| b.active_minutes).sum())
+                .unwrap_or(0);
+            let shortcuts: u64 = record.shortcuts.values().sum();
+            let scroll_meters = record.scroll.as_ref().map(|s| s.total_meters()).unwrap_or(0.0);
+            let scroll_notches = record.scroll.as_ref().map(|s| s.notches).unwrap_or(0);
+            lines.push(format!(
+                "{},{},{:.2},{},{},{},{},{},{:.2},{}",
+                day, record.presses, meters, left, right, active_min, shortcuts, middle, scroll_meters, scroll_notches
+            ));
+        }
+        format!("\u{FEFF}{}\n", lines.join("\n"))
+    }
+
+    pub fn snapshot(&mut self) -> DashboardSnapshot {
+        self.flush_pending();
+        let today = today_key();
+        let days = self.combined_days();
+        let current = days.get(&today).cloned().unwrap_or_default();
+        let streak = compute_workday_streak(&days, &today, self.estimated_meters_per_point);
+        let external_devices = self
+            .data
+            .external_devices
+            .as_ref()
+            .map(|m| {
+                m.values()
+                    .map(|ext| ExternalDeviceSummary {
+                        device_id: ext.device_id.clone(),
+                        label: ext.label.clone(),
+                        platform: ext.platform.clone(),
+                        imported_at: ext.imported_at.clone(),
+                        day_count: ext.days.len(),
+                        total_presses: ext.days.values().map(|d| d.presses).sum(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        DashboardSnapshot {
+            status: self.status,
+            today,
+            current,
+            days,
+            local_days: self.data.days.clone(),
+            external_devices,
+            streak,
+            unlocked_shortcuts: self.data.unlocked_shortcuts.clone().unwrap_or_default(),
+            estimated_meters_per_point: self.estimated_meters_per_point,
+            settings: self.settings.clone(),
+            storage_warning: self.storage_warning.clone(),
+            input_error: self.input_error.clone(),
+        }
+    }
+
+    pub fn save(&mut self) {
+        self.flush_pending();
+        if !self.dirty {
+            return;
+        }
+        if let Some(parent) = self.activity_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match serde_json::to_vec(&self.data) {
+            Ok(bytes) => {
+                let tmp = self.activity_path.with_extension("json.tmp");
+                if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &self.activity_path).is_ok() {
+                    self.dirty = false;
+                    self.storage_warning = None;
+                    return;
+                }
+            }
+            Err(_) => {}
+        }
+        self.storage_warning = Some("无法保存累计数据，应用会继续尝试保存。".to_string());
+    }
+
+    pub fn save_settings(&self) {
+        if let Some(parent) = self.settings_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&self.settings) {
+            let tmp = self.settings_path.with_extension("json.tmp");
+            if fs::write(&tmp, &bytes).is_ok() {
+                let _ = fs::rename(&tmp, &self.settings_path);
+            }
+        }
+    }
+
+    fn backfill_unlocked_shortcuts(data: &mut ActivityFile) {
+        let mut unlocked = data.unlocked_shortcuts.clone().unwrap_or_default();
+        let mut changed = false;
+        for (day, record) in &data.days {
+            for (id, count) in &record.shortcuts {
+                if *count > 0 && !unlocked.contains_key(id) {
+                    unlocked.insert(id.clone(), day.clone());
+                    changed = true;
+                }
+            }
+        }
+        if changed && !unlocked.is_empty() {
+            data.unlocked_shortcuts = Some(unlocked);
+        }
+    }
+}

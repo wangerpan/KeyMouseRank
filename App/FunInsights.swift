@@ -29,6 +29,9 @@ struct FunMetrics {
     let pasteCount: Int
     let leftClicks: Int?
     let rightClicks: Int?
+    let middleClicks: Int?
+    let scrollMeters: Double
+    let scrollNotches: Int
     let peakBurst: PeakBurst?
     let darkHorseKey: DarkHorseKey?
 
@@ -42,6 +45,9 @@ struct FunMetrics {
         pasteCount = activity.shortcuts[ShortcutCatalog.pasteID, default: 0]
         leftClicks = activity.mouseClicks?.left
         rightClicks = activity.mouseClicks?.right
+        middleClicks = activity.mouseClicks.map(\.middleCount)
+        scrollMeters = activity.scroll?.totalMeters ?? 0
+        scrollNotches = activity.scroll?.notches ?? 0
         peakBurst = Self.findPeakBurst(in: activity.rhythm)
         darkHorseKey = Self.findDarkHorseKey(in: activity.keys)
     }
@@ -55,6 +61,9 @@ struct FunMetrics {
         let clickDays = days.compactMap(\.mouseClicks)
         leftClicks = clickDays.isEmpty ? nil : clickDays.reduce(0) { $0 + $1.left }
         rightClicks = clickDays.isEmpty ? nil : clickDays.reduce(0) { $0 + $1.right }
+        middleClicks = clickDays.isEmpty ? nil : clickDays.reduce(0) { $0 + $1.middleCount }
+        scrollMeters = days.reduce(0.0) { $0 + ($1.scroll?.totalMeters ?? 0) }
+        scrollNotches = days.reduce(0) { $0 + ($1.scroll?.notches ?? 0) }
         peakBurst = days.compactMap { Self.findPeakBurst(in: $0.rhythm) }.max { $0.presses < $1.presses }
         var combinedKeys: [String: Int] = [:]
         for day in days {
@@ -146,9 +155,35 @@ struct FunMetrics {
         return "左右键比 \(formatted) : 1" + (ratio >= 25 ? " · 右键几乎闲置" : "")
     }
 
+    var scrollHeightText: String? {
+        guard scrollMeters >= 0.5 else { return nil }
+        let formatted = CursorDistance.formatted(meters: scrollMeters)
+        let floors = scrollMeters / 3.0
+        if floors >= 1 {
+            return "滚轮累计 \(formatted)（约爬了 \(floors.formatted(.number.precision(.fractionLength(1)))) 层楼）"
+        }
+        return "滚轮累计 \(formatted)"
+    }
+
+    var inputBalanceLabel: String? {
+        let clicks = (leftClicks ?? 0) + (rightClicks ?? 0) + (middleClicks ?? 0)
+        guard presses >= 100 || clicks >= 50 || scrollMeters >= 5 else { return nil }
+        if scrollMeters >= 30 && scrollMeters > Double(presses) * 0.025 && scrollMeters > meters * 0.35 {
+            return "滚轮浏览达人"
+        }
+        if presses >= max(300, clicks * 5) {
+            return "键盘输出派"
+        }
+        if clicks >= 100 && Double(clicks) * 2.5 >= Double(max(1, presses)) {
+            return "鼠标操作派"
+        }
+        return "键鼠均衡派"
+    }
+
     var hasAnyHighlight: Bool {
         darkHorseKey != nil || backspaceSummary != nil || copyPasteSummary != nil ||
-            clickRatioSummary != nil || peakBurst != nil || trackLapsText != nil || fingerWeightText != nil
+            clickRatioSummary != nil || peakBurst != nil || trackLapsText != nil ||
+            fingerWeightText != nil || scrollHeightText != nil || inputBalanceLabel != nil
     }
 }
 
@@ -202,6 +237,12 @@ struct FunInsightsDisclosure: View {
                         }
                         if let weight = metrics.fingerWeightText {
                             row("按压做功", value: weight)
+                        }
+                        if let scroll = metrics.scrollHeightText {
+                            row("滚轮换算", value: scroll)
+                        }
+                        if let balance = metrics.inputBalanceLabel {
+                            row("键鼠倾向", value: balance)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,0 +1,782 @@
+pub mod friends;
+pub mod keymap;
+pub mod model;
+pub mod storage;
+pub mod time_util;
+pub mod tray;
+pub mod win_input;
+pub mod win_session;
+pub mod win_system;
+
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, State, WindowEvent};
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::friends::{
+    ConnectionDiagnostic, FriendRow, FriendsClient, FriendsStateSnapshot, GroupInvitation,
+    RecoveryCodeReply,
+};
+use crate::keymap::{ShortcutDef, WINDOWS_SHORTCUTS};
+use crate::model::{normalize_appearance_name, normalize_theme_name, BackupImportMode, DashboardSnapshot};
+use crate::storage::ActivityEngine;
+use crate::time_util::{beijing_now, today_key};
+
+pub struct AppState {
+    pub engine: Arc<Mutex<ActivityEngine>>,
+    pub friends: Arc<AsyncMutex<FriendsClient>>,
+    pub pending_invite: Arc<Mutex<Option<GroupInvitation>>>,
+}
+
+#[tauri::command]
+fn get_snapshot(state: State<'_, AppState>) -> Result<DashboardSnapshot, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(eng.snapshot())
+}
+
+#[tauri::command]
+fn set_collect_activity(state: State<'_, AppState>, enabled: bool) -> Result<DashboardSnapshot, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    eng.set_collect_activity(enabled);
+    Ok(eng.snapshot())
+}
+
+#[tauri::command]
+fn update_settings(
+    state: State<'_, AppState>,
+    device_label: String,
+    counts_shortcuts: bool,
+    autostart: bool,
+    theme: String,
+    appearance: Option<String>,
+    service_mode: String,
+    custom_endpoint: String,
+) -> Result<DashboardSnapshot, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    let trimmed_label = device_label.trim();
+    if !trimmed_label.is_empty() {
+        eng.settings.device_label = trimmed_label.chars().take(24).collect();
+    }
+    eng.settings.counts_shortcuts = counts_shortcuts;
+    if eng.settings.autostart != autostart {
+        win_system::set_autostart(autostart)?;
+        eng.settings.autostart = autostart;
+    }
+    eng.settings.theme = normalize_theme_name(&theme);
+    if let Some(app_mode) = appearance {
+        eng.settings.appearance = normalize_appearance_name(&app_mode);
+    }
+    eng.settings.service_mode = service_mode;
+    eng.settings.custom_endpoint = custom_endpoint;
+    eng.save_settings();
+    Ok(eng.snapshot())
+}
+
+#[tauri::command]
+fn clear_local_history(state: State<'_, AppState>) -> Result<DashboardSnapshot, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    eng.clear_local_history();
+    Ok(eng.snapshot())
+}
+
+#[tauri::command]
+fn export_backup_json(state: State<'_, AppState>) -> Result<String, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    eng.export_backup_json()
+}
+
+#[tauri::command]
+fn import_backup_json(
+    state: State<'_, AppState>,
+    raw_json: String,
+    mode: BackupImportMode,
+    custom_label: Option<String>,
+) -> Result<usize, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    eng.import_backup_json(&raw_json, mode, custom_label)
+}
+
+#[tauri::command]
+fn remove_external_device(state: State<'_, AppState>, device_id: String) -> Result<bool, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(eng.remove_external_device(&device_id))
+}
+
+#[tauri::command]
+fn export_summary_csv(state: State<'_, AppState>) -> Result<String, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(eng.export_summary_csv())
+}
+
+#[tauri::command]
+fn get_shortcut_catalog() -> Vec<ShortcutDef> {
+    WINDOWS_SHORTCUTS.to_vec()
+}
+
+#[tauri::command]
+fn consume_pending_invite(state: State<'_, AppState>) -> Option<GroupInvitation> {
+    state.pending_invite.lock().ok().and_then(|mut g| g.take())
+}
+
+#[tauri::command]
+fn parse_invitation_link(raw: String) -> Option<GroupInvitation> {
+    GroupInvitation::parse(&raw)
+}
+
+#[tauri::command]
+async fn friends_snapshot(state: State<'_, AppState>) -> Result<FriendsStateSnapshot, String> {
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_test_connection(
+    state: State<'_, AppState>,
+    endpoint: String,
+) -> Result<ConnectionDiagnostic, String> {
+    let f = state.friends.lock().await;
+    Ok(f.test_connection(&endpoint).await)
+}
+
+#[tauri::command]
+async fn friends_lookup_invitation(
+    state: State<'_, AppState>,
+    endpoint: String,
+    invite: String,
+) -> Result<String, String> {
+    let f = state.friends.lock().await;
+    f.lookup_invitation(&endpoint, &invite).await
+}
+
+async fn sync_engine_group_flags(state: &AppState) {
+    let (shared, challenge) = {
+        let f = state.friends.lock().await;
+        f.active_flags()
+    };
+    if let Ok(mut eng) = state.engine.lock() {
+        eng.set_active_groups(shared, challenge);
+    }
+}
+
+async fn sync_single_group(state: &AppState, group_id: &str, day: &str) -> Result<(), String> {
+    let (scores, challenge_scores) = {
+        let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+        (eng.scores_for(group_id), eng.challenge_scores_for(group_id))
+    };
+    let removed = {
+        let mut f = state.friends.lock().await;
+        f.synchronize(group_id, day, scores, challenge_scores).await?
+    };
+    if removed {
+        if let Ok(mut eng) = state.engine.lock() {
+            eng.clear_shared_scores(group_id);
+        }
+        sync_engine_group_flags(state).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn friends_join_or_create(
+    state: State<'_, AppState>,
+    endpoint: String,
+    create: bool,
+    title: Option<String>,
+    invite: Option<String>,
+    nickname: String,
+) -> Result<FriendsStateSnapshot, String> {
+    let session = {
+        let mut f = state.friends.lock().await;
+        f.join_or_create(&endpoint, create, title, invite, nickname).await?
+    };
+    sync_engine_group_flags(&state).await;
+    let _ = sync_single_group(&state, &session.membership.id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_recover(
+    state: State<'_, AppState>,
+    endpoint: String,
+    recovery_code: String,
+) -> Result<FriendsStateSnapshot, String> {
+    let session = {
+        let mut f = state.friends.lock().await;
+        f.recover_membership(&endpoint, &recovery_code).await?
+    };
+    sync_engine_group_flags(&state).await;
+    let _ = sync_single_group(&state, &session.membership.id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_refresh(state: State<'_, AppState>, day: String) -> Result<FriendsStateSnapshot, String> {
+    let active_id = {
+        let f = state.friends.lock().await;
+        f.active_group_id()
+    };
+    if let Some(id) = active_id {
+        let _ = sync_single_group(&state, &id, &day).await;
+    }
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_select_group(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<FriendsStateSnapshot, String> {
+    let mut f = state.friends.lock().await;
+    f.select_group(&group_id);
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_set_sharing(
+    state: State<'_, AppState>,
+    group_id: String,
+    enabled: bool,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.set_sharing(&group_id, enabled).await?;
+    }
+    if let Ok(mut eng) = state.engine.lock() {
+        eng.clear_shared_scores(&group_id);
+    }
+    sync_engine_group_flags(&state).await;
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_set_challenge_sharing(
+    state: State<'_, AppState>,
+    group_id: String,
+    enabled: bool,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.set_challenge_sharing(&group_id, enabled).await?;
+    }
+    if let Ok(mut eng) = state.engine.lock() {
+        eng.clear_challenge_scores(&group_id);
+    }
+    sync_engine_group_flags(&state).await;
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_set_share_platform(
+    state: State<'_, AppState>,
+    group_id: String,
+    enabled: bool,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.set_share_platform(&group_id, enabled).await?;
+    }
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_toggle_kudos(
+    state: State<'_, AppState>,
+    group_id: String,
+    target_member_id: String,
+    day: String,
+) -> Result<FriendsStateSnapshot, String> {
+    let mut f = state.friends.lock().await;
+    f.toggle_kudos(&group_id, &target_member_id, &day).await?;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_update_nickname(
+    state: State<'_, AppState>,
+    group_id: String,
+    nickname: String,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.update_nickname(&group_id, &nickname).await?;
+    }
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_transfer_owner(
+    state: State<'_, AppState>,
+    group_id: String,
+    target_member_id: String,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.transfer_owner(&group_id, &target_member_id).await?;
+    }
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_generate_recovery(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<RecoveryCodeReply, String> {
+    let f = state.friends.lock().await;
+    f.generate_recovery_code(&group_id).await
+}
+
+#[tauri::command]
+async fn friends_rotate_invite(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<FriendsStateSnapshot, String> {
+    let mut f = state.friends.lock().await;
+    let _ = f.rotate_invite(&group_id).await?;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_load_members(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<FriendRow>, String> {
+    let mut f = state.friends.lock().await;
+    f.load_members(&group_id).await
+}
+
+#[tauri::command]
+async fn friends_remove_member(
+    state: State<'_, AppState>,
+    group_id: String,
+    member_id: String,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.remove_member(&group_id, &member_id).await?;
+    }
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_leave_group(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.request_leave(&group_id);
+    }
+    if let Ok(mut eng) = state.engine.lock() {
+        eng.clear_shared_scores(&group_id);
+    }
+    sync_engine_group_flags(&state).await;
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_force_remove_group(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        f.force_remove_local_group(&group_id);
+    }
+    if let Ok(mut eng) = state.engine.lock() {
+        eng.clear_shared_scores(&group_id);
+    }
+    sync_engine_group_flags(&state).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let Some(_single_instance_guard) = win_system::acquire_single_instance() else {
+        return;
+    };
+
+    let data_dir = win_system::data_dir();
+    let mut engine = ActivityEngine::load(&data_dir);
+    let friends = FriendsClient::load(&data_dir);
+    let (shared, challenge) = friends.active_flags();
+    engine.set_active_groups(shared, challenge);
+
+    let initial_invite = std::env::args()
+        .skip(1)
+        .find_map(|arg| GroupInvitation::parse(&arg));
+
+    let engine_arc = Arc::new(Mutex::new(engine));
+    let friends_arc = Arc::new(AsyncMutex::new(friends));
+    let pending_invite = Arc::new(Mutex::new(initial_invite));
+
+    win_system::register_url_scheme();
+
+    let app_state = AppState {
+        engine: Arc::clone(&engine_arc),
+        friends: Arc::clone(&friends_arc),
+        pending_invite: Arc::clone(&pending_invite),
+    };
+
+    tauri::Builder::default()
+        .manage(app_state)
+        .setup(move |app| {
+            tray::setup_tray(app.handle())?;
+            win_input::start_listener(Arc::clone(&engine_arc), Some(app.handle().clone()));
+
+            let handle = app.handle().clone();
+            let engine_bg = Arc::clone(&engine_arc);
+            let friends_bg = Arc::clone(&friends_arc);
+
+            tauri::async_runtime::spawn(async move {
+                let mut tick_count: u64 = 0;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    tick_count += 1;
+
+                    let (presses, meters, status_label, ui_changed) = {
+                        if let Ok(mut eng) = engine_bg.lock() {
+                            eng.tick_at(beijing_now());
+                            if tick_count % 5 == 0 {
+                                eng.save();
+                            }
+                            let changed = eng.take_ui_dirty();
+                            let today = today_key();
+                            let snap = eng.data.days.get(&today);
+                            let p = snap.map(|d| d.presses).unwrap_or(0);
+                            let m = snap.map(|d| d.cursor_meters(eng.estimated_meters_per_point)).unwrap_or(0.0);
+                            let st = match eng.status {
+                                crate::model::TrackingStatus::Active => "统计中",
+                                crate::model::TrackingStatus::Paused => "已暂停",
+                                crate::model::TrackingStatus::Unavailable => "暂不可用",
+                            };
+                            (p, m, st, changed)
+                        } else {
+                            (0, 0.0, "统计中", false)
+                        }
+                    };
+
+                    if ui_changed || tick_count % 3 == 0 {
+                        let tip = format!("键鼠趣味榜 ({status_label})\n今日 {presses} 键 · 约 {meters:.1} 米");
+                        tray::update_tray_tooltip(&handle, &tip);
+                        let _ = handle.emit("activity-tick", ());
+                    }
+
+                    // Periodic background sync every 300s
+                    if tick_count % 300 == 0 {
+                        let ids: Vec<String> = {
+                            let f = friends_bg.lock().await;
+                            f.workspace.groups.iter().map(|g| g.membership.id.clone()).collect()
+                        };
+                        let has_groups = !ids.is_empty();
+                        let today = today_key();
+                        for gid in ids {
+                            let (scores, ch_scores) = {
+                                if let Ok(mut eng) = engine_bg.lock() {
+                                    (eng.scores_for(&gid), eng.challenge_scores_for(&gid))
+                                } else {
+                                    (Vec::new(), Vec::new())
+                                }
+                            };
+                            let removed = {
+                                let mut f = friends_bg.lock().await;
+                                f.synchronize(&gid, &today, scores, ch_scores).await.unwrap_or(false)
+                            };
+                            if removed {
+                                if let Ok(mut eng) = engine_bg.lock() {
+                                    eng.clear_shared_scores(&gid);
+                                }
+                            }
+                        }
+                        if has_groups {
+                            let _ = handle.emit("friends-updated", ());
+                        }
+                    }
+                }
+            });
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            set_collect_activity,
+            update_settings,
+            clear_local_history,
+            export_backup_json,
+            import_backup_json,
+            remove_external_device,
+            export_summary_csv,
+            get_shortcut_catalog,
+            consume_pending_invite,
+            parse_invitation_link,
+            friends_snapshot,
+            friends_test_connection,
+            friends_lookup_invitation,
+            friends_join_or_create,
+            friends_recover,
+            friends_refresh,
+            friends_select_group,
+            friends_set_sharing,
+            friends_set_challenge_sharing,
+            friends_set_share_platform,
+            friends_toggle_kudos,
+            friends_update_nickname,
+            friends_transfer_owner,
+            friends_generate_recovery,
+            friends_rotate_invite,
+            friends_load_members,
+            friends_remove_member,
+            friends_leave_group,
+            friends_force_remove_group,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{TimeZone, Utc};
+    use std::collections::{BTreeMap, HashSet};
+
+    use crate::keymap::{is_non_primary_key, match_shortcut, vk_to_key_name};
+    use crate::model::{
+        DailyActivity, DisplaySpec, MouseButton, WINDOWS_TO_REFERENCE_POINT_SCALE,
+    };
+    use crate::time_util::{beijing_day_key, compute_workday_streak, to_beijing};
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kmr-win-test-{}-{}", name, uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn vk_mapping_aligns_with_macos_names() {
+        assert_eq!(vk_to_key_name(0x41, false), "A");
+        assert_eq!(vk_to_key_name(0x20, false), "空格");
+        assert_eq!(vk_to_key_name(0x08, false), "退格");
+        assert_eq!(vk_to_key_name(0x0D, false), "回车");
+        assert_eq!(vk_to_key_name(0x0D, true), "小键盘回车");
+        assert_eq!(vk_to_key_name(0x60, false), "小键盘 0");
+        assert_eq!(vk_to_key_name(0x11, false), "⌃ Control");
+        assert!(is_non_primary_key("⌃ Control"));
+        assert!(is_non_primary_key("Win"));
+        assert!(!is_non_primary_key("A"));
+
+        let copy = match_shortcut(0x43, true, false, false, false).unwrap();
+        assert_eq!(copy.id, "win:ctrl:C");
+        assert!(match_shortcut(0x43, false, false, false, false).is_none());
+    }
+
+    #[test]
+    fn cursor_96dpi_scales_by_0_75_and_clips_multimonitor() {
+        let dir = temp_dir("cursor");
+        let mut eng = ActivityEngine::load(&dir);
+        // Two side-by-side 1920x1080 monitors at 96 DPI and 144 DPI
+        let d1 = DisplaySpec::from_dpi(0.0, 0.0, 1920.0, 1080.0, 96.0, 96.0).unwrap();
+        let d2 = DisplaySpec::from_dpi(1920.0, 0.0, 1920.0, 1080.0, 144.0, 144.0).unwrap();
+        eng.set_displays(vec![d1, d2]);
+        eng.set_collect_activity(true);
+        let mut shared = HashSet::new();
+        shared.insert("m1".to_string());
+        eng.set_active_groups(shared, HashSet::new());
+
+        let now = to_beijing(Utc.with_ymd_and_hms(2026, 12, 5, 10, 0, 0).unwrap());
+        eng.record_cursor_move_at(now, 100.0, 100.0);
+        eng.record_cursor_move_at(now, 500.0, 100.0); // 400 px horizontally on d1
+        eng.flush_pending();
+
+        let day = beijing_day_key(now);
+        let expected_meters = (400.0 / 96.0) * 0.0254;
+        {
+            let record = eng.data.days.get(&day).unwrap();
+            // 400 logical px * 0.75 = 300 reference points (matching macOS 72 pt/inch)
+            assert!((record.distance - 300.0).abs() < 1e-6);
+            // Physical meters on 96 DPI: 400 / 96 * 0.0254 m
+            assert!((record.cursor_meters(eng.estimated_meters_per_point) - expected_meters).abs() < 1e-5);
+        }
+        let scores = eng.scores_for("m1");
+        assert_eq!(scores.len(), 1);
+        assert!((scores[0].distance - 400.0 * WINDOWS_TO_REFERENCE_POINT_SCALE).abs() < 1e-6);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scroll_wheel_and_middle_click_keep_cursor_distance_pure() {
+        let dir = temp_dir("scroll");
+        let mut eng = ActivityEngine::load(&dir);
+        eng.set_collect_activity(true);
+        let mut shared = HashSet::new();
+        shared.insert("m1".to_string());
+        let mut chall = HashSet::new();
+        chall.insert("m1".to_string());
+        eng.set_active_groups(shared, chall);
+
+        let now = to_beijing(Utc.with_ymd_and_hms(2026, 12, 5, 11, 0, 0).unwrap());
+        eng.record_scroll_at(now, 120, false);
+        eng.record_scroll_at(now, -240, true);
+        eng.record_click_at(now, MouseButton::Middle);
+        eng.flush_pending();
+
+        let day = beijing_day_key(now);
+        let record = eng.data.days.get(&day).unwrap();
+        assert_eq!(record.distance, 0.0);
+        assert_eq!(record.mouse_clicks.as_ref().unwrap().middle_count(), 1);
+        let sc = record.scroll.as_ref().unwrap();
+        assert!((sc.vertical_points - 54.0).abs() < 1e-6);
+        assert!((sc.horizontal_points - 108.0).abs() < 1e-6);
+        assert_eq!(sc.notches, 3);
+
+        // Middle click should not count as left/right challenge activity
+        assert!(eng.challenge_scores_for("m1").is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn beijing_midnight_and_workday_streak() {
+        let before = to_beijing(Utc.with_ymd_and_hms(2026, 12, 4, 15, 59, 0).unwrap());
+        let after = to_beijing(Utc.with_ymd_and_hms(2026, 12, 4, 16, 1, 0).unwrap());
+        assert_eq!(beijing_day_key(before), "2026-12-04");
+        assert_eq!(beijing_day_key(after), "2026-12-05");
+
+        let mut days = BTreeMap::new();
+        let active_day = DailyActivity {
+            presses: 600,
+            ..Default::default()
+        };
+        days.insert("2026-12-04".to_string(), active_day.clone()); // Friday
+        days.insert("2026-12-07".to_string(), active_day); // Monday (weekend exempt)
+        let stats = compute_workday_streak(&days, "2026-12-07", 0.0254 / 72.0);
+        assert_eq!(stats.current_streak, 2);
+        assert_eq!(stats.longest_streak, 2);
+    }
+
+    #[test]
+    fn backup_v1_v2_compatibility_and_multidevice_additive_merge() {
+        let dir = temp_dir("merge");
+        let mut eng = ActivityEngine::load(&dir);
+        eng.set_collect_activity(true);
+        let mut shared = HashSet::new();
+        shared.insert("g1".to_string());
+        eng.set_active_groups(shared, HashSet::new());
+
+        let now = to_beijing(Utc.with_ymd_and_hms(2026, 12, 5, 4, 0, 0).unwrap()); // 12:00 Beijing -> 2026-12-05
+        eng.record_key_at(now, 0x41, false, false, false, false, false); // A
+        eng.flush_pending();
+
+        // macOS-formatted backup v2 JSON (includes stringified Int key for rhythm)
+        let mac_backup = r#"{
+          "version": 2,
+          "exportedAt": "2026-12-05T05:00:00Z",
+          "deviceId": "mac-uuid-1",
+          "deviceLabel": "家里 Mac",
+          "platform": "macos",
+          "days": {
+            "2026-12-05": {
+              "presses": 500,
+              "distance": 1200.0,
+              "keys": {"A": 200, "空格": 100},
+              "mouseClicks": {"left": 40, "right": 5, "middle": 3},
+              "scroll": {"verticalPoints": 270.0, "horizontalPoints": 0.0, "notches": 5},
+              "rhythm": {"48": {"presses": 500, "meters": 10.0, "activeMinutes": 12}}
+            }
+          }
+        }"#;
+
+        let count = eng
+            .import_backup_json(mac_backup, BackupImportMode::ExternalDevice, None)
+            .unwrap();
+        assert_eq!(count, 1);
+
+        // Combined view adds Mac + Win
+        let combined = eng.combined_days();
+        let day5 = combined.get("2026-12-05").unwrap();
+        assert_eq!(day5.presses, 501);
+        assert_eq!(day5.keys.get("A").copied(), Some(201));
+        assert_eq!(day5.mouse_clicks.as_ref().unwrap().middle_count(), 3);
+        assert_eq!(day5.rhythm.as_ref().unwrap().get(&48).unwrap().active_minutes, 13);
+
+        // Friends leaderboard upload MUST remain isolated to THIS device only (presses = 1, not 501!)
+        let scores = eng.scores_for("g1");
+        assert_eq!(scores.len(), 1);
+        assert_eq!(scores[0].presses, 1);
+
+        // Removing external device cleanly reverts combined view
+        assert!(eng.remove_external_device("mac-uuid-1"));
+        assert_eq!(eng.combined_days().get("2026-12-05").unwrap().presses, 1);
+
+        // Invalid day key must fail without touching data
+        let bad = r#"{"version": 1, "exportedAt": "2026-12-05T00:00:00Z", "days": {"2026-02-30": {"presses": 1, "distance": 0, "keys": {}}}}"#;
+        assert!(eng.import_backup_json(bad, BackupImportMode::Replace, None).is_err());
+        assert_eq!(eng.data.days.get("2026-12-05").unwrap().presses, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn friends_url_and_invitation_validation() {
+        assert!(friends::validate_server_url("https://rank.example.com:8443").is_ok());
+        assert!(friends::validate_server_url("http://127.0.0.1:8765").is_ok());
+        assert!(friends::validate_server_url("http://192.168.1.50:8765").is_err());
+        assert!(friends::validate_server_url("https://user:pass@rank.example.com").is_err());
+
+        let parsed = GroupInvitation::parse("keymouserank://join?server=https%3A%2F%2Frank.example.com%3A8443&invite=abcd2345").unwrap();
+        assert_eq!(parsed.code, "ABCD2345");
+        assert_eq!(parsed.endpoint.as_deref(), Some("https://rank.example.com:8443"));
+
+        let short = GroupInvitation::parse("keymouserank://join?invite=EFGH3456").unwrap();
+        assert_eq!(short.code, "EFGH3456");
+        assert!(short.endpoint.is_none());
+
+        assert!(GroupInvitation::parse("keymouserank://join?server=http%3A%2F%2F192.168.1.1%3A8765&invite=ABCD2345").is_none());
+    }
+
+    #[test]
+    fn windows_shortcut_catalog_is_comprehensive_and_theme_normalizes() {
+        assert!(WINDOWS_SHORTCUTS.len() >= 70);
+        let ids: HashSet<&str> = WINDOWS_SHORTCUTS.iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), WINDOWS_SHORTCUTS.len());
+
+        assert_eq!(match_shortcut(0x56, true, true, false, false).unwrap().id, "win:ctrl+shift:V");
+        assert_eq!(match_shortcut(0x1B, true, true, false, false).unwrap().id, "win:ctrl+shift:Esc");
+        assert_eq!(match_shortcut(0x49, false, false, false, true).unwrap().id, "win:win:I");
+        assert_eq!(match_shortcut(0x44, true, false, false, true).unwrap().id, "win:win+ctrl:D");
+        assert_eq!(match_shortcut(0x09, false, false, true, false).unwrap().id, "win:alt:Tab");
+        assert_eq!(match_shortcut(0x2E, false, true, false, false).unwrap().id, "win:shift:Delete");
+        assert_eq!(match_shortcut(0xBF, true, false, false, false).unwrap().id, "win:ctrl:Slash");
+        assert_eq!(match_shortcut(0x71, false, false, false, false).unwrap().id, "win:f2");
+
+        assert_eq!(normalize_theme_name("forest"), "matcha");
+        assert_eq!(normalize_theme_name("sunset"), "amber");
+        assert_eq!(normalize_theme_name("cyber"), "cyber");
+        assert_eq!(normalize_theme_name("sakura"), "sakura");
+        assert_eq!(normalize_theme_name("unknown"), "ocean");
+        assert_eq!(normalize_appearance_name("dark"), "dark");
+        assert_eq!(normalize_appearance_name("invalid"), "system");
+    }
+}

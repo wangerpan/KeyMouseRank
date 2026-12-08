@@ -1,0 +1,229 @@
+import { useState } from "react";
+
+interface KeySpec {
+  id: string;
+  label: string;
+  keyName: string;
+  width: number;
+}
+
+const WIN_MAIN_ROWS: KeySpec[][] = [
+  [
+    { id: "esc", label: "Esc", keyName: "Esc", width: 1.2 },
+    { id: "f1", label: "F1", keyName: "F1", width: 1 },
+    { id: "f2", label: "F2", keyName: "F2", width: 1 },
+    { id: "f3", label: "F3", keyName: "F3", width: 1 },
+    { id: "f4", label: "F4", keyName: "F4", width: 1 },
+    { id: "f5", label: "F5", keyName: "F5", width: 1 },
+    { id: "f6", label: "F6", keyName: "F6", width: 1 },
+    { id: "f7", label: "F7", keyName: "F7", width: 1 },
+    { id: "f8", label: "F8", keyName: "F8", width: 1 },
+    { id: "f9", label: "F9", keyName: "F9", width: 1 },
+    { id: "f10", label: "F10", keyName: "F10", width: 1 },
+    { id: "f11", label: "F11", keyName: "F11", width: 1 },
+    { id: "f12", label: "F12", keyName: "F12", width: 1 },
+    { id: "del_fwd", label: "Del", keyName: "向前删除", width: 1.3 },
+  ],
+  [
+    { id: "grave", label: "`", keyName: "反引号", width: 1 },
+    { id: "1", label: "1", keyName: "1", width: 1 },
+    { id: "2", label: "2", keyName: "2", width: 1 },
+    { id: "3", label: "3", keyName: "3", width: 1 },
+    { id: "4", label: "4", keyName: "4", width: 1 },
+    { id: "5", label: "5", keyName: "5", width: 1 },
+    { id: "6", label: "6", keyName: "6", width: 1 },
+    { id: "7", label: "7", keyName: "7", width: 1 },
+    { id: "8", label: "8", keyName: "8", width: 1 },
+    { id: "9", label: "9", keyName: "9", width: 1 },
+    { id: "0", label: "0", keyName: "0", width: 1 },
+    { id: "minus", label: "-", keyName: "-", width: 1 },
+    { id: "eq", label: "=", keyName: "=", width: 1 },
+    { id: "back", label: "⌫", keyName: "退格", width: 1.8 },
+  ],
+  [
+    { id: "tab", label: "Tab", keyName: "Tab", width: 1.5 },
+    { id: "Q", label: "Q", keyName: "Q", width: 1 },
+    { id: "W", label: "W", keyName: "W", width: 1 },
+    { id: "E", label: "E", keyName: "E", width: 1 },
+    { id: "R", label: "R", keyName: "R", width: 1 },
+    { id: "T", label: "T", keyName: "T", width: 1 },
+    { id: "Y", label: "Y", keyName: "Y", width: 1 },
+    { id: "U", label: "U", keyName: "U", width: 1 },
+    { id: "I", label: "I", keyName: "I", width: 1 },
+    { id: "O", label: "O", keyName: "O", width: 1 },
+    { id: "P", label: "P", keyName: "P", width: 1 },
+    { id: "lb", label: "[", keyName: "[", width: 1 },
+    { id: "rb", label: "]", keyName: "]", width: 1 },
+    { id: "bs", label: "\\", keyName: "反斜杠", width: 1.3 },
+  ],
+  [
+    { id: "caps", label: "Caps", keyName: "Caps Lock", width: 1.75 },
+    { id: "A", label: "A", keyName: "A", width: 1 },
+    { id: "S", label: "S", keyName: "S", width: 1 },
+    { id: "D", label: "D", keyName: "D", width: 1 },
+    { id: "F", label: "F", keyName: "F", width: 1 },
+    { id: "G", label: "G", keyName: "G", width: 1 },
+    { id: "H", label: "H", keyName: "H", width: 1 },
+    { id: "J", label: "J", keyName: "J", width: 1 },
+    { id: "K", label: "K", keyName: "K", width: 1 },
+    { id: "L", label: "L", keyName: "L", width: 1 },
+    { id: "semi", label: ";", keyName: ";", width: 1 },
+    { id: "quote", label: "'", keyName: "'", width: 1 },
+    { id: "enter", label: "Enter", keyName: "回车", width: 2.05 },
+  ],
+  [
+    { id: "lshift", label: "Shift", keyName: "⇧ Shift", width: 2.25 },
+    { id: "Z", label: "Z", keyName: "Z", width: 1 },
+    { id: "X", label: "X", keyName: "X", width: 1 },
+    { id: "C", label: "C", keyName: "C", width: 1 },
+    { id: "V", label: "V", keyName: "V", width: 1 },
+    { id: "B", label: "B", keyName: "B", width: 1 },
+    { id: "N", label: "N", keyName: "N", width: 1 },
+    { id: "M", label: "M", keyName: "M", width: 1 },
+    { id: "comma", label: ",", keyName: ",", width: 1 },
+    { id: "dot", label: ".", keyName: ".", width: 1 },
+    { id: "slash", label: "/", keyName: "/", width: 1 },
+    { id: "rshift", label: "Shift", keyName: "⇧ Shift", width: 1.65 },
+    { id: "up", label: "↑", keyName: "↑ 上", width: 1 },
+  ],
+  [
+    { id: "lctrl", label: "Ctrl", keyName: "⌃ Control", width: 1.25 },
+    { id: "lwin", label: "Win", keyName: "Win", width: 1.2 },
+    { id: "lalt", label: "Alt", keyName: "Alt", width: 1.2 },
+    { id: "space", label: "Space", keyName: "空格", width: 5.5 },
+    { id: "ralt", label: "Alt", keyName: "Alt", width: 1.15 },
+    { id: "rctrl", label: "Ctrl", keyName: "⌃ Control", width: 1.2 },
+    { id: "left", label: "←", keyName: "← 左", width: 1 },
+    { id: "down", label: "↓", keyName: "↓ 下", width: 1 },
+    { id: "right", label: "→", keyName: "→ 右", width: 1 },
+  ],
+];
+
+const WIN_NUMPAD_ROWS: KeySpec[][] = [
+  [
+    { id: "clear", label: "Clr", keyName: "Clear", width: 1 },
+    { id: "np_div", label: "/", keyName: "小键盘 /", width: 1 },
+    { id: "np_mul", label: "*", keyName: "小键盘 *", width: 1 },
+    { id: "np_sub", label: "-", keyName: "小键盘 -", width: 1 },
+  ],
+  [
+    { id: "np7", label: "7", keyName: "小键盘 7", width: 1 },
+    { id: "np8", label: "8", keyName: "小键盘 8", width: 1 },
+    { id: "np9", label: "9", keyName: "小键盘 9", width: 1 },
+    { id: "np_add", label: "+", keyName: "小键盘 +", width: 1 },
+  ],
+  [
+    { id: "np4", label: "4", keyName: "小键盘 4", width: 1 },
+    { id: "np5", label: "5", keyName: "小键盘 5", width: 1 },
+    { id: "np6", label: "6", keyName: "小键盘 6", width: 1 },
+    { id: "np_eq", label: "=", keyName: "小键盘 =", width: 1 },
+  ],
+  [
+    { id: "np1", label: "1", keyName: "小键盘 1", width: 1 },
+    { id: "np2", label: "2", keyName: "小键盘 2", width: 1 },
+    { id: "np3", label: "3", keyName: "小键盘 3", width: 1 },
+    { id: "np_ent", label: "↵", keyName: "小键盘回车", width: 1 },
+  ],
+  [
+    { id: "np0", label: "0", keyName: "小键盘 0", width: 3 },
+    { id: "np_dot", label: ".", keyName: "小键盘 .", width: 1 },
+  ],
+];
+
+function wearLabel(count: number): string {
+  if (count >= 10_000) return "彻底包浆";
+  if (count >= 5_000) return "明显打油";
+  if (count >= 1_000) return "初现光泽";
+  return "全新哑光";
+}
+
+export function KeyboardHeatmap({
+  keys,
+  compact = false,
+  showControls = true,
+}: {
+  keys: Record<string, number>;
+  compact?: boolean;
+  showControls?: boolean;
+}) {
+  const [fullSize, setFullSize] = useState(false);
+  const [hovered, setHovered] = useState<KeySpec | null>(null);
+
+  const totalPresses = Object.values(keys).reduce((a, b) => a + b, 0);
+  const maxVal = Math.max(1, ...Object.values(keys));
+
+  const intensity = (count: number) => {
+    if (count <= 0) return 0;
+    return Math.log1p(count) / Math.log1p(maxVal);
+  };
+
+  const unit = compact ? 24 : 32;
+
+  const heatColor = (ratio: number, count: number): string => {
+    if (count <= 0 || ratio <= 0) return "var(--key-empty)";
+    if (ratio < 0.38) {
+      return `rgba(var(--primary-rgb), ${(0.22 + ratio * 0.65).toFixed(2)})`;
+    }
+    if (ratio < 0.72) {
+      return `rgba(var(--secondary-rgb), ${(0.55 + (ratio - 0.38) * 0.90).toFixed(2)})`;
+    }
+    return `rgba(var(--highlight-rgb), ${(0.78 + (ratio - 0.72) * 0.78).toFixed(2)})`;
+  };
+
+  const renderGrid = (rows: KeySpec[][]) => (
+    <div className="heatmap-grid">
+      {rows.map((row, idx) => (
+        <div className="heatmap-row" key={idx}>
+          {row.map((spec) => {
+            const count = keys[spec.keyName] ?? 0;
+            const ratio = intensity(count);
+            const bg = heatColor(ratio, count);
+            const color = ratio > 0.45 ? "#fff" : "var(--text)";
+            return (
+              <div
+                key={spec.id}
+                className="keycap"
+                onMouseEnter={() => setHovered(spec)}
+                onMouseLeave={() => setHovered(null)}
+                style={{
+                  width: `${spec.width * unit + (spec.width - 1) * 4}px`,
+                  height: compact ? "24px" : "31px",
+                  background: bg,
+                  color,
+                }}
+              >
+                <span>{spec.label}</span>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {showControls && (
+        <div className="row-bar">
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            {hovered
+              ? `${hovered.keyName} · ${(keys[hovered.keyName] ?? 0).toLocaleString()} 次（${
+                  totalPresses > 0 ? (((keys[hovered.keyName] ?? 0) / totalPresses) * 100).toFixed(1) : "0.0"
+                }% · ${wearLabel(keys[hovered.keyName] ?? 0)}）`
+              : "悬停键帽查看次数、占比与磨损等级"}
+          </span>
+          <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+            <input type="checkbox" checked={fullSize} onChange={(e) => setFullSize(e.target.checked)} />
+            含小键盘区
+          </label>
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-start", overflowX: "auto", paddingBottom: 4 }}>
+        {renderGrid(WIN_MAIN_ROWS)}
+        {fullSize && (
+          <div style={{ paddingTop: compact ? 29 : 36 }}>{renderGrid(WIN_NUMPAD_ROWS)}</div>
+        )}
+      </div>
+    </div>
+  );
+}

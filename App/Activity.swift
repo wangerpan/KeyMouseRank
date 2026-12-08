@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import WidgetKit
 
 struct CursorDistance: Codable, Equatable {
     static let referenceMetersPerPoint = 0.0254 / 72
@@ -72,19 +73,61 @@ struct CursorDistance: Codable, Equatable {
 enum MouseButton: Hashable {
     case left
     case right
+    case middle
 }
 
 struct MouseClicks: Codable, Equatable {
     var left = 0
     var right = 0
+    var middle: Int?
 
-    var hasClicks: Bool { left > 0 || right > 0 }
+    var middleCount: Int { middle ?? 0 }
+    var totalCount: Int { left + right + middleCount }
+    var hasClicks: Bool { left > 0 || right > 0 || middleCount > 0 }
 
     mutating func record(_ button: MouseButton) {
         switch button {
         case .left: left += 1
         case .right: right += 1
+        case .middle: middle = (middle ?? 0) + 1
         }
+    }
+}
+
+struct MouseScroll: Codable, Equatable {
+    static let pointsPerNotch = 54.0
+
+    var verticalPoints = 0.0
+    var horizontalPoints = 0.0
+    var notches = 0
+
+    var totalPoints: Double { verticalPoints + horizontalPoints }
+    var verticalMeters: Double { verticalPoints * CursorDistance.referenceMetersPerPoint }
+    var totalMeters: Double { totalPoints * CursorDistance.referenceMetersPerPoint }
+    var hasScroll: Bool { verticalPoints > 0 || horizontalPoints > 0 || notches > 0 }
+
+    mutating func record(vertical: Double, horizontal: Double, notches: Int) {
+        if vertical > 0, vertical.isFinite { verticalPoints += vertical }
+        if horizontal > 0, horizontal.isFinite { horizontalPoints += horizontal }
+        if notches > 0 { self.notches += notches }
+    }
+
+    static func sample(isContinuous: Int64, momentumPhase: Int64,
+                       deltaAxis1: Int64, deltaAxis2: Int64,
+                       pointDeltaAxis1: Double, pointDeltaAxis2: Double) -> (vertical: Double, horizontal: Double, notches: Int)? {
+        // Filter out trackpad / Magic Mouse inertial momentum after finger lift.
+        guard momentumPhase == 0 else { return nil }
+        if isContinuous == 0 {
+            let dy = abs(deltaAxis1)
+            let dx = abs(deltaAxis2)
+            let notchCount = Int(dy + dx)
+            guard notchCount > 0 else { return nil }
+            return (Double(dy) * pointsPerNotch, Double(dx) * pointsPerNotch, notchCount)
+        }
+        let v = pointDeltaAxis1.isFinite ? abs(pointDeltaAxis1) : 0
+        let h = pointDeltaAxis2.isFinite ? abs(pointDeltaAxis2) : 0
+        guard v > 0 || h > 0 else { return nil }
+        return (v, h, 0)
     }
 }
 
@@ -105,6 +148,7 @@ struct DailyActivity: Codable, Equatable {
     var screenDistance: CursorDistance?
     var rhythm: [Int: RhythmBucket]?
     var mouseClicks: MouseClicks?
+    var scroll: MouseScroll?
 
     var favoriteKeys: [String] {
         guard let maximum = keys.values.max(), maximum > 0 else { return [] }
@@ -144,6 +188,52 @@ struct DailyActivity: Codable, Equatable {
             shortcuts[id, default: 0] += 1
         }
     }
+
+    mutating func mergeAdditive(_ other: DailyActivity, estimatedMetersPerPoint: Double) {
+        presses += other.presses
+        let selfMeters = cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint)
+        let otherMeters = other.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint)
+        distance += other.distance
+        if screenDistance != nil || other.screenDistance != nil {
+            screenDistance = CursorDistance(points: distance, meters: selfMeters + otherMeters)
+        }
+        for (key, count) in other.keys {
+            keys[key, default: 0] += count
+        }
+        for (id, count) in other.shortcuts {
+            shortcuts[id, default: 0] += count
+        }
+        if let obs = other.observedSeconds {
+            observedSeconds = (observedSeconds ?? 0) + obs
+        }
+        if let sk = other.shortcutKeysObserved {
+            shortcutKeysObserved = (shortcutKeysObserved ?? 0) + sk
+        }
+        if let otherRhythm = other.rhythm {
+            var target = rhythm ?? [:]
+            for (slot, bucket) in otherRhythm {
+                var existing = target[slot] ?? RhythmBucket()
+                existing.merge(bucket)
+                target[slot] = existing
+            }
+            rhythm = target
+        }
+        if let clicks = other.mouseClicks {
+            var target = mouseClicks ?? MouseClicks()
+            target.left += clicks.left
+            target.right += clicks.right
+            let totalMiddle = target.middleCount + clicks.middleCount
+            target.middle = totalMiddle > 0 ? totalMiddle : nil
+            mouseClicks = target
+        }
+        if let otherScroll = other.scroll {
+            var target = scroll ?? MouseScroll()
+            target.record(vertical: otherScroll.verticalPoints,
+                          horizontal: otherScroll.horizontalPoints,
+                          notches: otherScroll.notches)
+            scroll = target
+        }
+    }
 }
 
 extension DailyActivity {
@@ -158,6 +248,7 @@ extension DailyActivity {
         screenDistance = try values.decodeIfPresent(CursorDistance.self, forKey: .screenDistance)
         rhythm = try values.decodeIfPresent([Int: RhythmBucket].self, forKey: .rhythm)
         mouseClicks = try values.decodeIfPresent(MouseClicks.self, forKey: .mouseClicks)
+        scroll = try values.decodeIfPresent(MouseScroll.self, forKey: .scroll)
     }
 }
 
@@ -266,6 +357,17 @@ private struct ChallengeActivity: Codable {
     }
 }
 
+struct ExternalDeviceSnapshot: Codable, Equatable, Identifiable {
+    var deviceId: String
+    var label: String
+    var platform: String?
+    var importedAt: String
+    var days: [String: DailyActivity]
+
+    var id: String { deviceId }
+    var totalPresses: Int { days.values.reduce(0) { $0 + $1.presses } }
+}
+
 private struct ActivityFile: Codable {
     var days: [String: DailyActivity] = [:]
     var shared: [String: SharedScore] = [:]
@@ -273,18 +375,34 @@ private struct ActivityFile: Codable {
     var groupShared: [String: [String: SharedScore]]?
     var groupChallenge: [String: [String: ChallengeActivity]]?
     var unlockedShortcuts: [Shortcut.ID: String]?
+    var externalDevices: [String: ExternalDeviceSnapshot]?
 }
 
 struct LocalHistoryBackup: Codable, Equatable {
     var version: Int
     var exportedAt: String
+    var deviceId: String?
+    var deviceLabel: String?
+    var platform: String?
     var days: [String: DailyActivity]
     var unlockedShortcuts: [Shortcut.ID: String]?
+
+    init(version: Int, exportedAt: String, deviceId: String? = nil, deviceLabel: String? = nil,
+         platform: String? = nil, days: [String: DailyActivity], unlockedShortcuts: [Shortcut.ID: String]? = nil) {
+        self.version = version
+        self.exportedAt = exportedAt
+        self.deviceId = deviceId
+        self.deviceLabel = deviceLabel
+        self.platform = platform
+        self.days = days
+        self.unlockedShortcuts = unlockedShortcuts
+    }
 }
 
 enum BackupImportMode {
     case merge
     case replace
+    case externalDevice
 }
 
 enum BackupError: LocalizedError, Equatable {
@@ -324,18 +442,34 @@ final class ActivityStore: ObservableObject {
         var rhythmMeters: Double = 0
     }
 
+    private struct PendingScroll {
+        let day: String
+        let minuteStamp: Int
+        let startedAt: Date
+        var lastDate: Date
+        var verticalPoints: Double = 0
+        var horizontalPoints: Double = 0
+        var notches: Int = 0
+    }
+
     private static let moveFlushInterval: TimeInterval = 0.25
+    private static let defaultFileURL = URL.applicationSupportDirectory.appending(path: "KeyMouseRank/activity.json")
 
     @Published private(set) var status = Status.paused
     @Published private(set) var today = RankDay.key()
     @Published private(set) var current = DailyActivity()
     @Published private(set) var days: [String: DailyActivity] = [:]
+    @Published private(set) var externalDevices: [ExternalDeviceSnapshot] = []
     @Published private(set) var streak = WorkdayStreakStats(
         currentStreak: 0, longestStreak: 0, weekendBonusDays: 0, bestPressDay: nil, bestDistanceDay: nil
     )
     @Published private(set) var unlockedShortcuts: [Shortcut.ID: String] = [:]
     @Published private(set) var storageWarning: String?
     @Published private(set) var estimatedMetersPerPoint = CursorDistance.referenceMetersPerPoint
+    let deviceID: String
+    @Published var deviceLabel: String {
+        didSet { UserDefaults.standard.set(deviceLabel, forKey: "deviceLabel") }
+    }
     @Published var onboardingFinished = UserDefaults.standard.bool(forKey: "onboardingFinished")
     @Published var countsShortcuts = UserDefaults.standard.object(forKey: "countsShortcuts") as? Bool ?? true {
         didSet { UserDefaults.standard.set(countsShortcuts, forKey: "countsShortcuts") }
@@ -367,6 +501,7 @@ final class ActivityStore: ObservableObject {
     private var activeRhythmMinutes: Set<Int> = []
     private var resumedRhythmMinute: Int?
     private var pendingMove: PendingMove?
+    private var pendingScroll: PendingScroll?
     private var cachedDayKey = ""
     private var cachedDayStart = Date.distantFuture
     private var cachedNextMidnight = Date.distantPast
@@ -375,6 +510,7 @@ final class ActivityStore: ObservableObject {
     private var observedTickCount = 0
     private var unlockedShortcutsDirty = true
     private var todayQualifiesStreak = false
+    private var lastWidgetSyncAt = Date.distantPast
     var activeSharedMemberIDs: Set<String> = [] {
         didSet {
             if oldValue != activeSharedMemberIDs {
@@ -439,6 +575,7 @@ final class ActivityStore: ObservableObject {
 
     var canShareToday: Bool {
         !current.favoriteKeys.isEmpty || current.mouseClicks?.hasClicks == true ||
+            current.scroll?.hasScroll == true ||
             !tags(for: today).confirmed.isEmpty || RhythmDay(current.rhythm).insight != nil
     }
 
@@ -446,8 +583,17 @@ final class ActivityStore: ObservableObject {
         fileURL.deletingLastPathComponent().appending(path: "archives", directoryHint: .isDirectory)
     }
 
-    init(fileURL: URL = URL.applicationSupportDirectory.appending(path: "KeyMouseRank/activity.json")) {
+    init(fileURL: URL = ActivityStore.defaultFileURL) {
         self.fileURL = fileURL
+        if let savedID = UserDefaults.standard.string(forKey: "deviceId"), !savedID.isEmpty {
+            deviceID = savedID
+        } else {
+            let generated = UUID().uuidString
+            UserDefaults.standard.set(generated, forKey: "deviceId")
+            deviceID = generated
+        }
+        let savedLabel = UserDefaults.standard.string(forKey: "deviceLabel")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        deviceLabel = (savedLabel?.isEmpty == false ? savedLabel : nil) ?? "我的 Mac"
         do {
             data = try JSONDecoder().decode(ActivityFile.self, from: Data(contentsOf: fileURL))
             loadYearlyArchivesIfPresent()
@@ -530,8 +676,10 @@ final class ActivityStore: ObservableObject {
 
     func clearLocalHistory() {
         pendingMove = nil
+        pendingScroll = nil
         data.days.removeAll()
         data.unlockedShortcuts = nil
+        data.externalDevices = nil
         try? FileManager.default.removeItem(at: archiveDirectory)
         activeRhythmMinutes.removeAll()
         resumedRhythmMinute = nil
@@ -545,6 +693,7 @@ final class ActivityStore: ObservableObject {
         dirty = true
         publish(forceHistoryRebuild: true)
         save(synchronous: true)
+        syncWidgetSnapshot(force: true)
     }
 
     private func backfillUnlockedShortcuts() {
@@ -622,8 +771,11 @@ final class ActivityStore: ObservableObject {
     func exportBackupJSON() throws -> Data {
         flushPendingMove()
         let backup = LocalHistoryBackup(
-            version: 1,
+            version: 2,
             exportedAt: ISO8601DateFormatter().string(from: .now),
+            deviceId: deviceID,
+            deviceLabel: deviceLabel,
+            platform: "macos",
             days: data.days,
             unlockedShortcuts: data.unlockedShortcuts
         )
@@ -632,10 +784,16 @@ final class ActivityStore: ObservableObject {
         return try encoder.encode(backup)
     }
 
-    @discardableResult
-    func importBackupJSON(_ rawData: Data, mode: BackupImportMode) throws -> Int {
+    func inspectBackup(_ rawData: Data) -> LocalHistoryBackup? {
         guard let backup = try? JSONDecoder().decode(LocalHistoryBackup.self, from: rawData),
-              backup.version == 1 else {
+              backup.version == 1 || backup.version == 2 else { return nil }
+        return backup
+    }
+
+    @discardableResult
+    func importBackupJSON(_ rawData: Data, mode: BackupImportMode, customLabel: String? = nil) throws -> Int {
+        guard let backup = try? JSONDecoder().decode(LocalHistoryBackup.self, from: rawData),
+              backup.version == 1 || backup.version == 2 else {
             throw BackupError.invalidFormat
         }
         for (day, record) in backup.days {
@@ -644,6 +802,10 @@ final class ActivityStore: ObservableObject {
                   record.distance.isFinite, record.distance >= 0,
                   (record.observedSeconds ?? 0).isFinite, (record.observedSeconds ?? 0) >= 0,
                   (record.mouseClicks?.left ?? 0) >= 0, (record.mouseClicks?.right ?? 0) >= 0,
+                  (record.mouseClicks?.middleCount ?? 0) >= 0,
+                  (record.scroll?.verticalPoints ?? 0).isFinite, (record.scroll?.verticalPoints ?? 0) >= 0,
+                  (record.scroll?.horizontalPoints ?? 0).isFinite, (record.scroll?.horizontalPoints ?? 0) >= 0,
+                  (record.scroll?.notches ?? 0) >= 0,
                   record.keys.values.allSatisfy({ $0 >= 0 }),
                   record.shortcuts.values.allSatisfy({ $0 >= 0 }) else {
                 throw BackupError.invalidValues(day)
@@ -659,6 +821,7 @@ final class ActivityStore: ObservableObject {
         switch mode {
         case .replace:
             pendingMove = nil
+            pendingScroll = nil
             data.days = backup.days
             data.unlockedShortcuts = backup.unlockedShortcuts
             try? FileManager.default.removeItem(at: archiveDirectory)
@@ -683,6 +846,32 @@ final class ActivityStore: ObservableObject {
                     }
                 }
             }
+        case .externalDevice:
+            let extID: String
+            if let incomingID = backup.deviceId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !incomingID.isEmpty, incomingID != deviceID {
+                extID = incomingID
+            } else {
+                extID = "ext-\(UUID().uuidString)"
+            }
+            let fallbackLabel: String
+            switch backup.platform {
+            case "windows": fallbackLabel = "导入的 Windows"
+            case "macos": fallbackLabel = "导入的 Mac"
+            default: fallbackLabel = "其他设备"
+            }
+            let resolvedLabel = customLabel?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                ?? backup.deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                ?? fallbackLabel
+            let snapshot = ExternalDeviceSnapshot(
+                deviceId: extID,
+                label: resolvedLabel,
+                platform: backup.platform,
+                importedAt: ISO8601DateFormatter().string(from: .now),
+                days: backup.days
+            )
+            if data.externalDevices == nil { data.externalDevices = [:] }
+            data.externalDevices?[extID] = snapshot
         }
 
         backfillUnlockedShortcuts()
@@ -692,19 +881,35 @@ final class ActivityStore: ObservableObject {
         dirty = true
         publish(forceHistoryRebuild: true)
         save(synchronous: true)
+        syncWidgetSnapshot(force: true)
         return backup.days.count
+    }
+
+    @discardableResult
+    func removeExternalDevice(id: String) -> Bool {
+        guard data.externalDevices?.removeValue(forKey: id) != nil else { return false }
+        if data.externalDevices?.isEmpty == true { data.externalDevices = nil }
+        dirty = true
+        publish(forceHistoryRebuild: true)
+        save(synchronous: true)
+        syncWidgetSnapshot(force: true)
+        return true
     }
 
     func exportSummaryCSV() -> String {
         flushPendingMove()
-        var lines = ["date,presses,cursor_meters,left_clicks,right_clicks,active_minutes,shortcuts"]
-        for day in data.days.keys.sorted() {
-            guard let record = data.days[day] else { continue }
+        let combined = mergedDays()
+        var lines = ["date,presses,cursor_meters,left_clicks,right_clicks,active_minutes,shortcuts,middle_clicks,scroll_meters,scroll_notches"]
+        for day in combined.keys.sorted() {
+            guard let record = combined[day] else { continue }
             let meters = String(format: "%.2f", record.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint))
             let left = record.mouseClicks?.left ?? 0
             let right = record.mouseClicks?.right ?? 0
+            let middle = record.mouseClicks?.middleCount ?? 0
+            let scrollMeters = String(format: "%.2f", record.scroll?.totalMeters ?? 0.0)
+            let scrollNotches = record.scroll?.notches ?? 0
             let activeMinutes = record.rhythm.map { RhythmDay($0).total.activeMinutes } ?? 0
-            lines.append("\(day),\(record.presses),\(meters),\(left),\(right),\(activeMinutes),\(record.shortcutTotal)")
+            lines.append("\(day),\(record.presses),\(meters),\(left),\(right),\(activeMinutes),\(record.shortcutTotal),\(middle),\(scrollMeters),\(scrollNotches)")
         }
         return "\u{FEFF}" + lines.joined(separator: "\n") + "\n"
     }
@@ -784,6 +989,11 @@ final class ActivityStore: ObservableObject {
     }
 
     private func flushPendingMove() {
+        flushMoveBuffer()
+        flushScrollBuffer()
+    }
+
+    private func flushMoveBuffer() {
         guard let move = pendingMove else { return }
         pendingMove = nil
         guard move.points > 0 || move.screenPoints > 0 || move.screenMeters > 0 else { return }
@@ -815,6 +1025,21 @@ final class ActivityStore: ObservableObject {
         }
         recordRhythm(at: move.lastDate, day: move.day, presses: 0, meters: move.rhythmMeters, click: nil)
         health.recordActivity(at: move.lastDate, day: move.day)
+        dirty = true
+        todayInputDirty = true
+    }
+
+    private func flushScrollBuffer() {
+        guard let scroll = pendingScroll else { return }
+        pendingScroll = nil
+        guard scroll.verticalPoints > 0 || scroll.horizontalPoints > 0 || scroll.notches > 0 else { return }
+        var record = data.days[scroll.day, default: DailyActivity()]
+        var existing = record.scroll ?? MouseScroll()
+        existing.record(vertical: scroll.verticalPoints, horizontal: scroll.horizontalPoints, notches: scroll.notches)
+        record.scroll = existing
+        data.days[scroll.day] = record
+        recordRhythm(at: scroll.lastDate, day: scroll.day, presses: 0, meters: 0, click: nil)
+        health.recordActivity(at: scroll.lastDate, day: scroll.day)
         dirty = true
         todayInputDirty = true
     }
@@ -869,7 +1094,7 @@ final class ActivityStore: ObservableObject {
             let stamp = RhythmDay.minuteStamp(now)
             if let existing = pendingMove,
                (existing.day != day || existing.minuteStamp != stamp) {
-                flushPendingMove()
+                flushMoveBuffer()
             }
             if var move = pendingMove {
                 move.lastDate = now
@@ -879,7 +1104,7 @@ final class ActivityStore: ObservableObject {
                 move.rhythmMeters += rhythmMeters
                 pendingMove = move
                 if now.timeIntervalSince(move.startedAt) >= Self.moveFlushInterval {
-                    flushPendingMove()
+                    flushMoveBuffer()
                 }
             } else {
                 pendingMove = PendingMove(
@@ -901,15 +1126,44 @@ final class ActivityStore: ObservableObject {
             var clicks = data.days[day]?.mouseClicks ?? MouseClicks()
             clicks.record(button)
             data.days[day, default: DailyActivity()].mouseClicks = clicks
-            let challengeMembers = activeSharedMemberIDs.intersection(activeChallengeMemberIDs)
-            if !challengeMembers.isEmpty {
-                if data.groupChallenge == nil { data.groupChallenge = [:] }
-                for memberID in challengeMembers {
-                    var entries = data.groupChallenge?[memberID] ?? [:]
-                    entries[day, default: ChallengeActivity()].clicks.record(button)
-                    data.groupChallenge?[memberID] = entries
+            if button != .middle {
+                let challengeMembers = activeSharedMemberIDs.intersection(activeChallengeMemberIDs)
+                if !challengeMembers.isEmpty {
+                    if data.groupChallenge == nil { data.groupChallenge = [:] }
+                    for memberID in challengeMembers {
+                        var entries = data.groupChallenge?[memberID] ?? [:]
+                        entries[day, default: ChallengeActivity()].clicks.record(button)
+                        data.groupChallenge?[memberID] = entries
+                    }
                 }
             }
+        case .scroll(let vertical, let horizontal, let notches):
+            let stamp = RhythmDay.minuteStamp(now)
+            if let existing = pendingScroll,
+               (existing.day != day || existing.minuteStamp != stamp) {
+                flushScrollBuffer()
+            }
+            if var scroll = pendingScroll {
+                scroll.lastDate = now
+                scroll.verticalPoints += vertical
+                scroll.horizontalPoints += horizontal
+                scroll.notches += notches
+                pendingScroll = scroll
+                if now.timeIntervalSince(scroll.startedAt) >= Self.moveFlushInterval {
+                    flushScrollBuffer()
+                }
+            } else {
+                pendingScroll = PendingScroll(
+                    day: day,
+                    minuteStamp: stamp,
+                    startedAt: now,
+                    lastDate: now,
+                    verticalPoints: vertical,
+                    horizontalPoints: horizontal,
+                    notches: notches
+                )
+            }
+            return
         }
         recordRhythm(at: now, day: day, presses: presses, meters: 0, click: click)
         health.recordActivity(at: now, day: day)
@@ -960,7 +1214,75 @@ final class ActivityStore: ObservableObject {
         let reference = current.first(where: { $0.id == CGMainDisplayID() })?.display ?? displays.first
         estimatedMetersPerPoint = reference?.metersPerPoint ?? CursorDistance.referenceMetersPerPoint
         resetInput()
-        streak = WorkdayStreakStats.compute(days: data.days, today: today, estimatedMetersPerPoint: estimatedMetersPerPoint)
+        streak = WorkdayStreakStats.compute(days: mergedDays(), today: today, estimatedMetersPerPoint: estimatedMetersPerPoint)
+    }
+
+    private func mergedDays() -> [String: DailyActivity] {
+        var combined = data.days
+        if let externals = data.externalDevices?.values {
+            for snapshot in externals {
+                for (day, extRecord) in snapshot.days {
+                    if var existing = combined[day] {
+                        existing.mergeAdditive(extRecord, estimatedMetersPerPoint: estimatedMetersPerPoint)
+                        combined[day] = existing
+                    } else {
+                        combined[day] = extRecord
+                    }
+                }
+            }
+        }
+        return combined
+    }
+
+    private func combinedRecord(for day: String) -> DailyActivity? {
+        var base = data.days[day]
+        if let externals = data.externalDevices?.values {
+            for snapshot in externals {
+                if let extRecord = snapshot.days[day] {
+                    if var existing = base {
+                        existing.mergeAdditive(extRecord, estimatedMetersPerPoint: estimatedMetersPerPoint)
+                        base = existing
+                    } else {
+                        base = extRecord
+                    }
+                }
+            }
+        }
+        return base
+    }
+
+    private var widgetSnapshotTargetURL: URL {
+        if fileURL == Self.defaultFileURL {
+            return WidgetSnapshotStore.snapshotURL()
+        }
+        return fileURL.deletingLastPathComponent().appending(path: WidgetSnapshot.fileName)
+    }
+
+    private func syncWidgetSnapshot(force: Bool = false) {
+        let now = Date.now
+        guard force || now.timeIntervalSince(lastWidgetSyncAt) >= 300 else { return }
+        lastWidgetSyncAt = now
+        let recentBars: [WidgetDayBar] = Array(RankDay.recent().prefix(7).reversed()).map { key in
+            WidgetDayBar(day: key, presses: days[key]?.presses ?? 0)
+        }
+        let snap = WidgetSnapshot(
+            day: today,
+            presses: current.presses,
+            cursorMeters: current.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint),
+            scrollMeters: current.scroll?.totalMeters ?? 0,
+            streakDays: streak.currentStreak,
+            recentDays: recentBars,
+            status: status.rawValue,
+            updatedAt: now
+        )
+        let targetURL = widgetSnapshotTargetURL
+        let reloadTimelines = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        saveQueue.async {
+            try? WidgetSnapshotStore.write(snap, to: targetURL)
+            if reloadTimelines {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
     }
 
     private func qualifiesStreak(_ activity: DailyActivity) -> Bool {
@@ -972,35 +1294,39 @@ final class ActivityStore: ObservableObject {
         let day = dayKey(for: .now)
         let dayChanged = day != today || tagHistoryDate != day
         if dayChanged || forceHistoryRebuild {
-            tagHistory = data.days.compactMap { date, activity in
+            let combined = mergedDays()
+            tagHistory = combined.compactMap { date, activity in
                 date < day ? TagDay(date: date, activity: activity) : nil
             }
             tagHistoryDate = day
             settledKeyDiscovery = DayTagEngine.settledKeyDiscovery(in: tagHistory, relativeTo: day)
             if today != day { today = day }
-            days = data.days
-            let nextCurrent = data.days[day, default: DailyActivity()]
+            days = combined
+            externalDevices = Array((data.externalDevices ?? [:]).values).sorted { $0.label < $1.label }
+            let nextCurrent = combined[day, default: DailyActivity()]
             current = nextCurrent
             todayQualifiesStreak = qualifiesStreak(nextCurrent)
-            streak = WorkdayStreakStats.compute(days: data.days, today: day, estimatedMetersPerPoint: estimatedMetersPerPoint)
+            streak = WorkdayStreakStats.compute(days: combined, today: day, estimatedMetersPerPoint: estimatedMetersPerPoint)
             todayInputDirty = false
             observedSecondsDirty = false
             observedTickCount = 0
+            syncWidgetSnapshot(force: dayChanged)
         } else if todayInputDirty || (observedSecondsDirty && observedTickCount >= 15) {
-            let nextCurrent = data.days[day, default: DailyActivity()]
+            let nextCurrent = combinedRecord(for: day) ?? DailyActivity()
             if current != nextCurrent { current = nextCurrent }
-            if let existing = data.days[day] {
+            if let existing = combinedRecord(for: day) {
                 days[day] = existing
             }
             if !todayQualifiesStreak && qualifiesStreak(nextCurrent) {
                 todayQualifiesStreak = true
-                streak = WorkdayStreakStats.compute(days: data.days, today: day, estimatedMetersPerPoint: estimatedMetersPerPoint)
+                streak = WorkdayStreakStats.compute(days: days, today: day, estimatedMetersPerPoint: estimatedMetersPerPoint)
             }
             todayInputDirty = false
             if observedTickCount >= 15 {
                 observedTickCount = 0
                 observedSecondsDirty = false
             }
+            syncWidgetSnapshot(force: false)
         } else if observedSecondsDirty {
             observedTickCount += 1
         }
@@ -1023,7 +1349,8 @@ final class ActivityStore: ObservableObject {
             next = listener.start() ? .active : .unavailable
         }
         if next != .active { listener.stop() }
-        if next != status {
+        let statusChanged = next != status
+        if statusChanged {
             resetInput()
             status = next
         }
@@ -1063,6 +1390,7 @@ final class ActivityStore: ObservableObject {
             }
         }
         publish()
+        if statusChanged { syncWidgetSnapshot(force: true) }
     }
 
     private func updateObservedTime() {
@@ -1106,6 +1434,7 @@ private final class InputListener {
         case key(KeyPress)
         case move(CGPoint)
         case click(MouseButton)
+        case scroll(vertical: Double, horizontal: Double, notches: Int)
     }
 
     var onInput: ((Input) -> Void)?
@@ -1120,7 +1449,8 @@ private final class InputListener {
         if let tap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) { return true }
         stop()
         let kinds: [CGEventType] = [.keyDown, .flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseUp,
-                                    .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+                                    .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
+                                    .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
         let mask = kinds.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
                                           options: .listenOnly, eventsOfInterest: mask,
@@ -1196,11 +1526,33 @@ private final class InputListener {
         case .leftMouseUp, .rightMouseUp:
             let button: MouseButton = type == .leftMouseUp ? .left : .right
             if pendingClicks.remove(button) != nil { onInput?(.click(button)) }
+        case .otherMouseDown:
+            if event.getIntegerValueField(.mouseEventButtonNumber) == 2 {
+                pendingClicks.insert(.middle)
+            }
+            onInput?(.move(event.location))
+        case .otherMouseUp:
+            if event.getIntegerValueField(.mouseEventButtonNumber) == 2,
+               pendingClicks.remove(.middle) != nil {
+                onInput?(.click(.middle))
+            }
         case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             pendingClicks.removeAll()
             onInput?(.move(event.location))
         case .mouseMoved:
             onInput?(.move(event.location))
+        case .scrollWheel:
+            if IsSecureEventInputEnabled() { return }
+            if let sample = MouseScroll.sample(
+                isContinuous: event.getIntegerValueField(.scrollWheelEventIsContinuous),
+                momentumPhase: event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+                deltaAxis1: event.getIntegerValueField(.scrollWheelEventDeltaAxis1),
+                deltaAxis2: event.getIntegerValueField(.scrollWheelEventDeltaAxis2),
+                pointDeltaAxis1: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1),
+                pointDeltaAxis2: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+            ) {
+                onInput?(.scroll(vertical: sample.vertical, horizontal: sample.horizontal, notches: sample.notches))
+            }
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             onInterrupted?()
         default:
@@ -1236,4 +1588,8 @@ enum KeyboardKey {
         116:"Page Up", 117:"向前删除", 118:"F4", 119:"End", 120:"F2", 121:"Page Down",
         122:"F1", 123:"← 左", 124:"→ 右", 125:"↓ 下", 126:"↑ 上"
     ]
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

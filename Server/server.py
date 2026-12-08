@@ -1,4 +1,4 @@
-"""Invite-only leaderboard for the macOS app. Start behind HTTPS for remote use."""
+"""Invite-only leaderboard for KeyMouseRank (macOS & Windows). Start behind HTTPS for remote use."""
 import argparse
 import hashlib
 import html
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS members (
     id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups ON DELETE CASCADE,
     nickname TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
     owner INTEGER NOT NULL DEFAULT 0, sharing INTEGER NOT NULL DEFAULT 1,
-    recovery_hash TEXT, recovery_expires_at TEXT
+    recovery_hash TEXT, recovery_expires_at TEXT, platform TEXT
 );
 CREATE INDEX IF NOT EXISTS member_group ON members(group_id);
 CREATE TABLE IF NOT EXISTS scores (
@@ -62,6 +62,14 @@ CREATE TABLE IF NOT EXISTS personal_tier_milestones (
     tier INTEGER NOT NULL, completed TEXT NOT NULL,
     PRIMARY KEY(member_id, week, tier)
 );
+CREATE TABLE IF NOT EXISTS kudos (
+    group_id TEXT NOT NULL REFERENCES groups ON DELETE CASCADE,
+    from_member_id TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
+    to_member_id TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    PRIMARY KEY(from_member_id, to_member_id, day)
+);
+CREATE INDEX IF NOT EXISTS kudos_group_day ON kudos(group_id, day);
 """
 BEIJING = timezone(timedelta(hours=8))
 KEY_GOAL = 6
@@ -193,6 +201,8 @@ def ensure_schema(db):
         db.execute("ALTER TABLE members ADD COLUMN recovery_hash TEXT")
     if "recovery_expires_at" not in member_cols:
         db.execute("ALTER TABLE members ADD COLUMN recovery_expires_at TEXT")
+    if "platform" not in member_cols:
+        db.execute("ALTER TABLE members ADD COLUMN platform TEXT")
 
 
 class RankServer(ThreadingHTTPServer):
@@ -246,6 +256,7 @@ class RankServer(ThreadingHTTPServer):
         cutoff = (today() - timedelta(days=29)).isoformat()
         db.execute("DELETE FROM scores WHERE day < ?", (cutoff,))
         db.execute("DELETE FROM challenge_scores WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM kudos WHERE day < ?", (cutoff,))
         db.execute("DELETE FROM groups WHERE id NOT IN (SELECT DISTINCT group_id FROM members)")
 
     def connect(self):
@@ -285,8 +296,11 @@ class Handler(BaseHTTPRequestHandler):
                 if self.command == "GET" and parsed.path == "/health":
                     result = {
                         "ready": True,
-                        "version": "1.1",
-                        "capabilities": ["nickname", "transfer_owner", "recovery", "landing_join"],
+                        "version": "1.2",
+                        "capabilities": [
+                            "nickname", "transfer_owner", "recovery", "landing_join",
+                            "platform_badge", "kudos",
+                        ],
                     }
                 else:
                     result = self.route(db, parsed.path, parse_qs(parsed.query))
@@ -322,16 +336,37 @@ class Handler(BaseHTTPRequestHandler):
             day = query.get("day", [""])[0]
             if not retained(day):
                 raise Problem(400, "只可查看最近 30 天的榜单。")
+            day_obj = date.fromisoformat(day)
+            week_begin = week_start(day_obj).isoformat()
+            week_end = (week_start(day_obj) + timedelta(days=6)).isoformat()
             rows = db.execute("""
                 SELECT m.id, m.nickname, s.presses, s.distance, c.top_key AS topKey,
                        CASE WHEN c.top_key IS NOT NULL THEN c.key_count END AS topKeyCount,
-                       c.left_clicks AS leftClicks, c.right_clicks AS rightClicks
+                       c.left_clicks AS leftClicks, c.right_clicks AS rightClicks,
+                       CASE WHEN m.sharing = 1 THEN m.platform ELSE NULL END AS platform,
+                       CASE WHEN m.sharing = 1 THEN (
+                           SELECT COUNT(*) FROM kudos k
+                           WHERE k.group_id = m.group_id AND k.to_member_id = m.id AND k.day = ?
+                       ) ELSE 0 END AS kudosToday,
+                       CASE WHEN m.sharing = 1 THEN (
+                           SELECT COUNT(*) FROM kudos k
+                           WHERE k.group_id = m.group_id AND k.to_member_id = m.id AND k.day BETWEEN ? AND ?
+                       ) ELSE 0 END AS kudosWeek,
+                       CASE WHEN m.sharing = 1 AND EXISTS(
+                           SELECT 1 FROM kudos k
+                           WHERE k.group_id = m.group_id AND k.from_member_id = ? AND k.to_member_id = m.id AND k.day = ?
+                       ) THEN 1 ELSE 0 END AS likedByMe
                 FROM members m
                 LEFT JOIN scores s ON s.member_id = m.id AND s.day = ? AND m.sharing = 1
                 LEFT JOIN challenge_scores c ON c.member_id = m.id AND c.day = ? AND m.sharing = 1
                 WHERE m.group_id = ? AND (m.sharing = 1 OR m.id = ?)
-            """, (day, day, member["group_id"], member["id"]))
-            return [dict(row) for row in rows]
+            """, (day, week_begin, week_end, member["id"], day, day, day, member["group_id"], member["id"]))
+            result = []
+            for row in rows:
+                item = dict(row)
+                item["likedByMe"] = bool(item["likedByMe"])
+                result.append(item)
+            return result
         if route == ("PUT", "/v1/scores"):
             return self.save_scores(db, member, self.body())
         if route == ("GET", "/v1/challenges"):
@@ -357,10 +392,19 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("UPDATE members SET sharing = ? WHERE id = ?", (enabled, member["id"]))
             if not enabled:
                 db.execute("DELETE FROM scores WHERE member_id = ?", (member["id"],))
+                db.execute("DELETE FROM kudos WHERE from_member_id = ? OR to_member_id = ?",
+                           (member["id"], member["id"]))
+                db.execute("UPDATE members SET platform = NULL WHERE id = ?", (member["id"],))
                 self.withdraw_challenges(db, member["id"])
             return {}
         if route == ("PUT", "/v1/membership/nickname"):
             return self.update_nickname(db, member, self.body())
+        if route == ("PUT", "/v1/membership/platform"):
+            return self.update_platform(db, member, self.body())
+        if route == ("POST", "/v1/kudos"):
+            return self.add_kudos(db, member, self.body())
+        if route == ("DELETE", "/v1/kudos"):
+            return self.delete_kudos(db, member, query)
         if route == ("POST", "/v1/group/transfer-owner"):
             return self.transfer_owner(db, member, self.body())
         if route == ("POST", "/v1/membership/recovery"):
@@ -414,6 +458,72 @@ class Handler(BaseHTTPRequestHandler):
         db.execute("UPDATE members SET nickname = ? WHERE id = ?", (nickname, member["id"]))
         db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (today().isoformat(), member["group_id"]))
         return {"nickname": nickname}
+
+    def update_platform(self, db, member, payload):
+        platform = payload.get("platform")
+        if platform is not None and platform not in ("macos", "windows"):
+            raise Problem(400, "设备平台仅支持 macos、windows 或 null。")
+        if platform is not None and not member["sharing"]:
+            raise Problem(409, "请先开启榜单共享。")
+        db.execute("UPDATE members SET platform = ? WHERE id = ?", (platform, member["id"]))
+        db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (today().isoformat(), member["group_id"]))
+        return {"platform": platform}
+
+    def add_kudos(self, db, member, payload):
+        target_id = payload.get("targetMemberId")
+        day = payload.get("day") or today().isoformat()
+        if not retained(day):
+            raise Problem(400, "只可对最近 30 天的记录点赞。")
+        if not isinstance(target_id, str) or not re.fullmatch(r"[a-f0-9]{32}", target_id):
+            raise Problem(400, "请选择有效的成员。")
+        if target_id == member["id"]:
+            raise Problem(400, "不能给自己点赞。")
+        target = db.execute(
+            "SELECT id, sharing FROM members WHERE id = ? AND group_id = ?",
+            (target_id, member["group_id"]),
+        ).fetchone()
+        if target is None:
+            raise Problem(404, "未找到该小组成员。")
+        if not member["sharing"] or not target["sharing"]:
+            raise Problem(409, "开启榜单共享后才可互赞。")
+        db.execute(
+            "INSERT OR IGNORE INTO kudos (group_id, from_member_id, to_member_id, day) VALUES (?, ?, ?, ?)",
+            (member["group_id"], member["id"], target_id, day),
+        )
+        db.execute("UPDATE groups SET last_active_at = ? WHERE id = ?", (today().isoformat(), member["group_id"]))
+        count = db.execute(
+            "SELECT COUNT(*) FROM kudos WHERE group_id = ? AND to_member_id = ? AND day = ?",
+            (member["group_id"], target_id, day),
+        ).fetchone()[0]
+        return {"day": day, "targetMemberId": target_id, "liked": True, "count": count}
+
+    def delete_kudos(self, db, member, query):
+        target_id = query.get("targetMemberId", [None])[0]
+        day = query.get("day", [None])[0]
+        if target_id is None and int(self.headers.get("Content-Length", "0") or "0") > 0:
+            payload = self.body()
+            target_id = payload.get("targetMemberId")
+            day = payload.get("day")
+        day = day or today().isoformat()
+        if not retained(day):
+            raise Problem(400, "只可取消最近 30 天的点赞。")
+        if not isinstance(target_id, str) or not re.fullmatch(r"[a-f0-9]{32}", target_id):
+            raise Problem(400, "请选择有效的成员。")
+        target = db.execute(
+            "SELECT id FROM members WHERE id = ? AND group_id = ?",
+            (target_id, member["group_id"]),
+        ).fetchone()
+        if target is None:
+            raise Problem(404, "未找到该小组成员。")
+        db.execute(
+            "DELETE FROM kudos WHERE group_id = ? AND from_member_id = ? AND to_member_id = ? AND day = ?",
+            (member["group_id"], member["id"], target_id, day),
+        )
+        count = db.execute(
+            "SELECT COUNT(*) FROM kudos WHERE group_id = ? AND to_member_id = ? AND day = ?",
+            (member["group_id"], target_id, day),
+        ).fetchone()[0]
+        return {"day": day, "targetMemberId": target_id, "liked": False, "count": count}
 
     def transfer_owner(self, db, member, payload):
         self.require_owner(member)
@@ -828,12 +938,14 @@ class Handler(BaseHTTPRequestHandler):
             return """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>邀请链接无效 · 键鼠趣味榜</title></head>
-<body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:480px;margin:64px auto;padding:0 20px;color:#1d1d1f">
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:480px;margin:64px auto;padding:0 20px;color:#1d1d1f">
 <h2>邀请链接无效</h2>
-<p>请向群主确认最新的 8 位小组邀请码，或在 macOS 客户端内直接输入邀请码加入。</p>
+<p>请向群主确认最新的 8 位小组邀请码，或在 macOS / Windows 客户端内直接输入邀请码加入。</p>
 </body></html>"""
         host = (self.headers.get("Host") or "").strip()
         proto = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        ua = (self.headers.get("User-Agent") or "").lower()
+        is_windows = "windows" in ua
         scheme_url = f"keymouserank://join?invite={code}"
         if re.fullmatch(r"[A-Za-z0-9.-]+(?::\d{1,5})?", host):
             hostname = host.split(":", 1)[0].lower()
@@ -845,6 +957,13 @@ class Handler(BaseHTTPRequestHandler):
                 scheme_url = f"keymouserank://join?server={quote(origin, safe='')}&invite={code}"
         safe_code = html.escape(code)
         safe_url = html.escape(scheme_url, quote=True)
+        platform_badge = "键鼠趣味榜 · Windows / macOS"
+        if is_windows:
+            primary_guide = "检测到 Windows 设备：如尚未安装客户端，请先下载并启动 Windows 版「键鼠趣味榜」，进入「好友榜 → 加入小组」输入上方邀请码。"
+            secondary_guide = "同时支持 macOS 13+ 客户端跨端同榜与周挑战。"
+        else:
+            primary_guide = "如尚未安装客户端，请先下载并打开 macOS 版「键鼠趣味榜」，进入「好友榜 → 加入小组」输入上方邀请码。"
+            secondary_guide = "同时支持 Windows 10/11 客户端跨端同榜与周挑战。"
         return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -852,24 +971,26 @@ class Handler(BaseHTTPRequestHandler):
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>加入键鼠趣味榜小组</title>
 <style>
-body{{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:32px 16px}}
+body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:32px 16px}}
 .card{{max-width:460px;margin:24px auto;background:#fff;border-radius:16px;padding:28px;box-shadow:0 8px 30px rgba(0,0,0,.06)}}
 .badge{{display:inline-block;font-size:12px;font-weight:600;color:#0a66c2;background:#e8f2fc;padding:4px 10px;border-radius:99px}}
-.code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:28px;font-weight:700;letter-spacing:3px;text-align:center;background:#f5f5f7;padding:14px;border-radius:10px;margin:16px 0}}
+.code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:3px;text-align:center;background:#f5f5f7;padding:14px;border-radius:10px;margin:16px 0}}
 .btn{{display:block;text-align:center;background:#0a66c2;color:#fff;text-decoration:none;font-weight:600;padding:12px 16px;border-radius:10px;margin-top:12px}}
 .btn-sub{{display:block;width:100%;box-sizing:border-box;text-align:center;background:#eef1f5;color:#1d1d1f;border:0;font-size:14px;font-weight:600;padding:10px 16px;border-radius:10px;margin-top:8px;cursor:pointer}}
 .hint{{font-size:13px;color:#6e6e73;line-height:1.6;margin-top:16px}}
+.subhint{{font-size:12px;color:#86868b;line-height:1.5;margin-top:6px}}
 </style>
 </head>
 <body>
 <div class="card">
-<span class="badge">键鼠趣味榜 · macOS</span>
+<span class="badge">{platform_badge}</span>
 <h1 style="font-size:22px;margin:12px 0 6px">邀请你加入好友小组</h1>
 <p style="font-size:14px;color:#6e6e73;margin:0">跨应用输入仅在本机内存聚合，只同步你授权的每日汇总。</p>
 <div class="code" id="code">{safe_code}</div>
 <a class="btn" href="{safe_url}">在键鼠趣味榜中打开</a>
 <button class="btn-sub" onclick="navigator.clipboard&&navigator.clipboard.writeText('{safe_code}').then(()=>this.textContent='已复制邀请码')">复制 8 位邀请码</button>
-<p class="hint">如尚未安装客户端，请先下载并打开 macOS 版「键鼠趣味榜」，进入「好友榜 → 加入小组」输入上方邀请码。</p>
+<p class="hint">{primary_guide}</p>
+<p class="subhint">{secondary_guide}</p>
 </div>
 </body>
 </html>"""
@@ -888,8 +1009,10 @@ def main():
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=NORMAL")
         ensure_schema(db)
-        db.execute("DELETE FROM scores WHERE day < ?", ((today() - timedelta(days=29)).isoformat(),))
-        db.execute("DELETE FROM challenge_scores WHERE day < ?", ((today() - timedelta(days=29)).isoformat(),))
+        cutoff = (today() - timedelta(days=29)).isoformat()
+        db.execute("DELETE FROM scores WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM challenge_scores WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM kudos WHERE day < ?", (cutoff,))
     with RankServer((args.host, args.port), args.db) as server:
         print(f"Leaderboard listening on {args.host}:{server.server_port}", flush=True)
         try:

@@ -34,6 +34,8 @@ struct ShareView: View {
     @State private var showDistance = false
     @State private var showLeftClicks = false
     @State private var showRightClicks = false
+    @State private var showMiddleClicks = false
+    @State private var showScroll = false
     @State private var showRank = false
     @State private var showRhythm = false
     @State private var showRhythmDetail = false
@@ -63,7 +65,12 @@ struct ShareView: View {
     private var includesKey: Bool { showKey && !key.isEmpty }
     private var includesDarkHorse: Bool { showDarkHorse && fun.darkHorseKey != nil }
     private var includesRhythm: Bool { showRhythm && rhythmInsight != nil }
-    private var includesClicks: Bool { stats.mouseClicks != nil && (showLeftClicks || showRightClicks) }
+    private var includesClicks: Bool {
+        stats.mouseClicks != nil && (showLeftClicks || showRightClicks || (showMiddleClicks && (stats.mouseClicks?.middleCount ?? 0) > 0))
+    }
+    private var includesScroll: Bool {
+        showScroll && stats.scroll?.hasScroll == true
+    }
     private var includesFunExtra: Bool {
         (showBackspaceRate && fun.backspaceSummary != nil) ||
             (showCopyPaste && fun.copyPasteSummary != nil) ||
@@ -73,9 +80,9 @@ struct ShareView: View {
         switch style {
         case .classic:
             return includesKey || includesDarkHorse || !selectedTags.isEmpty ||
-                (showShortcut && !report.uses.isEmpty) || includesRhythm || includesClicks || includesFunExtra
+                (showShortcut && !report.uses.isEmpty) || includesRhythm || includesClicks || includesScroll || includesFunExtra
         case .receipt:
-            return stats.presses > 0 || distanceMeters > 0 || includesClicks
+            return stats.presses > 0 || distanceMeters > 0 || includesClicks || includesScroll
         case .heatmap:
             return !stats.keys.isEmpty
         }
@@ -86,9 +93,13 @@ struct ShareView: View {
         if showNickname, let nickname { items.append(nickname) }
         if showPresses { items.append("总按键 \(stats.presses.formatted()) 次") }
         if showDistance { items.append("光标移动 \(CursorDistance.formatted(meters: distanceMeters))") }
+        if let scroll = stats.scroll, includesScroll {
+            items.append("滚轮 \(CursorDistance.formatted(meters: scroll.totalMeters))")
+        }
         if let clicks = stats.mouseClicks {
             if showLeftClicks { items.append("左键 \(clicks.left.formatted()) 次") }
             if showRightClicks { items.append("右键 \(clicks.right.formatted()) 次") }
+            if showMiddleClicks, clicks.middleCount > 0 { items.append("中键 \(clicks.middleCount.formatted()) 次") }
         }
         if showRank, let rank { items.append("按键榜第 \(rank) 名") }
         return items
@@ -205,11 +216,12 @@ struct ShareView: View {
                 }
                 .toggleStyle(.checkbox)
                 HStack(spacing: 16) {
-                    Toggle("左键次数", isOn: $showLeftClicks)
-                    Toggle("右键次数", isOn: $showRightClicks)
+                    Toggle("左键次数", isOn: $showLeftClicks).disabled(stats.mouseClicks == nil)
+                    Toggle("右键次数", isOn: $showRightClicks).disabled(stats.mouseClicks == nil)
+                    Toggle("中键次数", isOn: $showMiddleClicks).disabled((stats.mouseClicks?.middleCount ?? 0) == 0)
+                    Toggle("滚轮距离", isOn: $showScroll).disabled(stats.scroll?.hasScroll != true)
                 }
                 .toggleStyle(.checkbox)
-                .disabled(stats.mouseClicks == nil)
             }
         }
     }
@@ -345,9 +357,13 @@ struct ShareView: View {
             if let weight = fun.fingerWeightText {
                 receiptLine("按压做功", weight)
             }
-            if let clicks = stats.mouseClicks, (showLeftClicks || showRightClicks) {
+            if let scroll = stats.scroll, includesScroll {
+                receiptLine("滚轮刷屏", CursorDistance.formatted(meters: scroll.totalMeters))
+            }
+            if let clicks = stats.mouseClicks, includesClicks {
                 if showLeftClicks { receiptLine("左键点击", "\(clicks.left.formatted()) 次") }
                 if showRightClicks { receiptLine("右键点击", "\(clicks.right.formatted()) 次") }
+                if showMiddleClicks, clicks.middleCount > 0 { receiptLine("中键点击", "\(clicks.middleCount.formatted()) 次") }
             }
 
             if includesKey || includesDarkHorse || (showShortcut && !report.uses.isEmpty) || includesFunExtra || !selectedTags.isEmpty {

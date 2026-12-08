@@ -3,16 +3,18 @@ import SwiftUI
 enum HistoryMetric: String, CaseIterable, Identifiable {
     case presses = "按键次数"
     case distance = "光标距离"
+    case scroll = "滚轮距离"
     case shortcuts = "快捷键"
     case left = "左键"
     case right = "右键"
+    case middle = "中键"
     case active = "活跃分钟"
 
     var id: Self { self }
 
     var unit: String {
         switch self {
-        case .distance: "米"
+        case .distance, .scroll: "米"
         case .active: "分钟"
         default: "次"
         }
@@ -20,7 +22,7 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
 
     func formatted(_ value: Double?) -> String {
         guard let value else { return "暂无记录" }
-        if self == .distance { return CursorDistance.formatted(meters: value) }
+        if self == .distance || self == .scroll { return CursorDistance.formatted(meters: value) }
         return "\(value.formatted(.number.precision(.fractionLength(0)))) \(unit)"
     }
 }
@@ -33,10 +35,12 @@ struct HistoryDay {
         switch metric {
         case .presses: return Double(record.presses)
         case .distance: return record.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint)
+        case .scroll: return record.scroll.map(\.totalMeters)
         case .shortcuts:
             return record.shortcutKeysObserved != nil || !record.shortcuts.isEmpty ? Double(record.shortcutTotal) : nil
         case .left: return record.mouseClicks.map { Double($0.left) }
         case .right: return record.mouseClicks.map { Double($0.right) }
+        case .middle: return record.mouseClicks.map { Double($0.middleCount) }
         case .active: return record.rhythm.map { Double(RhythmDay($0).total.activeMinutes) }
         }
     }
@@ -170,10 +174,12 @@ struct HistoryView: View {
         let active = total(.active)
         let left = total(.left)
         let right = total(.right)
-        let clicks = left.value.flatMap { lhs in right.value.map { lhs + $0 } }
+        let middle = total(.middle)
+        let clicks = left.value.flatMap { lhs in right.value.map { lhs + $0 + (middle.value ?? 0) } }
         let timingCoverage = shortcuts.count < days.count || active.count < days.count
             ? "\n快捷键 \(shortcuts.count) 天 · 活跃 \(active.count) 天" : ""
         let clickCoverage = left.count < days.count ? "\n\(left.count) 天有点击数据" : ""
+        let middleSuffix = (middle.value ?? 0) > 0 ? " · 中 \(Int(middle.value ?? 0).formatted())" : ""
         let previousRange: (presses: Double?, meters: Double?) = {
             guard range == 7 || range == 30 else { return (nil, nil) }
             let prevLast = HistoryTimeline.shift(timeline.first, by: -1)
@@ -207,10 +213,10 @@ struct HistoryView: View {
                 summary("快捷键", symbol: "command", value: HistoryMetric.shortcuts.formatted(shortcuts.value),
                         note: "活跃 \(HistoryMetric.active.formatted(active.value))\(timingCoverage)")
                 summary("鼠标点击", symbol: "computermouse", value: HistoryMetric.left.formatted(clicks),
-                        note: left.value.map { "左 \($0.formatted()) · 右 \(right.value?.formatted() ?? "—")\(clickCoverage)" })
+                        note: left.value.map { "左 \($0.formatted()) · 右 \(right.value?.formatted() ?? "—")\(middleSuffix)\(clickCoverage)" })
             }
             let fun = FunMetrics(days: days.map(\.record), estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
-            let notes = [fun.trackLapsText, fun.fingerWeightText, fun.backspaceSummary, fun.copyPasteSummary].compactMap { $0 }
+            let notes = [fun.trackLapsText, fun.fingerWeightText, fun.scrollHeightText, fun.backspaceSummary, fun.copyPasteSummary].compactMap { $0 }
             if !notes.isEmpty {
                 Text(notes.joined(separator: "  ·  "))
                     .font(.caption.monospacedDigit())

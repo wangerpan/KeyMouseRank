@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct FriendsView: View {
@@ -9,14 +10,17 @@ struct FriendsView: View {
         case distance = "光标移动"
         case left = "左键点击"
         case right = "右键点击"
+        case kudos = "点赞"
 
         var width: CGFloat {
             switch self {
-            case .rank: return 73
-            case .nickname, .topKey: return 126
-            case .presses: return 105
-            case .distance: return 123
-            case .left, .right: return 92
+            case .rank: return 62
+            case .nickname: return 130
+            case .topKey: return 108
+            case .presses: return 88
+            case .distance: return 106
+            case .left, .right: return 70
+            case .kudos: return 58
             }
         }
 
@@ -31,6 +35,7 @@ struct FriendsView: View {
             case .distance: return row.distance
             case .left: return row.leftClicks.map(Double.init)
             case .right: return row.rightClicks.map(Double.init)
+            case .kudos: return row.kudosToday.map(Double.init)
             }
         }
     }
@@ -109,6 +114,26 @@ struct FriendsView: View {
                 addingGroup = false
             }
         }
+        .onChange(of: addingGroup) { isAdding in
+            if !isAdding && friends.activeSession != nil {
+                Task { await friends.silentRefresh(day: day) }
+            }
+        }
+        .task(id: autoRefreshKey) {
+            guard autoRefreshKey != "inactive" else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if Task.isCancelled { break }
+                if NSApp.isActive {
+                    await friends.silentRefresh(day: day)
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard autoRefreshKey != "inactive",
+                  Date.now.timeIntervalSince(friends.lastForegroundRefreshAt) >= 5 else { return }
+            Task { await friends.silentRefresh(day: day) }
+        }
         .sheet(item: $sheet) { item in
             Group {
                 switch item {
@@ -143,6 +168,14 @@ struct FriendsView: View {
         } message: {
             Text("开启后，组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、有效按键总数及备选常用键（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。")
         }
+    }
+
+    private var autoRefreshKey: String {
+        guard let id = friends.activeGroupID, friends.activeSession != nil,
+              !addingGroup, !confirm, sheet == nil else {
+            return "inactive"
+        }
+        return "\(id):\(day)"
     }
 
     private func applyInvitation(_ invitation: GroupInvitation?) {
@@ -185,96 +218,97 @@ struct FriendsView: View {
     }
 
     private var joinForm: some View {
-        HStack(alignment: .top, spacing: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(joinMode == .create ? "创建好友小组" : joinMode == .recover ? "恢复小组身份" : "加入好友小组")
-                            .font(.title2.bold())
-                        Text(joinMode == .recover
-                             ? "在新 Mac 上凭恢复口令找回原有成员或群主身份，原设备凭证将自动失效。"
-                             : "与同事或好友组队，每日轻松比拼键鼠活跃度。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if addingGroup && !friends.groups.isEmpty {
-                        Button("返回小组") {
-                            addingGroup = false
-                            confirm = false
-                            friends.clearIncomingInvitation()
+        ScrollView {
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(joinMode == .create ? "创建好友小组" : joinMode == .recover ? "恢复小组身份" : "加入好友小组")
+                                .font(.title2.bold())
+                            Text(joinMode == .recover
+                                 ? "在新 Mac 上凭恢复口令找回原有成员或群主身份，原设备凭证将自动失效。"
+                                 : "与同事或好友组队，每日轻松比拼键鼠活跃度。")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                    }
-                }
-
-                Picker("模式", selection: $joinMode) {
-                    ForEach(JoinMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .onChange(of: joinMode) { _ in confirm = false }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    switch joinMode {
-                    case .join:
-                        TextField("8 位小组邀请码", text: $invite)
-                        TextField("组内昵称", text: $nickname)
-                    case .create:
-                        TextField("小组名称", text: $title)
-                        TextField("组内昵称", text: $nickname)
-                    case .recover:
-                        TextField("恢复口令（例如 KMR-REC-XXXX-XXXX-XXXX-XXXX）", text: $recoveryInput)
-                            .monospaced()
-                    }
-
-                    endpointConfigurator
-                }
-
-                Spacer(minLength: 0)
-                Divider()
-                HStack {
-                    Text("将连接至：\(currentServiceLabel)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if joinMode == .recover {
-                        Button("找回并恢复身份") {
-                            Task {
-                                if await friends.recoverMembership(recoveryCode: recoveryInput) {
-                                    addingGroup = false
-                                    recoveryInput = ""
-                                }
+                        Spacer()
+                        if addingGroup && !friends.groups.isEmpty {
+                            Button("返回小组") {
+                                addingGroup = false
+                                confirm = false
+                                friends.clearIncomingInvitation()
                             }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canProceedJoinForm)
-                    } else {
-                        Button("继续") {
-                            if joinMode == .create {
-                                confirm = true
-                            } else {
+                    }
+
+                    Picker("模式", selection: $joinMode) {
+                        ForEach(JoinMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .onChange(of: joinMode) { _ in confirm = false }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        switch joinMode {
+                        case .join:
+                            TextField("8 位小组邀请码", text: $invite)
+                            TextField("组内昵称", text: $nickname)
+                        case .create:
+                            TextField("小组名称", text: $title)
+                            TextField("组内昵称", text: $nickname)
+                        case .recover:
+                            TextField("恢复口令（例如 KMR-REC-XXXX-XXXX-XXXX-XXXX）", text: $recoveryInput)
+                                .monospaced()
+                        }
+
+                        endpointConfigurator
+                    }
+
+                    Divider().padding(.top, 4)
+                    HStack {
+                        Text("将连接至：\(currentServiceLabel)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if joinMode == .recover {
+                            Button("找回并恢复身份") {
                                 Task {
-                                    if let name = await friends.groupTitle(invite: invite) {
-                                        joiningTitle = name
-                                        confirm = true
+                                    if await friends.recoverMembership(recoveryCode: recoveryInput) {
+                                        addingGroup = false
+                                        recoveryInput = ""
                                     }
                                 }
                             }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canProceedJoinForm)
+                        } else {
+                            Button(joinMode == .create ? "创建小组" : "加入小组") {
+                                if joinMode == .create {
+                                    confirm = true
+                                } else {
+                                    Task {
+                                        if let name = await friends.groupTitle(invite: invite) {
+                                            joiningTitle = name
+                                            confirm = true
+                                        }
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canProceedJoinForm)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canProceedJoinForm)
                     }
                 }
-            }
-            .textFieldStyle(.roundedBorder)
-            .disabled(friends.busy)
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+                .textFieldStyle(.roundedBorder)
+                .disabled(friends.busy)
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
 
-            friendsGuideCard
+                friendsGuideCard
+            }
         }
     }
 
@@ -331,56 +365,57 @@ struct FriendsView: View {
 
     private var consent: some View {
         let isCreate = joinMode == .create
-        return HStack(alignment: .top, spacing: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("确认榜单共享").font(.title2.bold())
-                Text(isCreate ? "创建「\(title)」" : "加入「\(joiningTitle)」").font(.headline)
-                Label("同步服务：\(currentServiceLabel)", systemImage: "server.rack")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("小组成员可看到以下内容").font(.callout).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("组内昵称（\(nickname)）", systemImage: "person.fill")
-                    Divider()
-                    Label("每日按键总次数", systemImage: "keyboard")
-                    Divider()
-                    Label("每日光标移动距离", systemImage: "cursorarrow")
-                }
-                .font(.callout)
-                .padding(12)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
-                Text("逐键和快捷键次数仅保存在本机。榜单从开启共享后开始累计。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !isCreate {
-                    Text("加入后，可在好友榜查看挑战进度，再选择「参加挑战」。")
+        return ScrollView {
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("确认榜单共享").font(.title2.bold())
+                    Text(isCreate ? "创建「\(title)」" : "加入「\(joiningTitle)」").font(.headline)
+                    Label("同步服务：\(currentServiceLabel)", systemImage: "server.rack")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("小组成员可看到以下内容").font(.callout).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("组内昵称（\(nickname)）", systemImage: "person.fill")
+                        Divider()
+                        Label("每日按键总次数", systemImage: "keyboard")
+                        Divider()
+                        Label("每日光标移动距离", systemImage: "cursorarrow")
+                    }
+                    .font(.callout)
+                    .padding(12)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+                    Text("逐键和快捷键次数仅保存在本机。榜单从开启共享后开始累计。")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Divider()
-                HStack {
-                    Spacer()
-                    Button("返回") { confirm = false }.disabled(friends.busy)
-                    Button(isCreate ? "同意并创建" : "同意并加入") {
-                        Task {
-                            if await friends.join(invite: invite, title: title, nickname: nickname, create: isCreate) {
-                                addingGroup = false
-                                confirm = false
-                                invite = ""
-                                title = ""
-                                nickname = ""
+                    if !isCreate {
+                        Text("加入后，可在好友榜查看挑战进度，再选择「参加挑战」。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider().padding(.top, 4)
+                    HStack {
+                        Spacer()
+                        Button("返回") { confirm = false }.disabled(friends.busy)
+                        Button(isCreate ? "同意并创建" : "同意并加入") {
+                            Task {
+                                if await friends.join(invite: invite, title: title, nickname: nickname, create: isCreate) {
+                                    addingGroup = false
+                                    confirm = false
+                                    invite = ""
+                                    title = ""
+                                    nickname = ""
+                                }
                             }
                         }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(friends.busy)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(friends.busy)
                 }
-            }
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
 
-            friendsGuideCard
+                friendsGuideCard
+            }
         }
     }
 
@@ -402,10 +437,9 @@ struct FriendsView: View {
             guideRow(icon: "lock.shield.fill", color: .green,
                      title: "隐私可控，随时撤回",
                      detail: "逐键明细、快捷键与输入内容永不上传；关闭共享立即撤回服务端个人记录。")
-            Spacer(minLength: 0)
         }
         .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
     }
@@ -465,6 +499,16 @@ struct FriendsView: View {
                     .padding(.vertical, 3)
                     .background(Color.primary.opacity(0.07), in: Capsule())
                     .lineLimit(1)
+
+                if let summary = platformSummaryText(for: friends.board(day)?.members) {
+                    Text(summary)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(theme.primary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(theme.primary.opacity(0.12), in: Capsule())
+                        .lineLimit(1)
+                }
 
                 Button {
                     joinMode = .join
@@ -556,14 +600,23 @@ struct FriendsView: View {
 
             if friends.challengeSharing { challengeSyncStatus(memberID: membership.id) }
             if friends.pending != nil || friends.offline || !friends.sharing {
-                Text(friends.pending != nil ? "待同步移除 · 恢复连接后会自动重试" :
-                        friends.offline ? "当前离线 · 恢复连接后自动补传" : "你已关闭榜单共享")
+                let bannerText: String = {
+                    if friends.pending != nil { return "待同步移除 · 恢复连接后会自动重试" }
+                    if friends.offline {
+                        if friends.isLoopback(session.url) && FriendsServiceConfig.hasOfficialEndpoint {
+                            return "当前小组连接本机联调地址（未启动）· 可点击右上角「+」加入官方托管小组，或在「设置 → 好友榜」移除本机旧组"
+                        }
+                        return "当前离线 · 恢复连接后自动补传"
+                    }
+                    return "你已关闭榜单共享"
+                }()
+                Text(bannerText)
                     .font(.caption)
                     .frame(maxWidth: .infinity)
                     .padding(6)
                     .background(theme.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ForEach(Column.allCases, id: \.self) { column in sortableHeader(column) }
                 Spacer()
             }
@@ -681,10 +734,43 @@ struct FriendsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func platformSummaryText(for members: [FriendRow]?) -> String? {
+        guard let members else { return nil }
+        let macCount = members.filter { $0.platform == "macos" }.count
+        let winCount = members.filter { $0.platform == "windows" }.count
+        var parts: [String] = []
+        if macCount > 0 { parts.append("Mac \(macCount)") }
+        if winCount > 0 { parts.append("Win \(winCount)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func platformBadgeLabel(_ platform: String?) -> String? {
+        switch platform {
+        case "macos": return "Mac"
+        case "windows": return "Win"
+        default: return nil
+        }
+    }
+
     private func row(_ member: FriendRow, rank: Int?, own: Bool) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             value(rank?.formatted(), column: .rank)
-            value(own ? "我 · \(member.nickname)" : member.nickname, column: .nickname)
+            HStack(spacing: 5) {
+                Text(own ? "我 · \(member.nickname)" : member.nickname)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let badge = platformBadgeLabel(member.platform) {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(member.platform == "windows" ? theme.secondary : theme.primary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background((member.platform == "windows" ? theme.secondary : theme.primary).opacity(0.14),
+                                    in: Capsule())
+                        .fixedSize()
+                }
+            }
+            .frame(width: Column.nickname.width, alignment: .leading)
             Group {
                 if let key = member.topKey, let count = member.topKeyCount {
                     HStack(spacing: 5) {
@@ -706,12 +792,52 @@ struct FriendsView: View {
                 .help("好友榜光标距离按统一比例折合")
             value(member.leftClicks?.formatted(), column: .left)
             value(member.rightClicks?.formatted(), column: .right)
+            kudosCell(member, own: own)
             Spacer()
         }
         .fontWeight(own ? .semibold : .regular)
         .monospacedDigit()
         .padding(.horizontal, 8).padding(.vertical, 9)
         .background(own ? theme.primary.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    @ViewBuilder
+    private func kudosCell(_ member: FriendRow, own: Bool) -> some View {
+        let count = member.kudosToday ?? 0
+        let liked = member.likedByMe == true
+        let weekCount = member.kudosWeek ?? count
+        if own {
+            HStack(spacing: 3) {
+                Image(systemName: count > 0 ? "heart.fill" : "heart")
+                    .font(.caption)
+                    .foregroundStyle(count > 0 ? theme.highlight : .secondary.opacity(0.6))
+                if count > 0 {
+                    Text("\(count)").font(.caption)
+                }
+            }
+            .frame(width: Column.kudos.width, alignment: .trailing)
+            .help("本周获赞 \(weekCount) 次")
+        } else {
+            Button {
+                Task { await friends.toggleKudos(targetMemberID: member.id, day: day) }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: liked ? "heart.fill" : "heart")
+                        .font(.caption)
+                        .foregroundStyle(liked ? theme.highlight : .secondary)
+                    if count > 0 {
+                        Text("\(count)").font(.caption).foregroundStyle(liked ? theme.highlight : .primary)
+                    }
+                }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!friends.sharing || friends.offline || friends.busy || friends.pending != nil)
+            .frame(width: Column.kudos.width, alignment: .trailing)
+            .help(liked ? "取消点赞 · 本周获赞 \(weekCount) 次" : "给 TA 点赞 · 本周获赞 \(weekCount) 次")
+        }
     }
 
     private func value(_ text: String?, column: Column) -> some View {

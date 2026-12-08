@@ -41,6 +41,10 @@ struct FriendRow: Codable, Identifiable {
     var topKeyCount: Int?
     var leftClicks: Int?
     var rightClicks: Int?
+    var platform: String?
+    var kudosToday: Int?
+    var kudosWeek: Int?
+    var likedByMe: Bool?
 }
 
 struct GroupAward: Decodable, Identifiable {
@@ -272,6 +276,26 @@ private struct ScoreRequest: Encodable { var scores: [SharedScore] }
 private struct ChallengeScoreRequest: Encodable { var scores: [ChallengeScore] }
 private struct NicknameRequest: Encodable { var nickname: String }
 private struct NicknameReply: Decodable { var nickname: String }
+private struct PlatformRequest: Encodable {
+    var platform: String?
+    enum CodingKeys: String, CodingKey { case platform }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let platform {
+            try container.encode(platform, forKey: .platform)
+        } else {
+            try container.encodeNil(forKey: .platform)
+        }
+    }
+}
+private struct PlatformReply: Decodable { var platform: String? }
+private struct KudosRequest: Encodable { var targetMemberId: String; var day: String }
+private struct KudosReply: Decodable {
+    var day: String
+    var targetMemberId: String
+    var liked: Bool
+    var count: Int
+}
 private struct TransferOwnerRequest: Encodable { var targetMemberId: String }
 private struct RecoverRequest: Encodable { var recoveryCode: String }
 private struct ErrorReply: Decodable { var message: String }
@@ -309,6 +333,7 @@ final class FriendsStore: ObservableObject {
         var sharing: Bool
         var pending: Pending?
         var challengeSharing: Bool?
+        var sharePlatform: Bool?
         var challengeReceipt: ChallengeSyncReceipt?
         var cache: [String: FriendBoard] = [:]
 
@@ -346,6 +371,8 @@ final class FriendsStore: ObservableObject {
 
     private let activity: ActivityStore
     private var queuedRefresh: String?
+    private var silentRefreshing = false
+    private(set) var lastForegroundRefreshAt: Date = .distantPast
     private var timer: Timer?
     private let session: URLSession
     private let keychainService = "com.opc.keymouserank.friends"
@@ -368,6 +395,7 @@ final class FriendsStore: ObservableObject {
     var sharing: Bool { activeSession?.sharing == true }
     var pending: Pending? { activeSession?.pending }
     var challengeSharing: Bool { activeSession?.sharing == true && activeSession?.challengeSharing == true }
+    var sharePlatform: Bool { activeSession?.sharing == true && activeSession?.sharePlatform == true }
     var challengeReceipt: ChallengeSyncReceipt? { activeSession?.challengeReceipt }
     var offline: Bool { activeGroupID.flatMap { offlineByGroup[$0] } ?? false }
     var challenge: GroupChallenge? { activeGroupID.flatMap { challengesByGroup[$0] } }
@@ -390,7 +418,17 @@ final class FriendsStore: ObservableObject {
         endpoint = initialEndpoint
         let storedMode = UserDefaults.standard.string(forKey: serviceModeKey).flatMap(FriendsServiceMode.init(rawValue:))
         if let storedMode {
-            serviceMode = storedMode == .official && !FriendsServiceConfig.hasOfficialEndpoint ? .custom : storedMode
+            if storedMode == .official && !FriendsServiceConfig.hasOfficialEndpoint {
+                serviceMode = .custom
+            } else if storedMode == .custom,
+                      FriendsServiceConfig.hasOfficialEndpoint,
+                      let initialURL = groupServerURL(initialEndpoint),
+                      let officialURL = groupServerURL(FriendsServiceConfig.officialEndpoint),
+                      sameEndpoint(initialURL, officialURL) {
+                serviceMode = .official
+            } else {
+                serviceMode = storedMode
+            }
         } else if FriendsServiceConfig.hasOfficialEndpoint && initialEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             serviceMode = .official
         } else {
@@ -429,11 +467,20 @@ final class FriendsStore: ObservableObject {
         workspace.groups.first { $0.id == groupID }
     }
 
+    func isLoopback(_ url: URL) -> Bool {
+        ["127.0.0.1", "localhost"].contains(url.host ?? "")
+    }
+
+    func forceRemoveLocalGroup(groupID: String) {
+        resetLocalMembership(for: groupID)
+        notice = nil
+    }
+
     func serviceOriginLabel(for url: URL) -> String {
         if let official = groupServerURL(FriendsServiceConfig.officialEndpoint), sameEndpoint(url, official) {
             return "官方托管服务"
         }
-        if ["127.0.0.1", "localhost"].contains(url.host ?? "") {
+        if isLoopback(url) {
             return "本机联调（\(url.host ?? "127.0.0.1")）"
         }
         return "自定义服务（\(url.host ?? url.absoluteString)）"
@@ -602,11 +649,42 @@ final class FriendsStore: ObservableObject {
 
     func refresh(day: String) async {
         guard let groupID = activeGroupID else { return }
-        if busy {
+        if busy || silentRefreshing {
             queuedRefresh = day
             return
         }
-        await perform(trackGroupID: groupID) { try await self.synchronize(groupID: groupID, day: day) }
+        await perform(trackGroupID: groupID) {
+            try await self.synchronize(groupID: groupID, day: day)
+            self.lastForegroundRefreshAt = .now
+        }
+    }
+
+    func silentRefresh(day: String) async {
+        guard let groupID = activeGroupID, !busy, !silentRefreshing else { return }
+        silentRefreshing = true
+        defer {
+            silentRefreshing = false
+            if let queued = queuedRefresh {
+                queuedRefresh = nil
+                Task { await refresh(day: queued) }
+            }
+        }
+        do {
+            try await synchronize(groupID: groupID, day: day)
+            offlineByGroup[groupID] = false
+            notice = nil
+            lastForegroundRefreshAt = .now
+        } catch FriendsError.expired {
+            resetLocalMembership(for: groupID)
+            offlineByGroup[groupID] = false
+            notice = FriendsError.expired.localizedDescription
+        } catch is URLError {
+            offlineByGroup[groupID] = true
+            notice = "暂时无法连接好友榜服务。"
+        } catch {
+            offlineByGroup[groupID] = false
+            notice = error.localizedDescription
+        }
     }
 
     func refreshAll(day: String) async {
@@ -629,6 +707,7 @@ final class FriendsStore: ObservableObject {
             do {
                 try await synchronize(groupID: id, day: day)
                 offlineByGroup[id] = false
+                lastForegroundRefreshAt = .now
             } catch FriendsError.expired {
                 resetLocalMembership(for: id)
                 if id == activeGroupID || workspace.groups.isEmpty {
@@ -726,6 +805,76 @@ final class FriendsStore: ObservableObject {
         return succeeded
     }
 
+    func setSharePlatform(_ enabled: Bool, for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID,
+              let session = session(for: targetID),
+              session.sharing, session.pending == nil else { return }
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            let data: Data
+            do {
+                data = try await self.fetch(
+                    session.url, "v1/membership/platform", method: "PUT", token: token,
+                    body: try JSONEncoder().encode(PlatformRequest(platform: enabled ? "macos" : nil))
+                )
+            } catch FriendsError.notFound {
+                throw FriendsError.notFound("当前好友榜服务暂不支持展示设备平台（需将服务端升级至 v1.2）。")
+            }
+            let reply = try JSONDecoder().decode(PlatformReply.self, from: data)
+            if let idx = self.index(of: targetID) {
+                self.workspace.groups[idx].sharePlatform = reply.platform != nil
+                self.persist()
+            }
+            try await self.synchronize(groupID: targetID, day: RankDay.key())
+        }
+    }
+
+    func toggleKudos(targetMemberID: String, day: String) async {
+        guard let targetID = activeGroupID,
+              let session = session(for: targetID),
+              session.sharing, session.pending == nil,
+              targetMemberID != session.membership.id else { return }
+        let currentlyLiked = session.cache[day]?.members.first(where: { $0.id == targetMemberID })?.likedByMe == true
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            let data: Data
+            do {
+                if currentlyLiked {
+                    data = try await self.fetch(
+                        session.url, "v1/kudos", method: "DELETE", token: token,
+                        queryItems: [
+                            URLQueryItem(name: "targetMemberId", value: targetMemberID),
+                            URLQueryItem(name: "day", value: day)
+                        ]
+                    )
+                } else {
+                    data = try await self.fetch(
+                        session.url, "v1/kudos", method: "POST", token: token,
+                        body: try JSONEncoder().encode(KudosRequest(targetMemberId: targetMemberID, day: day))
+                    )
+                }
+            } catch FriendsError.notFound {
+                throw FriendsError.notFound("当前好友榜服务暂不支持点赞功能（需将服务端升级至 v1.2）。")
+            }
+            let reply = try JSONDecoder().decode(KudosReply.self, from: data)
+            if let idx = self.index(of: targetID),
+               var board = self.workspace.groups[idx].cache[reply.day],
+               let rowIdx = board.members.firstIndex(where: { $0.id == reply.targetMemberId }) {
+                let wasLiked = board.members[rowIdx].likedByMe == true
+                board.members[rowIdx].likedByMe = reply.liked
+                board.members[rowIdx].kudosToday = reply.count
+                let prevWeek = board.members[rowIdx].kudosWeek ?? 0
+                if reply.liked && !wasLiked {
+                    board.members[rowIdx].kudosWeek = prevWeek + 1
+                } else if !reply.liked && wasLiked {
+                    board.members[rowIdx].kudosWeek = max(0, prevWeek - 1)
+                }
+                self.workspace.groups[idx].cache[reply.day] = board
+                self.persist()
+            }
+        }
+    }
+
     func transferOwner(to memberID: String, for groupID: String? = nil) async -> Bool {
         guard let targetID = groupID ?? activeGroupID,
               let session = session(for: targetID), session.membership.owner else { return false }
@@ -810,6 +959,7 @@ final class FriendsStore: ObservableObject {
         if let idx = index(of: groupID) {
             workspace.groups[idx].pending = pending
             workspace.groups[idx].sharing = false
+            workspace.groups[idx].sharePlatform = false
             workspace.groups[idx].cache = [:]
         }
         syncActivityFlags()
@@ -942,9 +1092,13 @@ final class FriendsStore: ObservableObject {
     }
 
     private func fetch(_ base: URL, _ path: String, method: String = "GET", token: String? = nil,
-                       body: Data? = nil, day: String? = nil) async throws -> Data {
+                       body: Data? = nil, day: String? = nil, queryItems: [URLQueryItem]? = nil) async throws -> Data {
         var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
-        if let day { components.queryItems = [URLQueryItem(name: "day", value: day)] }
+        if let queryItems {
+            components.queryItems = queryItems
+        } else if let day {
+            components.queryItems = [URLQueryItem(name: "day", value: day)]
+        }
         guard let url = components.url else { throw FriendsError.endpoint }
         var request = URLRequest(url: url)
         request.httpMethod = method

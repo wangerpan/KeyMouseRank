@@ -206,4 +206,180 @@ final class KeyMouseRankTests: XCTestCase {
         ]
         XCTAssertEqual(allNumpadKeys, expected)
     }
+
+    func testMouseScrollAndMiddleClickNormalizationAndInertiaFilter() throws {
+        // Momentum phase != 0 must be filtered out
+        XCTAssertNil(MouseScroll.sample(isContinuous: 1, momentumPhase: 2, deltaAxis1: 5, deltaAxis2: 0,
+                                        pointDeltaAxis1: 42.0, pointDeltaAxis2: 0))
+
+        // Discrete wheel: 2 notches vertical -> 108 pt
+        let discrete = MouseScroll.sample(isContinuous: 0, momentumPhase: 0, deltaAxis1: -2, deltaAxis2: 0,
+                                          pointDeltaAxis1: 0, pointDeltaAxis2: 0)
+        XCTAssertEqual(discrete?.vertical ?? 0, 108.0, accuracy: 0.001)
+        XCTAssertEqual(discrete?.horizontal ?? 0, 0.0, accuracy: 0.001)
+        XCTAssertEqual(discrete?.notches, 2)
+
+        // Continuous trackpad: absolute point delta
+        let continuous = MouseScroll.sample(isContinuous: 1, momentumPhase: 0, deltaAxis1: 0, deltaAxis2: 0,
+                                            pointDeltaAxis1: -36.5, pointDeltaAxis2: 12.0)
+        XCTAssertEqual(continuous?.vertical ?? 0, 36.5, accuracy: 0.001)
+        XCTAssertEqual(continuous?.horizontal ?? 0, 12.0, accuracy: 0.001)
+        XCTAssertEqual(continuous?.notches, 0)
+
+        var activity = DailyActivity()
+        activity.presses = 400
+        activity.mouseClicks = MouseClicks(left: 30, right: 5, middle: 9)
+        activity.scroll = MouseScroll(verticalPoints: 8_640, horizontalPoints: 0, notches: 160)
+        let fun = FunMetrics(activity: activity, estimatedMetersPerPoint: CursorDistance.referenceMetersPerPoint)
+        XCTAssertEqual(fun.middleClicks, 9)
+        XCTAssertGreaterThan(fun.scrollMeters, 3.0)
+        XCTAssertNotNil(fun.scrollHeightText)
+        XCTAssertNotNil(fun.inputBalanceLabel)
+    }
+
+    @MainActor
+    func testMultiDeviceBackupV2AdditiveMergeRollbackAndSocialIsolation() throws {
+        let fileURL = makeTempFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+
+        let todayKey = RankDay.key()
+        let initialJSON = """
+        {
+          "days": {
+            "\(todayKey)": {
+              "presses": 120,
+              "distance": 400.0,
+              "keys": { "A": 80 },
+              "mouseClicks": { "left": 20, "right": 4 }
+            }
+          },
+          "shared": {},
+          "groupShared": {
+            "group-a": {
+              "\(todayKey)": { "day": "\(todayKey)", "presses": 120, "distance": 400.0 }
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        try initialJSON.write(to: fileURL)
+
+        let store = ActivityStore(fileURL: fileURL)
+        // Export v2 backup from local Mac
+        let exported = try store.exportBackupJSON()
+        let decodedExport = try JSONDecoder().decode(LocalHistoryBackup.self, from: exported)
+        XCTAssertEqual(decodedExport.version, 2)
+        XCTAssertEqual(decodedExport.platform, "macos")
+        XCTAssertEqual(decodedExport.deviceId, store.deviceID)
+
+        // Import Windows external backup via .externalDevice
+        var winDay = DailyActivity()
+        winDay.presses = 500
+        winDay.distance = 900.0
+        winDay.keys = ["A": 120, "空格": 90]
+        winDay.mouseClicks = MouseClicks(left: 50, right: 10, middle: 4)
+        winDay.scroll = MouseScroll(verticalPoints: 2_700, horizontalPoints: 0, notches: 50)
+        winDay.rhythm = [36: RhythmBucket(presses: 500, meters: 8.0, activeMinutes: 10, mouseClicks: nil)]
+
+        let winBackup = LocalHistoryBackup(
+            version: 2,
+            exportedAt: "2026-12-05T10:00:00Z",
+            deviceId: "win-device-1",
+            deviceLabel: "公司 Windows",
+            platform: "windows",
+            days: [todayKey: winDay],
+            unlockedShortcuts: nil
+        )
+        try store.importBackupJSON(try JSONEncoder().encode(winBackup), mode: .externalDevice)
+
+        XCTAssertEqual(store.externalDevices.count, 1)
+        XCTAssertEqual(store.days[todayKey]?.presses, 620)
+        XCTAssertEqual(store.days[todayKey]?.keys["A"], 200)
+        XCTAssertEqual(store.days[todayKey]?.mouseClicks?.middleCount, 4)
+        XCTAssertEqual(store.days[todayKey]?.scroll?.notches, 50)
+        // Re-export must NOT include external device totals
+        let reExported = try JSONDecoder().decode(LocalHistoryBackup.self, from: try store.exportBackupJSON())
+        XCTAssertEqual(reExported.days[todayKey]?.presses, 120)
+        // Friends shared scores must NEVER include external device totals
+        XCTAssertEqual(store.scores(for: "group-a").first?.presses, 120)
+
+        // Lossless removal reverts to local-only totals
+        XCTAssertTrue(store.removeExternalDevice(id: "win-device-1"))
+        XCTAssertTrue(store.externalDevices.isEmpty)
+        XCTAssertEqual(store.days[todayKey]?.presses, 120)
+    }
+
+    func testAnnualReportMetricsAggregationAcrossYears() {
+        var d2025 = DailyActivity()
+        d2025.presses = 999
+        var jan = DailyActivity()
+        jan.presses = 1000
+        jan.keys = ["E": 300]
+        var dec = DailyActivity()
+        dec.presses = 2500
+        dec.keys = ["E": 400, "A": 500]
+        dec.scroll = MouseScroll(verticalPoints: 720, horizontalPoints: 0, notches: 10)
+
+        let metrics = AnnualReportMetrics.compute(
+            year: 2026,
+            days: ["2025-12-31": d2025, "2026-01-15": jan, "2026-12-05": dec, "2026-12-20": dec],
+            today: "2026-12-05",
+            unlockedShortcuts: ["old": "2025-11-01", "copy": "2026-03-02"],
+            estimatedMetersPerPoint: CursorDistance.referenceMetersPerPoint
+        )
+        XCTAssertEqual(metrics.activeDays, 2)
+        XCTAssertEqual(metrics.presses, 3500)
+        XCTAssertEqual(metrics.unlockedCount, 1)
+        XCTAssertEqual(metrics.monthlyPresses[0], 1000)
+        XCTAssertEqual(metrics.monthlyPresses[11], 2500)
+        XCTAssertEqual(metrics.topKeys.first?.name, "E")
+    }
+
+    func testWidgetSnapshotStoreRoundTripAndPermissions() throws {
+        let snapURL = makeTempFileURL("widget_snapshot.json")
+        defer { try? FileManager.default.removeItem(at: snapURL.deletingLastPathComponent()) }
+
+        let snapshot = WidgetSnapshot(
+            day: "2026-12-05",
+            presses: 1234,
+            cursorMeters: 25.5,
+            scrollMeters: 12.0,
+            streakDays: 4,
+            recentDays: [WidgetDayBar(day: "2026-12-05", presses: 1234)],
+            status: "统计中",
+            updatedAt: Date(timeIntervalSince1970: 1_764_900_000)
+        )
+        try WidgetSnapshotStore.write(snapshot, to: snapURL)
+        let loaded = WidgetSnapshotStore.read(from: snapURL)
+        XCTAssertEqual(loaded, snapshot)
+        let attrs = try FileManager.default.attributesOfItem(atPath: snapURL.path)
+        XCTAssertEqual(attrs[.posixPermissions] as? Int, 0o600)
+    }
+
+    func testFriendRowV12PlatformAndKudosDecoding() throws {
+        let json = """
+        [
+          {
+            "id": "m1",
+            "nickname": "Win队友",
+            "presses": 2000,
+            "distance": 4500.0,
+            "platform": "windows",
+            "kudosToday": 3,
+            "kudosWeek": 9,
+            "likedByMe": true
+          },
+          {
+            "id": "m2",
+            "nickname": "老版本队友"
+          }
+        ]
+        """.data(using: .utf8)!
+        let rows = try JSONDecoder().decode([FriendRow].self, from: json)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].platform, "windows")
+        XCTAssertEqual(rows[0].kudosToday, 3)
+        XCTAssertEqual(rows[0].likedByMe, true)
+        XCTAssertNil(rows[1].platform)
+        XCTAssertNil(rows[1].likedByMe)
+    }
 }

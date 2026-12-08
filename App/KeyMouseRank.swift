@@ -910,7 +910,8 @@ struct TodayDashboardView: View {
             keys: ["退格": 842, "空格": 669, "I": 580, "A": 510, "回车": 425,
                    "E": 396, "N": 352, "S": 208, "G": 145, "R": 96],
             shortcuts: [ShortcutCatalog.copyID: 39, ShortcutCatalog.pasteID: 18, ShortcutCatalog.saveID: 7, ShortcutCatalog.undoID: 4],
-            mouseClicks: MouseClicks(left: 1_788, right: 17)
+            mouseClicks: MouseClicks(left: 1_788, right: 17, middle: 42),
+            scroll: MouseScroll(verticalPoints: 86_400, horizontalPoints: 3_200, notches: 320)
         )
     }
 
@@ -994,8 +995,18 @@ struct TodayDashboardView: View {
                     )
                     DashboardKPICard(
                         title: "鼠标点击",
-                        value: stats.mouseClicks.map { "\(($0.left + $0.right).formatted()) 次" } ?? "—",
-                        subtitle: stats.mouseClicks.map { "左 \($0.left.formatted()) · 右 \($0.right.formatted())" } ?? "暂无点击记录",
+                        value: stats.mouseClicks.map { "\($0.totalCount.formatted()) 次" } ?? "—",
+                        subtitle: {
+                            var parts: [String] = []
+                            if let clicks = stats.mouseClicks {
+                                let mid = clicks.middleCount > 0 ? " · 中 \(clicks.middleCount.formatted())" : ""
+                                parts.append("左 \(clicks.left.formatted()) · 右 \(clicks.right.formatted())\(mid)")
+                            }
+                            if let scroll = stats.scroll, scroll.hasScroll {
+                                parts.append("滚轮 \(CursorDistance.formatted(meters: scroll.totalMeters))")
+                            }
+                            return parts.isEmpty ? "暂无点击与滚轮记录" : parts.joined(separator: " · ")
+                        }(),
                         symbol: "computermouse", watermark: "computermouse.fill",
                         accent: activeTheme.tertiary, theme: activeTheme
                     )
@@ -1393,6 +1404,10 @@ struct MouseClickCountsRow: View {
             count("左键", value: counts?.left)
             Divider().frame(height: 14)
             count("右键", value: counts?.right)
+            if let middle = counts?.middleCount, middle > 0 {
+                Divider().frame(height: 14)
+                count("中键", value: middle)
+            }
         }
         .font(.callout.monospacedDigit())
         .frame(minHeight: 22)
@@ -1658,9 +1673,11 @@ struct SettingsView: View {
     @State private var startupHint = ""
     @State private var clearHistory = false
     @State private var leavingSession: FriendsStore.GroupSession?
+    @State private var forceRemovingSession: FriendsStore.GroupSession?
     @State private var settingsDiagnostic: ConnectionDiagnostic?
     @State private var testingConnection = false
     @State private var pendingImportData: Data?
+    @State private var pendingImportPreview: LocalHistoryBackup?
     @State private var showImportModeAlert = false
     @State private var backupNotice = ""
     @State private var backupNoticeIsError = false
@@ -1700,11 +1717,21 @@ struct SettingsView: View {
             Text("这会清除当前 Mac 上的累计数据。好友榜数据可通过关闭共享移除。")
         }
         .alert("导入本机汇总备份", isPresented: $showImportModeAlert) {
-            Button("取消", role: .cancel) { pendingImportData = nil }
-            Button("合并（保留较大值）") { performImport(mode: .merge) }
+            Button("作为其他设备叠加合账（Mac+Win 双持）") { performImport(mode: .externalDevice) }
+            Button("单设备合并（保留较大值）") { performImport(mode: .merge) }
             Button("覆盖当前本机历史", role: .destructive) { performImport(mode: .replace) }
+            Button("取消", role: .cancel) {
+                pendingImportData = nil
+                pendingImportPreview = nil
+            }
         } message: {
-            Text("备份文件仅包含每日统计汇总与已解锁快捷键。选择合并时，同日将保留按键较多的记录。")
+            if let preview = pendingImportPreview,
+               preview.deviceId != activity.deviceID,
+               let label = preview.deviceLabel, !label.isEmpty {
+                Text("检测到来自其他设备「\(label)」的备份（\(preview.days.count) 天记录）。选择「作为其他设备叠加合账」将在本机历史与报告中累加显示，且不污染本机记录或好友榜，可随时一键移除。")
+            } else {
+                Text("备份文件仅包含每日统计汇总与已解锁快捷键。单设备合并保留同日较大值；双持合账可将其他电脑数据叠加展示且可随时移除。")
+            }
         }
         .alert(
             leavingSession?.membership.owner == true ? "解散或退出小组？" : "退出小组？",
@@ -1733,6 +1760,19 @@ struct SettingsView: View {
                  ? "若「\(session.membership.title)」还有其他成员，建议先去「好友榜 → 管理」转让群主后再退出；直接解散将移除全部成员权限与组内榜单。"
                  : "你从「\(session.membership.title)」退出后，服务端榜单记录会被移除，本机个人历史继续保留。")
         }
+        .alert(
+            "仅从本机移除小组？",
+            isPresented: Binding(get: { forceRemovingSession != nil }, set: { if !$0 { forceRemovingSession = nil } }),
+            presenting: forceRemovingSession
+        ) { session in
+            Button("取消", role: .cancel) { forceRemovingSession = nil }
+            Button("仅从本机移除", role: .destructive) {
+                forceRemovingSession = nil
+                friends.forceRemoveLocalGroup(groupID: session.id)
+            }
+        } message: { session in
+            Text("将清除本机对「\(session.membership.title)」的连接与本地缓存，服务端小组与成员记录不受影响；本机个人历史数据继续保留。")
+        }
     }
 
     private var trackingSettingsCard: some View {
@@ -1757,12 +1797,47 @@ struct SettingsView: View {
             Text("标签参考全部本机历史，最近 30 天权重更高。")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
+            HStack(spacing: 8) {
+                Text("本机设备名").font(.caption).foregroundStyle(.secondary)
+                TextField("我的 Mac", text: $activity.deviceLabel)
+                    .textFieldStyle(.roundedBorder)
+            }
             Text("本机数据导出与备份（仅每日汇总，不含原始按键）")
                 .font(.caption.weight(.medium))
             HStack(spacing: 8) {
                 Button("导出 JSON 备份…") { exportJSONBackup() }
                 Button("导入 JSON 备份…") { selectJSONBackup() }
                 Button("导出 CSV 表格…") { exportCSVTable() }
+            }
+            if !activity.externalDevices.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("已合账的其他设备（仅本机合并展示，不上传好友榜）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(activity.externalDevices) { ext in
+                        HStack(spacing: 8) {
+                            Text(ext.label).font(.caption.weight(.semibold))
+                            if let platform = ext.platform {
+                                Text(platform == "windows" ? "Win" : "Mac")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(theme.current.primary.opacity(0.14), in: Capsule())
+                            }
+                            Text("\(ext.days.count) 天 · \(ext.totalPresses.formatted()) 键")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("移除", role: .destructive) {
+                                activity.removeExternalDevice(id: ext.deviceId)
+                                backupNoticeIsError = false
+                                backupNotice = "已移除「\(ext.label)」的合账数据。"
+                            }
+                            .font(.caption)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
             }
             if !backupNotice.isEmpty {
                 Text(backupNotice)
@@ -1922,6 +1997,11 @@ struct SettingsView: View {
                             set: { value in Task { await friends.changeSharing(value, for: session.id) } }
                         ))
                         .disabled(friends.busy || session.pending != nil)
+                        Toggle("在好友榜展示设备平台（macOS）", isOn: Binding(
+                            get: { session.sharing && session.sharePlatform == true },
+                            set: { value in Task { await friends.setSharePlatform(value, for: session.id) } }
+                        ))
+                        .disabled(!session.sharing || friends.busy || session.pending != nil)
                         if session.pending != nil {
                             Text("待同步移除。联网后会自动重试。").font(.caption).foregroundStyle(.orange)
                         }
@@ -1930,6 +2010,12 @@ struct SettingsView: View {
                                 leavingSession = session
                             }
                             .disabled(friends.busy || session.pending == .leave)
+                            if session.pending == .leave || friends.offlineByGroup[session.id] == true {
+                                Button("仅从本机移除…", role: .destructive) {
+                                    forceRemovingSession = session
+                                }
+                                .disabled(friends.busy)
+                            }
                             Spacer()
                         }
                     }
@@ -2091,6 +2177,7 @@ struct SettingsView: View {
         do {
             let data = try Data(contentsOf: url)
             pendingImportData = data
+            pendingImportPreview = activity.inspectBackup(data)
             showImportModeAlert = true
         } catch {
             backupNoticeIsError = true
@@ -2101,6 +2188,7 @@ struct SettingsView: View {
     private func performImport(mode: BackupImportMode) {
         guard let data = pendingImportData else { return }
         pendingImportData = nil
+        pendingImportPreview = nil
         do {
             let count = try activity.importBackupJSON(data, mode: mode)
             backupNoticeIsError = false

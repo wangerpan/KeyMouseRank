@@ -56,8 +56,11 @@ class RankServerTests(unittest.TestCase):
         status, payload = self.request("GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ready"])
-        self.assertEqual(payload["version"], "1.1")
-        self.assertEqual(set(payload["capabilities"]), {"nickname", "transfer_owner", "recovery", "landing_join"})
+        self.assertEqual(payload["version"], "1.2")
+        self.assertEqual(
+            set(payload["capabilities"]),
+            {"nickname", "transfer_owner", "recovery", "landing_join", "platform_badge", "kudos"},
+        )
 
     def test_legacy_v1_schema_migration(self):
         with tempfile.TemporaryDirectory() as legacy_tmp:
@@ -88,7 +91,7 @@ class RankServerTests(unittest.TestCase):
                 member_cols = {r[1] for r in db.execute("PRAGMA table_info(members)")}
                 score_cols = {r[1] for r in db.execute("PRAGMA table_info(challenge_scores)")}
             self.assertIn("last_active_at", group_cols)
-            self.assertTrue({"recovery_hash", "recovery_expires_at"}.issubset(member_cols))
+            self.assertTrue({"recovery_hash", "recovery_expires_at", "platform"}.issubset(member_cols))
             self.assertTrue({"alt_key", "alt_key_count"}.issubset(score_cols))
 
     def test_non_member_isolation_and_retained_date_validation(self):
@@ -220,6 +223,69 @@ class RankServerTests(unittest.TestCase):
         self.assertFalse(ch2_after["participating"])
         self.assertEqual(ch2_after["personalAwards"], [])
         self.assertTrue(any(a["kind"] == "marathon" for a in ch2_after["awards"]))
+
+    def test_platform_badge_kudos_isolation_and_landing_ua(self):
+        _, g1 = self.request("POST", "/v1/groups", {"title": "双端组", "nickname": "Mac用户"})
+        _, g2 = self.request("POST", "/v1/groups", {"title": "别组", "nickname": "外组人"})
+        tok1, m1_id, inv1 = g1["token"], g1["membership"]["id"], g1["membership"]["invite"]
+        m_other_id = g2["membership"]["id"]
+        _, m2 = self.request("POST", "/v1/memberships", {"invite": inv1, "nickname": "Win用户"})
+        tok2, m2_id = m2["token"], m2["membership"]["id"]
+
+        # Platform validation and update
+        self.assertEqual(self.request("PUT", "/v1/membership/platform", {"platform": "linux"}, tok1)[0], 400)
+        self.assertEqual(self.request("PUT", "/v1/membership/platform", {"platform": "macos"}, tok1)[0], 200)
+        self.assertEqual(self.request("PUT", "/v1/membership/platform", {"platform": "windows"}, tok2)[0], 200)
+
+        today_str = srv.today().isoformat()
+        # Kudos rules: cannot self-like, cannot like cross-group
+        self.assertEqual(self.request("POST", "/v1/kudos", {"targetMemberId": m1_id, "day": today_str}, tok1)[0], 400)
+        self.assertEqual(self.request("POST", "/v1/kudos", {"targetMemberId": m_other_id, "day": today_str}, tok1)[0], 404)
+
+        # Idempotent kudos add + board reflection
+        st, k1 = self.request("POST", "/v1/kudos", {"targetMemberId": m2_id, "day": today_str}, tok1)
+        self.assertEqual(st, 200)
+        self.assertTrue(k1["liked"])
+        self.assertEqual(k1["count"], 1)
+        st, k1_dup = self.request("POST", "/v1/kudos", {"targetMemberId": m2_id, "day": today_str}, tok1)
+        self.assertEqual(st, 200)
+        self.assertEqual(k1_dup["count"], 1)
+
+        st, board1 = self.request("GET", f"/v1/board?day={today_str}", token=tok1)
+        self.assertEqual(st, 200)
+        row2 = next(r for r in board1 if r["id"] == m2_id)
+        self.assertEqual(row2["platform"], "windows")
+        self.assertEqual(row2["kudosToday"], 1)
+        self.assertEqual(row2["kudosWeek"], 1)
+        self.assertTrue(row2["likedByMe"])
+
+        # Cancel kudos via query param
+        st, del_k = self.request("DELETE", f"/v1/kudos?targetMemberId={m2_id}&day={today_str}", token=tok1)
+        self.assertEqual(st, 200)
+        self.assertFalse(del_k["liked"])
+        self.assertEqual(del_k["count"], 0)
+
+        # Re-like, then disable sharing on m2 -> clears platform and kudos
+        self.request("POST", "/v1/kudos", {"targetMemberId": m2_id, "day": today_str}, tok1)
+        self.assertEqual(self.request("PUT", "/v1/sharing", {"enabled": False}, tok2)[0], 200)
+        self.assertEqual(self.request("PUT", "/v1/membership/platform", {"platform": "windows"}, tok2)[0], 409)
+        self.assertEqual(self.request("POST", "/v1/kudos", {"targetMemberId": m2_id, "day": today_str}, tok1)[0], 409)
+
+        # Clear platform explicitly on m1
+        self.assertEqual(self.request("PUT", "/v1/membership/platform", {"platform": None}, tok1)[0], 200)
+        _, board_after = self.request("GET", f"/v1/board?day={today_str}", token=tok1)
+        row1 = next(r for r in board_after if r["id"] == m1_id)
+        self.assertIsNone(row1["platform"])
+
+        # Landing page adapts to Windows UA
+        st, win_html = self.request(
+            "GET", f"/join/{inv1}",
+            headers={"Host": "rank.example.com", "X-Forwarded-Proto": "https",
+                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        )
+        self.assertEqual(st, 200)
+        self.assertIn("Windows", win_html)
+        self.assertIn("检测到 Windows 设备", win_html)
 
 
 if __name__ == "__main__":

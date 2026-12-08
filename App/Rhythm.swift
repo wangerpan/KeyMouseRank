@@ -19,8 +19,10 @@ struct RhythmBucket: Codable, Equatable {
         meters += bucket.meters
         activeMinutes += bucket.activeMinutes
         if let clicks = bucket.mouseClicks {
+            let mergedMiddle = (mouseClicks?.middleCount ?? 0) + clicks.middleCount
             mouseClicks = MouseClicks(left: (mouseClicks?.left ?? 0) + clicks.left,
-                                      right: (mouseClicks?.right ?? 0) + clicks.right)
+                                      right: (mouseClicks?.right ?? 0) + clicks.right,
+                                      middle: mergedMiddle > 0 ? mergedMiddle : nil)
         }
     }
 }

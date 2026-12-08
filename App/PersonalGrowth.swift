@@ -919,10 +919,51 @@ struct BiologicalClockProfile {
     }
 }
 
+struct AnnualReportMetrics {
+    let year: Int
+    let activeDays: Int
+    let presses: Int
+    let cursorMeters: Double
+    let scrollMeters: Double
+    let unlockedCount: Int
+    let topKeys: [(name: String, count: Int)]
+    let monthlyPresses: [Int]
+
+    static func compute(year: Int, days: [String: DailyActivity], today: String,
+                        unlockedShortcuts: [Shortcut.ID: String], estimatedMetersPerPoint: Double) -> AnnualReportMetrics {
+        let prefix = "\(year)-"
+        let entries = days.filter { $0.key.hasPrefix(prefix) && $0.key <= today }
+        let activeEntries = entries.filter {
+            $0.value.presses > 0 || $0.value.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint) > 0
+        }
+        let acts = activeEntries.map(\.value)
+        let presses = acts.reduce(0) { $0 + $1.presses }
+        let cursorMeters = acts.reduce(0.0) { $0 + $1.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint) }
+        let scrollMeters = acts.reduce(0.0) { $0 + ($1.scroll?.totalMeters ?? 0) }
+        let unlockedCount = unlockedShortcuts.values.filter { $0.hasPrefix(prefix) }.count
+        var combinedKeys: [String: Int] = [:]
+        var monthly = Array(repeating: 0, count: 12)
+        for (day, rec) in entries {
+            for (k, v) in rec.keys { combinedKeys[k, default: 0] += v }
+            if let month = Int(day.dropFirst(5).prefix(2)), (1...12).contains(month) {
+                monthly[month - 1] += rec.presses
+            }
+        }
+        let ranked = combinedKeys.filter { $0.value > 0 && $0.key != KeyboardKey.unknown }
+            .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .prefix(5)
+            .map { ($0.key, $0.value) }
+        return AnnualReportMetrics(year: year, activeDays: activeEntries.count, presses: presses,
+                                   cursorMeters: cursorMeters, scrollMeters: scrollMeters,
+                                   unlockedCount: unlockedCount, topKeys: ranked, monthlyPresses: monthly)
+    }
+}
+
 struct PersonalReportView: View {
     private enum Period: String, CaseIterable, Identifiable {
         case week = "周报"
         case month = "月报"
+        case year = "年度报告"
         var id: Self { self }
     }
 
@@ -952,19 +993,21 @@ struct PersonalReportView: View {
     var theme: AppTheme = .ocean
     @State private var period = Period.week
     @State private var offset = 0
-    @State private var includeClock = true
+    @State private var includeClock = false
+    @State private var includePeakDates = false
     @State private var feedback = ""
     @Environment(\.colorScheme) private var colorScheme
 
     private var periodRange: (title: String, keys: [String], previousKeys: [String]) {
         let todayDate = RankDay.date(activity.today) ?? .now
-        if period == .week {
+        let cal = RankDay.calendar
+        switch period {
+        case .week:
             let current = RhythmDay.week(containing: todayDate, offset: offset)
             let prev = RhythmDay.week(containing: todayDate, offset: offset - 1)
             let title = "\(RankDay.label(current.first ?? activity.today))–\(RankDay.label(current.last ?? activity.today))"
             return (title, current, prev)
-        } else {
-            let cal = RankDay.calendar
+        case .month:
             let anchor = cal.date(byAdding: .month, value: offset, to: todayDate) ?? todayDate
             let prevAnchor = cal.date(byAdding: .month, value: offset - 1, to: todayDate) ?? todayDate
             let current = monthKeys(for: anchor)
@@ -972,6 +1015,11 @@ struct PersonalReportView: View {
             let comps = cal.dateComponents([.year, .month], from: anchor)
             let title = "\(comps.year ?? 2026)年\(comps.month ?? 1)月"
             return (title, current, prev)
+        case .year:
+            let currentYear = cal.component(.year, from: todayDate) + offset
+            let current = yearKeys(for: currentYear)
+            let prev = yearKeys(for: currentYear - 1)
+            return ("\(currentYear)年", current, prev)
         }
     }
 
@@ -981,6 +1029,15 @@ struct PersonalReportView: View {
               let first = cal.date(from: cal.dateComponents([.year, .month], from: date)) else { return [] }
         return range.compactMap { day -> String? in
             cal.date(byAdding: .day, value: day - 1, to: first).map { RankDay.key($0) }
+        }
+    }
+
+    private func yearKeys(for year: Int) -> [String] {
+        let cal = RankDay.calendar
+        guard let first = cal.date(from: DateComponents(year: year, month: 1, day: 1)),
+              let dayRange = cal.range(of: .day, in: .year, for: first) else { return [] }
+        return dayRange.compactMap { dayIndex -> String? in
+            cal.date(byAdding: .day, value: dayIndex - 1, to: first).map { RankDay.key($0) }
         }
     }
 
@@ -999,21 +1056,37 @@ struct PersonalReportView: View {
         let keySet = Set(records.map(\.0))
         let newlyUnlocked = activity.unlockedShortcuts.filter { keySet.contains($0.value) }.compactMap { ShortcutCatalog.lookup($0.key) }
 
-        let pressesByDay = Dictionary(records.map { ($0.0, $0.1.presses) }, uniquingKeysWith: +)
-        let weekdaySymbols = ["日", "一", "二", "三", "四", "五", "六"]
-        let dailyEntries: [SummaryData.DailyEntry] = rangeKeys.map { day in
-            let label: String
-            if let date = RankDay.date(day) {
-                if period == .week {
-                    let wd = RankDay.calendar.component(.weekday, from: date)
-                    label = weekdaySymbols[(wd - 1 + 7) % 7]
-                } else {
-                    label = "\(RankDay.calendar.component(.day, from: date))"
+        let dailyEntries: [SummaryData.DailyEntry]
+        if period == .year {
+            var monthly = Array(repeating: 0, count: 12)
+            let yearPrefix = rangeKeys.first.map { String($0.prefix(4)) } ?? String(activity.today.prefix(4))
+            for (day, rec) in records {
+                if let month = Int(day.dropFirst(5).prefix(2)), (1...12).contains(month) {
+                    monthly[month - 1] += rec.presses
                 }
-            } else {
-                label = String(day.suffix(2))
             }
-            return SummaryData.DailyEntry(day: day, label: label, presses: pressesByDay[day] ?? 0)
+            dailyEntries = (1...12).map { m in
+                SummaryData.DailyEntry(day: String(format: "%@-%02d-01", yearPrefix, m),
+                                       label: "\(m)月",
+                                       presses: monthly[m - 1])
+            }
+        } else {
+            let pressesByDay = Dictionary(records.map { ($0.0, $0.1.presses) }, uniquingKeysWith: +)
+            let weekdaySymbols = ["日", "一", "二", "三", "四", "五", "六"]
+            dailyEntries = rangeKeys.map { day in
+                let label: String
+                if let date = RankDay.date(day) {
+                    if period == .week {
+                        let wd = RankDay.calendar.component(.weekday, from: date)
+                        label = weekdaySymbols[(wd - 1 + 7) % 7]
+                    } else {
+                        label = "\(RankDay.calendar.component(.day, from: date))"
+                    }
+                } else {
+                    label = String(day.suffix(2))
+                }
+                return SummaryData.DailyEntry(day: day, label: label, presses: pressesByDay[day] ?? 0)
+            }
         }
 
         return SummaryData(
@@ -1040,13 +1113,13 @@ struct PersonalReportView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 150)
+                .frame(width: 220)
                 .onChange(of: period) { _ in offset = 0; feedback = "" }
 
                 HStack(spacing: 6) {
                     Button { offset -= 1; feedback = "" } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel("上一期")
-                    Text(range.title).font(.headline.monospacedDigit()).frame(minWidth: 130)
+                    Text(range.title).font(.headline.monospacedDigit()).frame(minWidth: 110)
                     Button { offset += 1; feedback = "" } label: { Image(systemName: "chevron.right") }
                         .disabled(offset >= 0)
                         .accessibilityLabel("下一期")
@@ -1054,7 +1127,8 @@ struct PersonalReportView: View {
 
                 Spacer()
 
-                Toggle("长图包含生物钟", isOn: $includeClock).toggleStyle(.checkbox)
+                Toggle("长图附生物钟", isOn: $includeClock).toggleStyle(.checkbox)
+                Toggle("长图附具体日期", isOn: $includePeakDates).toggleStyle(.checkbox)
                 if !feedback.isEmpty {
                     Text(feedback).font(.caption).foregroundStyle(.secondary)
                 }
@@ -1144,6 +1218,20 @@ struct PersonalReportView: View {
                 .padding(14)
                 .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+
+                if period == .year {
+                    ContributionCalendarView(
+                        days: activity.days,
+                        today: activity.today,
+                        estimatedMetersPerPoint: activity.estimatedMetersPerPoint,
+                        selectedDay: .constant(activity.today),
+                        weeksCount: 52,
+                        theme: theme
+                    )
+                    .padding(14)
+                    .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+                }
             }
             .frame(maxWidth: .infinity)
 
@@ -1158,6 +1246,9 @@ struct PersonalReportView: View {
                     }
                     if let weight = summary.fun.fingerWeightText {
                         highlightRow("累计按压做功", value: weight, icon: "hand.tap.fill", color: theme.primary)
+                    }
+                    if let scroll = summary.fun.scrollHeightText {
+                        highlightRow("滚轮累计换算", value: scroll, icon: "arrow.up.and.down", color: theme.secondary)
                     }
                     if let backspace = summary.fun.backspaceSummary {
                         highlightRow("反悔指数", value: backspace, icon: "arrow.uturn.backward.circle.fill", color: theme.highlight)
@@ -1215,10 +1306,10 @@ struct PersonalReportView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Label("本期每日趋势", systemImage: "chart.bar.fill").font(.headline)
+                Label(period == .year ? "年度月度趋势" : "本期每日趋势", systemImage: "chart.bar.fill").font(.headline)
                 Spacer()
                 if let peak = peakEntry {
-                    Text("峰值 \(RankDay.label(peak.day))")
+                    Text(period == .year ? "峰值 \(peak.label)" : "峰值 \(RankDay.label(peak.day))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(theme.primary)
                 }
@@ -1257,8 +1348,8 @@ struct PersonalReportView: View {
                     }
                     .frame(height: 60, alignment: .bottom)
 
-                    if period == .week {
-                        HStack(spacing: 8) {
+                    if period == .week || period == .year {
+                        HStack(spacing: period == .week ? 8 : 3) {
                             ForEach(entries) { entry in
                                 let emphasized = entry.day == peakEntry?.day || entry.day == activity.today
                                 Text(entry.label)
@@ -1419,6 +1510,9 @@ struct PersonalReportView: View {
             if let weight = summary.fun.fingerWeightText {
                 Label(weight, systemImage: "hand.tap").font(.caption).foregroundStyle(.secondary)
             }
+            if let scroll = summary.fun.scrollHeightText {
+                Label(scroll, systemImage: "arrow.up.and.down").font(.caption).foregroundStyle(.secondary)
+            }
 
             if includeClock {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1448,10 +1542,10 @@ struct PersonalReportView: View {
             .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
 
             VStack(alignment: .leading, spacing: 5) {
-                if let busiest = summary.busiest {
+                if includePeakDates, let busiest = summary.busiest {
                     Text("最拼的一天：\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 次按键")
                 }
-                if let lightest = summary.lightest, lightest.0 != summary.busiest?.0 {
+                if includePeakDates, let lightest = summary.lightest, lightest.0 != summary.busiest?.0 {
                     Text("最轻松的一天：\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 次按键")
                 }
                 if let backspace = summary.fun.backspaceSummary { Text(backspace) }
