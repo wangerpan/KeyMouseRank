@@ -5,7 +5,9 @@
 - **macOS**：打开 `KeyMouseRank.xcodeproj`，选中 `KeyMouseRank` 和「My Mac」运行应用（或在系统桌面添加「键鼠趣味榜」小号/中号小组件）。开启统计需要在 macOS「隐私与安全性 → 输入监控」中授权；若系统提示重开，退出应用后重新运行。
 - **Windows**：位于 `Windows/`，使用无焦点全局 Win32 Raw Input 只读监听键盘、鼠标点击、移动与滚轮，托盘常驻运行，支持开机自启。前端构建：`cd Windows && npm run build`；Rust 单元测试：`cd Windows/src-tauri && cargo test`。
 
-## 好友榜联调
+## 好友榜部署与联调
+
+从安装 Python、连接 macOS / Windows 客户端到局域网 HTTPS、Docker、备份和恢复，见 [好友榜 V1.2 本地部署指南](docs/v1.2.0/local_deployment_guide.md)。
 
 在项目目录运行 `python3 Server/server.py`（单元测试：`python3 -m unittest discover -s Server -v`），在 macOS 或 Windows 客户端的好友榜或设置中填入 `http://127.0.0.1:8765`。服务默认仅监听本机回环地址，数据库为当前目录下的 `leaderboard.sqlite3`。本机模式提供邀请码、同步、平台标识与轻点赞联调入口；浏览器访问 `/join/<invite>` 会按 User-Agent 展示对应桌面端入口。个人统计和分享不依赖服务。
 
