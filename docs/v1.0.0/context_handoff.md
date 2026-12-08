@@ -1,3 +1,5 @@
+> **历史归档文档（v1.0.0）** · 返回项目主页：[简体中文 README](../../README.md) · [English README](../../README.en.md)
+
 # KeyMouseRank（键鼠趣味榜）项目上下文交接（v1.0.0）
 
 > 本文档整理自开发与设计重构对话，便于在新会话或跨项目环境中直接引用完整背景、已完成改动、高保真设计稿与后续优化清单。
@@ -21,7 +23,7 @@
 - **改动后必核对项**：授权与暂停、北京时间零点切日、离线重试去重、非组员访问隔离、分享卡可选字段；真实全局输入需由测试者授予系统「输入监控」权限后验证。
 
 ## 3. Git 与 GitHub 仓库现状
-- **本地目录**：`/Users/wangerpan/Desktop/wep/OPC/KeyMouseRank`
+- **仓库根目录**：开源仓库根目录（`KeyMouseRank/`）
 - **GitHub 私有仓库**：`https://github.com/wangerpan/KeyMouseRank`（`origin` 已绑定，私有可见性 `isPrivate: true`）
 - **分支状态**：
   - `main`：GitHub 默认分支，追踪 `origin/main`（初始提交 `8bada56`）。

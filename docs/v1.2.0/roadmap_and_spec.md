@@ -1,9 +1,11 @@
+[简体中文](roadmap_and_spec.md) · [English](roadmap_and_spec.en.md)
+
 # 键鼠趣味榜（KeyMouseRank）v1.2.0 → v1.2.1 跨平台与功能演进规范
 
-> 本文档在 [v1.1.0 需求清单](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.1.0/requirements_backlog.md) 与 [v1.1.0 好友榜架构](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.1.0/friends_architecture.md) 基础上制定，定义 **v1.2.0（主版本）** 与 **v1.2.1（跟进迭代）** 的统一数据口径、端云协议、Windows 客户端技术架构以及隐私边界。
+> 本文档在 [v1.1.0 需求清单](../v1.1.0/requirements_backlog.md) 与 [v1.1.0 好友榜架构](../v1.1.0/friends_architecture.md) 基础上制定，定义 **v1.2.0（主版本）** 与 **v1.2.1（跟进迭代）** 的统一数据口径、端云协议、Windows 客户端技术架构以及隐私边界。
 
 > [!IMPORTANT]
-> **隐私与架构红线（对齐 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)）**
+> **隐私与架构红线（对齐 [AGENTS.md](../../AGENTS.md)）**
 > - **系统与架构**：macOS 最低部署版本维持 `macOS 13.0`（AppKit 管理菜单栏与窗口、SwiftUI 绘制页面）；Windows 端采用独立 `Windows/` 目录（Tauri 2 + Rust 原生后台 + React/TypeScript UI）。
 > - **零隐私越界**：跨应用键盘/鼠标/滚轮输入只在内存即时聚合为标量汇总，**严禁落盘或上传原始按键序列、逐次时间戳、前台应用信息与坐标轨迹**。
 > - **北京时间零点**：切日、自然周（周一至周日）、年度统计与服务端挑战结算严格按 `Asia/Shanghai`（UTC+8）执行。
@@ -15,7 +17,7 @@
 ## 1. 版本节奏与交付范围
 
 ### v1.2.0（主版本）
-1. **跨端服务端升级（[Server/server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py)）**
+1. **跨端服务端升级（[Server/server.py](../../Server/server.py)）**
    - 可选设备平台徽标（`PUT /v1/membership/platform`）与好友榜轻点赞（`POST/DELETE /v1/kudos`）。
    - `GET /join/<invite>` 落地页支持根据 `User-Agent` 识别 Windows / macOS 并展示双端安装引导。
    - `GET /health` 版本升级至 `1.2`，`capabilities` 增加 `"platform_badge"`、`"kudos"`。
@@ -63,7 +65,7 @@
   ```
 
 ### 2.3 Win32 `VK_*` → 统一键名映射
-为保证跨平台加入同一小组的「键帽收集」和「默契键」完全一致，Windows 端必须把 `VK_*` 映射为与 [Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift#L773-L798) 完全一致的中文键名：
+为保证跨平台加入同一小组的「键帽收集」和「默契键」完全一致，Windows 端必须把 `VK_*` 映射为与 [Activity.swift](../../App/Activity.swift) 完全一致的中文键名：
 
 | 按键类别 | Win32 `VK_*` | 统一键名 | 归入 `nonPrimaryNames` |
 | :--- | :--- | :--- | :--- |

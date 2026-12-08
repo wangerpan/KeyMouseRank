@@ -1,3 +1,5 @@
+[简体中文](local_deployment_guide.md) · [English](local_deployment_guide.en.md)
+
 # 好友榜服务本地部署指南（V1.2）
 
 使用 KeyMouseRank 源码中的 [`Server/server.py`](../../Server/server.py)，可以在自己的 Mac、Windows 或 Linux 电脑上运行好友榜服务。服务使用 Python 标准库和内置 SQLite，安装好 Python 即可启动。

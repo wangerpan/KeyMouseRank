@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-tests:
+    name: Leaderboard Server Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Python server unit tests
+        run: python3 -m unittest discover -s Server -v
+
+  macos-tests:
+    name: macOS Build & Unit Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Xcode unit tests
+        run: xcodebuild -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destination 'platform=macOS' test
+
+  windows-checks:
+    name: Windows Frontend & Rust Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: Windows/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies & build
+        working-directory: Windows
+        run: |
+          npm ci
+          npm run build
+      - name: Run Rust unit tests
+        working-directory: Windows/src-tauri
+        run: cargo test --verbose
+
+  docs-sanity:
+    name: Documentation Path & Link Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify no local machine paths and valid relative Markdown links
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path('.').resolve()
+          local_uri = 'file://' + '/Users/'
+          errors = []
+          link_re = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
+
+          for path in sorted(root.rglob('*.md')):
+              if '.git' in path.parts or 'node_modules' in path.parts:
+                  continue
+              text = path.read_text(encoding='utf-8')
+              if local_uri in text:
+                  errors.append(f'{path}: contains hardcoded local file URI')
+              for match in link_re.finditer(text):
+                  target = match.group(1).strip().split()[0]
+                  if target.startswith(('http://', 'https://', 'mailto:', '#')):
+                      continue
+                  clean = target.split('#', 1)[0]
+                  if not clean:
+                      continue
+                  resolved = (path.parent / clean).resolve()
+                  if not resolved.exists():
+                      errors.append(f'{path}: broken relative link -> {target}')
+
+          if errors:
+              for err in errors:
+                  print(err, file=sys.stderr)
+              sys.exit(1)
+          print('All Markdown links and path checks passed.')
+          PY

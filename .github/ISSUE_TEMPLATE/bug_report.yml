@@ -1,0 +1,40 @@
+name: "Bug Report / 问题反馈"
+description: "报告 macOS、Windows 客户端或好友榜服务端缺陷 / Report a bug in macOS, Windows, or Server"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交反馈！如涉及隐私安全或认证越权漏洞，请勿提交公开 Issue，请改用 [Security Advisories](https://github.com/wangerpan/KeyMouseRank/security/advisories/new) 私密报告。
+        Thank you for reporting! For security or privacy vulnerabilities, please report privately via Security Advisories instead of opening a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: "涉及平台 / Component"
+      options:
+        - "macOS 客户端 / macOS Client"
+        - "Windows 客户端 / Windows Client"
+        - "自建好友榜服务端 / Leaderboard Server (Server/server.py)"
+        - "文档或其他 / Documentation or Other"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "版本号与系统版本 / App & OS Version"
+      placeholder: "e.g. v1.2.1 · macOS 15.2 / Windows 11 24H2 / Python 3.12"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: "问题描述与复现步骤 / Description & Reproduction Steps"
+      description: "请描述预期行为、实际现象以及复现步骤（如涉及输入监控授权、北京零点切日、局域网反代或备份导入请一并说明）。"
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "日志或报错信息 / Logs or Screenshots (Optional)"
+      description: "注意：上传日志或截图前请打码个人恢复口令（KMR-REC-...）及小组邀请码。"

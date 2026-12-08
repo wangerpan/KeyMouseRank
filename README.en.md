@@ -1,0 +1,117 @@
+<div align="center">
+
+# KeyMouseRank
+
+**Privacy-first, cross-platform keyboard & mouse insights and friends leaderboard (macOS + Windows + Self-hosted Server)**
+
+[简体中文](README.md) · [English](README.en.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.2.0/roadmap_and_spec.en.md)
+[![Version](https://img.shields.io/badge/Release-v1.2.1-success)](CHANGELOG.en.md)
+[![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
+
+</div>
+
+---
+
+**KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
+
+## Key Features
+
+- **Local-First & Strict Privacy Guarantees**
+  - Cross-application input events are counted in memory in real time. **Raw keystroke sequences, per-event timestamps, foreground application details, and cursor coordinate trails are never persisted to disk or uploaded.**
+  - macOS uses `CGEvent.tapCreate(..., options: .listenOnly)` and automatically drops keyboard events while `IsSecureEventInputEnabled()` is active (e.g. password fields). Windows uses Raw Input (`RIDEV_INPUTSINK`) and automatically pauses collection on lock/sleep session events.
+- **Playful Daily Insights & Annual Report**
+  - Today live dashboard, history heatmaps & streaks, real-world physical conversions (running-track laps & key press force), 15-minute rhythm peaks, shortcut atlas, keycap collection, annual reports, and themed share cards.
+  - **macOS Desktop Widgets** (WidgetKit Small & Medium) showing daily totals, streak, and friends rank summaries.
+- **Cross-Platform Friends Leaderboard & Group Challenges**
+  - Supports multiple groups, 8-character invite codes (with `/join/<CODE>` web landing page), nickname updates, owner transfer, and **single-use 7-day recovery codes (`KMR-REC-...`)** for cross-device migration.
+  - Supports opt-in cross-platform device badges (`macOS` / `Windows`), daily friend kudos, and automatic 10-second foreground polling while viewing the Friends tab.
+  - By default, only the calendar day, daily keystroke count, and logical cursor distance are synced. Challenge stats and platform badges require explicit opt-in, and disabling sharing immediately withdraws the member's server records.
+- **Personal Backup v2 (Multi-Device Additive Merge)**
+  - Export and import personal JSON backups with additive merge or full replacement modes, safely merging personal stats across multiple devices.
+- **Zero-Dependency Backend (Self-Hostable)**
+  - Ships with a ready-to-use default endpoint and a pure Python Standard Library + SQLite WAL server ([`Server/server.py`](Server/server.py)) that runs with one command or behind Caddy / Docker.
+
+## Data & Privacy Methodology
+
+- **Days align to Beijing Time (`Asia/Shanghai`, UTC+8)** so rankings and streaks remain consistent across time zones.
+- **Cursor Distance**: Only total daily travel distance is accumulated; scroll wheels and middle clicks are tracked separately without polluting cursor distance.
+- **Credential & Transport Security**:
+  - Group tokens are stored in the OS credential store (macOS Keychain / Windows Credential Manager).
+  - Remote friends endpoints enforce HTTPS (plain HTTP is allowed only for loopback `127.0.0.1` / `localhost`), and all clients explicitly disable HTTP redirects.
+
+## Repository Structure
+
+| Path | Description |
+| --- | --- |
+| [`App/`](App) | macOS client source (AppKit menu bar & window management, SwiftUI views, input listener & sync) |
+| [`Widget/`](Widget) | macOS WidgetKit extension |
+| [`Tests/`](Tests) | macOS unit tests (`KeyMouseRankTests`) |
+| [`Windows/`](Windows) | Windows client source (`src-tauri/` Rust backend & Raw Input monitor, `src/` React + TypeScript UI) |
+| [`Server/`](Server) | Pure Python stdlib leaderboard server, `Dockerfile`, `docker-compose.yml`, `Caddyfile.example`, and unit tests |
+| [`scripts/`](scripts) | Universal macOS (`arm64 + x86_64`) build, signing, and notarization packaging script |
+| [`docs/`](docs) | Version specifications, deployment guides, and historical design archives |
+
+## Build & Run Locally
+
+### 1. macOS Client (Xcode / macOS 13+)
+
+```bash
+# Build the app
+xcodebuild -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destination 'platform=macOS' build
+
+# Run macOS unit tests
+xcodebuild -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destination 'platform=macOS' test
+```
+
+> [!NOTE]
+> To monitor real global input on macOS, grant Input Monitoring permission under **System Settings → Privacy & Security → Input Monitoring**. Use [`scripts/package_release.sh`](scripts/package_release.sh) to build a universal `.zip` and `.dmg`.
+
+### 2. Windows Client (Tauri 2 + Rust + Node.js)
+
+```bash
+# Type-check and build frontend
+cd Windows
+npm ci
+npm run build
+
+# Run Rust unit tests
+cd src-tauri
+cargo test
+
+# Build NSIS installer on Windows
+cd ..
+npm run tauri build
+```
+
+### 3. Self-Hosted Leaderboard Server (Python 3)
+
+By default, the server binds strictly to loopback (`127.0.0.1:8765`) with zero third-party dependencies:
+
+```bash
+# Start local server (default 127.0.0.1:8765)
+python3 Server/server.py --db ./leaderboard.sqlite3
+
+# Run server test suite
+python3 -m unittest discover -s Server -v
+```
+
+For multi-device LAN HTTPS (Caddy), Docker deployment, consistent SQLite WAL backups, recovery, and V1.1 → V1.2 upgrades, see:
+
+- **[Local Leaderboard Deployment Guide (V1.2)](docs/v1.2.0/local_deployment_guide.en.md)** ([简体中文](docs/v1.2.0/local_deployment_guide.md))
+
+## Documentation Index
+
+- **Changelog**: [CHANGELOG.en.md](CHANGELOG.en.md) ([简体中文](CHANGELOG.md))
+- **V1.2 Spec & Cross-Platform Alignment**: [docs/v1.2.0/roadmap_and_spec.en.md](docs/v1.2.0/roadmap_and_spec.en.md) ([简体中文](docs/v1.2.0/roadmap_and_spec.md))
+- **V1.2 Local / Docker / Caddy Deployment Guide**: [docs/v1.2.0/local_deployment_guide.en.md](docs/v1.2.0/local_deployment_guide.en.md) ([简体中文](docs/v1.2.0/local_deployment_guide.md))
+- **Contributing Guide**: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) ([简体中文](CONTRIBUTING.md))
+- **Security Policy**: [SECURITY.en.md](SECURITY.en.md) ([简体中文](SECURITY.md))
+- **Code of Conduct**: [CODE_OF_CONDUCT.en.md](CODE_OF_CONDUCT.en.md) ([简体中文](CODE_OF_CONDUCT.md))
+- **Historical Archives**: [`docs/v1.1.0/`](docs/v1.1.0/requirements_backlog.md), [`docs/v1.0.0/`](docs/v1.0.0/requirements_backlog.md)
+
+## License
+
+Released under the **[MIT License](LICENSE)**.

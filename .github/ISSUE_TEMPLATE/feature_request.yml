@@ -1,0 +1,33 @@
+name: "Feature Request / 功能建议"
+description: "提出新功能或跨平台改进建议 / Propose a new feature or cross-platform enhancement"
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提出改进建议！KeyMouseRank 严格遵守「仅本地即时计数汇总，绝不记录或上传原始按键内容、时间戳、应用信息或光标坐标轨迹」的隐私原则。
+        Please keep KeyMouseRank's privacy-first boundary in mind: never log or upload raw keystrokes, timestamps, foreground app metadata, or cursor coordinate trails.
+  - type: dropdown
+    id: scope
+    attributes:
+      label: "建议范围 / Target Scope"
+      multiple: true
+      options:
+        - "macOS 客户端 / macOS Client"
+        - "Windows 客户端 / Windows Client"
+        - "好友榜服务端 / Leaderboard Server"
+        - "文档或工程工具 / Docs & Tooling"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "需求背景与方案设想 / Motivation & Proposed Behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: "隐私与跨端影响说明 / Privacy & Cross-Platform Impact"
+      placeholder: "说明该功能是否需要扩展共享字段、以及关闭共享后如何撤回。 / Describe any new shared fields or cross-platform alignment needs."

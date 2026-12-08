@@ -1,13 +1,15 @@
+> **历史归档文档（v1.1.0）** · 返回项目主页：[简体中文 README](../../README.md) · [English README](../../README.en.md)
+
 # 键鼠趣味榜（KeyMouseRank）v1.1.0 需求规划与优化清单
 
-> 本文档在 [v1.0.0 需求清单](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.0.0/requirements_backlog.md) 与 [v1.0.0 上下文交接](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.0.0/context_handoff.md) 的基础上，结合代码现状审计与跨公网好友榜需求梳理而成。本轮规划按 **P0 → P1 → P2 → P3** 四个阶段编排，确认范围后再进入研发实现。
+> 本文档在 [v1.0.0 需求清单](../../docs/v1.0.0/requirements_backlog.md) 与 [v1.0.0 上下文交接](../../docs/v1.0.0/context_handoff.md) 的基础上，结合代码现状审计与跨公网好友榜需求梳理而成。本轮规划按 **P0 → P1 → P2 → P3** 四个阶段编排，确认范围后再进入研发实现。
 
 > [!IMPORTANT]
-> **隐私与架构红线（全阶段必须遵守，对齐 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)）**
+> **隐私与架构红线（全阶段必须遵守，对齐 [AGENTS.md](../../AGENTS.md)）**
 > - **系统与架构**：最低部署版本为 macOS 13；客户端使用 AppKit 管理菜单栏及窗口，SwiftUI 绘制页面。
-> - **零隐私越界**：本机数据与只读输入监听位于 [Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift)。跨应用输入事件只在内存即时计数，**严禁落盘或上传原始按键序列、逐次时间、前台应用信息与坐标轨迹**。
+> - **零隐私越界**：本机数据与只读输入监听位于 [Activity.swift](../../App/Activity.swift)。跨应用输入事件只在内存即时计数，**严禁落盘或上传原始按键序列、逐次时间、前台应用信息与坐标轨迹**。
 > - **好友榜分级共享与即时撤回**：默认仅同步日期、每日按键总次数与光标总距离；成员单独确认参加挑战后，才累计和同步挑战所需的每日最常用键及次数（含备选常用键）、有效按键总数、光标米数与左右键点击总数。关闭对应共享须立即撤回服务端个人记录。
-> - **联调默认回环**：本地联调服务 [server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) 默认只在回环地址 `127.0.0.1` 启动。
+> - **联调默认回环**：本地联调服务 [server.py](../../Server/server.py) 默认只在回环地址 `127.0.0.1` 启动。
 > - **向后兼容**：所有本地 `activity.json`、`UserDefaults` 与服务端 `leaderboard.sqlite3` 新增字段与表结构须平滑兼容 v1.0.0 已有记录。
 
 ---
@@ -18,17 +20,17 @@
 
 | 阶段 | 主题 | 核心目标 | 涉及范围 |
 | :--- | :--- | :--- | :--- |
-| **P0** | 核心性能、安全隐私加固与已知缺陷修复 | 降低长期后台常驻功耗与内存扩散，补齐安全输入期静默与文件/钥匙串权限，修复状态卡误报与服务端读锁竞争 | [Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift)、[Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift)、[KeyMouseRank.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/KeyMouseRank.swift)、[server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) |
-| **P1** | 好友榜跨公网架构（方案 A）与功能完善 | 打破局域网/自建门槛，采用「官方公网默认 + 私有自建」架构；优先完善端云功能与协议，国内云轻量主机部署后置 | [Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift)、[FriendsView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/FriendsView.swift)、[GroupChallenges.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/GroupChallenges.swift)、[server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py)（详见 [friends_architecture.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.1.0/friends_architecture.md)） |
-| **P2** | 高频体验打磨与个人数据自主 | 增强菜单栏日常可达性，补齐个人汇总备份导出/导入与全尺寸键盘展示细节 | [KeyMouseRank.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/KeyMouseRank.swift)、[FunInsights.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/FunInsights.swift)、[HistoryView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/HistoryView.swift) |
-| **P3** | 工程质量与发布分发体系 | 为 `AGENTS.md` 核心边界补齐端云自动化测试；规范签名/公证与轻量更新检查 | `KeyMouseRankTests`、`Server/test_server.py`、[package_release.sh](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/scripts/package_release.sh) |
+| **P0** | 核心性能、安全隐私加固与已知缺陷修复 | 降低长期后台常驻功耗与内存扩散，补齐安全输入期静默与文件/钥匙串权限，修复状态卡误报与服务端读锁竞争 | [Activity.swift](../../App/Activity.swift)、[Friends.swift](../../App/Friends.swift)、[KeyMouseRank.swift](../../App/KeyMouseRank.swift)、[server.py](../../Server/server.py) |
+| **P1** | 好友榜跨公网架构（方案 A）与功能完善 | 打破局域网/自建门槛，采用「官方公网默认 + 私有自建」架构；优先完善端云功能与协议，国内云轻量主机部署后置 | [Friends.swift](../../App/Friends.swift)、[FriendsView.swift](../../App/FriendsView.swift)、[GroupChallenges.swift](../../App/GroupChallenges.swift)、[server.py](../../Server/server.py)（详见 [friends_architecture.md](../../docs/v1.1.0/friends_architecture.md)） |
+| **P2** | 高频体验打磨与个人数据自主 | 增强菜单栏日常可达性，补齐个人汇总备份导出/导入与全尺寸键盘展示细节 | [KeyMouseRank.swift](../../App/KeyMouseRank.swift)、[FunInsights.swift](../../App/FunInsights.swift)、[HistoryView.swift](../../App/HistoryView.swift) |
+| **P3** | 工程质量与发布分发体系 | 为 `AGENTS.md` 核心边界补齐端云自动化测试；规范签名/公证与轻量更新检查 | `KeyMouseRankTests`、`Server/test_server.py`、[package_release.sh](../../scripts/package_release.sh) |
 
 ---
 
 ## P0：核心性能、安全隐私加固与已知缺陷修复（必做）
 
 ### P0-1：高频输入采集、渲染与落盘性能优化
-- **现状问题**（见 [Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift)）：
+- **现状问题**（见 [Activity.swift](../../App/Activity.swift)）：
   1. 高刷鼠标 `.mouseMoved` 在主线程 RunLoop 逐帧回调 `receive()`，且 `RankDay.calendar` 为计算属性，每次调用 `RankDay.key()` / `record()` 都重复构造 `Calendar` 实例。
   2. `ActivityStore.publish()` 每秒全量比较与广播 `@Published var days: [String: DailyActivity]`，输入活跃期会驱动整个主窗口及侧栏全量 SwiftUI diff 与连胜/标签重算。
   3. `ActivityStore.save()` 每 5 秒在主线程同步 `JSONEncoder().encode(data)` 并全量覆盖 `activity.json`；随着使用年限增长（1～3 年以上），主线程写盘停顿会逐步放大。
@@ -43,22 +45,22 @@
 - **现状问题**：
   1. 密码框等系统安全输入期，应用依赖系统层拦截，未在应用层显式静默；
   2. `activity.json` 创建所在目录为 `0o700`，但原子写盘后文件本身未显式收紧为 `0o600`；
-  3. [Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift#L582-L586) `storeToken(_:for:)` 直接调用 `SecItemAdd`，未先清理同账号残留项且未指定访问控制属性。
+  3. [Friends.swift](../../App/Friends.swift#L582-L586) `storeToken(_:for:)` 直接调用 `SecItemAdd`，未先清理同账号残留项且未指定访问控制属性。
 - **加固规格**：
-  1. **安全输入期显式静默**：在 [Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift#L726-L752) `InputListener.receive` 入口检测 `IsSecureEventInputEnabled()`，返回 `true` 时立即静默丢弃（仅允许处理 `tapDisabledByTimeout` 等恢复状态，不累计按键与快捷键）。
+  1. **安全输入期显式静默**：在 [Activity.swift](../../App/Activity.swift#L726-L752) `InputListener.receive` 入口检测 `IsSecureEventInputEnabled()`，返回 `true` 时立即静默丢弃（仅允许处理 `tapDisabledByTimeout` 等恢复状态，不累计按键与快捷键）。
   2. **本地文件权限收紧**：`activity.json` 每次写入成功后显式设置 POSIX 权限 `0o600`（仅当前用户可读写）。
   3. **Keychain 存储加固**：`FriendsStore.storeToken` 写入前先 `SecItemDelete` 同 `kSecAttrAccount` 旧凭证防止 `errSecDuplicateItem`，并显式配置 `kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`（仅限当前设备、首次解锁后可读，不随 iCloud 钥匙串误同步至其他设备）。
 - **验收标准**：在系统密码输入框场景下统计计数不增长；`ls -l` 验证 `activity.json` 权限为 `-rw-------`；重复加入/恢复小组不会因 Keychain 残留导致存储失败。
 
 ### P0-3：修复统计状态 `.unavailable` 误报绿点 Bug
-- **现状问题**：[KeyMouseRank.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/KeyMouseRank.swift#L1593-L1630) 中 `TrackingStatusBanner` 将 `.unavailable` 与 `.active` 合并在同一 `case` 中，导致系统事件 Tap 创建失败或暂时不可用时，仍显示绿色圆点、标题「正在统计本机键鼠输入」与「暂停统计」按钮；`MenuBarPopoverView` 同样在 `trackingAction` 中把 `.unavailable` 归为「暂停统计」。
+- **现状问题**：[KeyMouseRank.swift](../../App/KeyMouseRank.swift#L1593-L1630) 中 `TrackingStatusBanner` 将 `.unavailable` 与 `.active` 合并在同一 `case` 中，导致系统事件 Tap 创建失败或暂时不可用时，仍显示绿色圆点、标题「正在统计本机键鼠输入」与「暂停统计」按钮；`MenuBarPopoverView` 同样在 `trackingAction` 中把 `.unavailable` 归为「暂停统计」。
 - **修复规格**：
   1. 将 `.unavailable` 从 `.active` 分支拆出：状态指示色改为橙色/红色警示态，标题明确为「输入监听暂不可用」，说明文引导用户检查系统输入监控授权或点击重试；
   2. 按钮动作支持触发重试重新挂载 `CGEvent` Tap（或重置监听状态），同步修正 `MenuBarPopoverView` 的文案与图标。
 - **验收标准**：模拟或触发 `.unavailable` 状态时，设置页状态卡与 MenuBar Popover 均显示清晰的异常提示与可恢复操作，不再误报绿点运行中。
 
 ### P0-4：服务端 SQLite 并发与锁竞争优化
-- **现状问题**：[server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py#L214-L216) 当前使用默认 journal mode，且 `GET /v1/challenges` 每次请求都执行 `BEGIN IMMEDIATE` 写锁，高并发刷新时容易互相阻塞触发 `503`。
+- **现状问题**：[server.py](../../Server/server.py#L214-L216) 当前使用默认 journal mode，且 `GET /v1/challenges` 每次请求都执行 `BEGIN IMMEDIATE` 写锁，高并发刷新时容易互相阻塞触发 `503`。
 - **优化规格**：
   1. 数据库初始化与连接开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL` 与合理的 `PRAGMA busy_timeout`。
   2. 将 `GET /v1/challenges` 中的纯查询逻辑与按需补写 `awards` / `personal_tier_milestones` 的写入动作解耦：先以只读事务检查，仅在确需写入新奖章或里程碑时再升级/获取写锁并做幂等插入。
@@ -68,7 +70,7 @@
 
 ## P1：好友榜跨公网架构（方案 A）与功能完善
 
-> 详细协议设计、接口定义、数据结构演进与客户端交互流程见专项设计文档：[friends_architecture.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.1.0/friends_architecture.md)。
+> 详细协议设计、接口定义、数据结构演进与客户端交互流程见专项设计文档：[friends_architecture.md](../../docs/v1.1.0/friends_architecture.md)。
 
 - **路线决策**：采用 **方案 A（官方公网默认 + 私有自建）**。推进策略为**先完善好友榜功能与端云协议，官方公网国内云轻量主机（Docker + Python 服务端 + SQLite WAL + Caddy 自动 HTTPS）部署上线放最后一步**，并保持本机回环联调 `http://127.0.0.1:8765` 全程可用。
 - **核心需求清单**：
@@ -77,7 +79,7 @@
   - **P1-3 修改组内昵称**：新增 `PUT /v1/membership/nickname`，允许已入组成员随时修改昵称（1–24 可见字符校验），榜单、个人标识与本周趣榜实时生效。
   - **P1-4 群主身份转让与防误解散**：新增 `POST /v1/group/transfer-owner`，允许群主在小组管理页将群主权限移交至其他组员；群主点击「退出小组」时若组内仍有其他成员，引导选择先转让群主再退出，或显式二次确认解散。
   - **P1-5 轻量化身份恢复（免注册换机迁移）**：不引入手机号/邮箱账号体系，支持生成一次性恢复凭证并在新 Mac 上通过 `POST /v1/membership/recover` 恢复小组身份并自动轮换吊销旧 Token，解决重装/换机掉出小组与丢失群主权限的问题。
-  - **P1-6 多小组支持（正式纳入 v1.1.0）**：将 `FriendsStore` 从单小组 `State?` 升级为多小组 `WorkspaceState`，支持同时加入并快速切换多个小组（如「同事组」「朋友组」）；每组独立保存 Keychain 凭证、独立榜单共享与挑战共享开关，支持在不同小组使用不同昵称；[Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift) 按 `memberID` 隔离各组共享与挑战累计数据，关闭或退出单组时互不影响；分享卡排名与设置页管理按当前活跃小组及各组维度清晰展示，并自动无损迁移 v1.0.0 单组 `friendsState`。
+  - **P1-6 多小组支持（正式纳入 v1.1.0）**：将 `FriendsStore` 从单小组 `State?` 升级为多小组 `WorkspaceState`，支持同时加入并快速切换多个小组（如「同事组」「朋友组」）；每组独立保存 Keychain 凭证、独立榜单共享与挑战共享开关，支持在不同小组使用不同昵称；[Activity.swift](../../App/Activity.swift) 按 `memberID` 隔离各组共享与挑战累计数据，关闭或退出单组时互不影响；分享卡排名与设置页管理按当前活跃小组及各组维度清晰展示，并自动无损迁移 v1.0.0 单组 `friendsState`。
 
 ---
 
@@ -102,8 +104,8 @@
 ### P2-3：全尺寸键盘热力图选项与自定义区间对比
 - **目标**：覆盖外接全尺寸键盘用户，并增强历史页的周期对比能力。
 - **功能规格**：
-  1. 在 [FunInsights.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/FunInsights.swift) 的 `KeyboardHeatmapView` 增加「含小键盘区」布局切换开关（复用 [Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift#L790-L794) 已统计的 `小键盘 0`–`小键盘 9`、`小键盘回车` 等键名）。
-  2. 在 [HistoryView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/HistoryView.swift) 增加对比提示（如最近 7 天 vs 上个 7 天同指标环比变化）。
+  1. 在 [FunInsights.swift](../../App/FunInsights.swift) 的 `KeyboardHeatmapView` 增加「含小键盘区」布局切换开关（复用 [Activity.swift](../../App/Activity.swift#L790-L794) 已统计的 `小键盘 0`–`小键盘 9`、`小键盘回车` 等键名）。
+  2. 在 [HistoryView.swift](../../App/HistoryView.swift) 增加对比提示（如最近 7 天 vs 上个 7 天同指标环比变化）。
 - **验收标准**：切换键盘布局不引起窗口溢出或裁剪；无小键盘使用记录时视觉仍保持自然可读。
 
 ---
@@ -111,16 +113,16 @@
 ## P3：工程质量与发布分发体系
 
 ### P3-1：补齐端云自动化测试套件
-- **现状问题**：当前 `KeyMouseRank.xcodeproj` 仅包含单一 App Target，[Server/server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) 也无自动化测试脚本，每次改动主要依赖人工验证。
+- **现状问题**：当前 `KeyMouseRank.xcodeproj` 仅包含单一 App Target，[Server/server.py](../../Server/server.py) 也无自动化测试脚本，每次改动主要依赖人工验证。
 - **功能规格**：
   1. **服务端测试（`Server/test_server.py`）**：基于标准库 `unittest` 覆盖建组/入组/查组、非组员 401/403 隔离、限流、30 天窗口裁剪、挑战共享二次确认与撤回彻底性、幂等 `max` 合并、键帽替补与阶梯马拉松结算、以及 v1.1.0 新增的改昵称/群主转让/身份恢复/WAL 并发读写。
   2. **客户端单元测试（`KeyMouseRankTests`）**：覆盖 `RankDay` 北京时间切日、`DailyActivity` 编解码向后兼容、`FunMetrics` 边界除零防护、`GroupInvitation.parse` 链接安全校验、`ShareView` 可选字段默认关闭及工作日连胜跨周末/跨年边界。
 - **验收标准**：`python3 -m unittest discover -s Server` 与 `xcodebuild test` 均可稳定通过。
 
 ### P3-2：发布签名、公证支持与轻量更新检查
-- **现状问题**：[package_release.sh](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/scripts/package_release.sh) 目前仅使用 `CODE_SIGN_IDENTITY="-"` 临时签名，新版本覆盖安装时 macOS TCC「输入监控」权限会失效，需要用户重新开关授权。
+- **现状问题**：[package_release.sh](../../scripts/package_release.sh) 目前仅使用 `CODE_SIGN_IDENTITY="-"` 临时签名，新版本覆盖安装时 macOS TCC「输入监控」权限会失效，需要用户重新开关授权。
 - **功能规格**：
-  1. 在 [package_release.sh](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/scripts/package_release.sh) 中增加可选环境变量支持（如 `DEVELOPER_ID_APP` 与 `NOTARY_PROFILE`），有证书时自动执行稳定签名与 `xcrun notarytool` 公证装订，无证书时优雅回退 ad-hoc 打包。
+  1. 在 [package_release.sh](../../scripts/package_release.sh) 中增加可选环境变量支持（如 `DEVELOPER_ID_APP` 与 `NOTARY_PROFILE`），有证书时自动执行稳定签名与 `xcrun notarytool` 公证装订，无证书时优雅回退 ad-hoc 打包。
   2. 在设置页或关于弹窗提供手动「检查更新」按钮（仅请求只读 Release 元数据，无后台静默上传行为），提示新版本发布说明与下载指引。
 
 ---
@@ -131,12 +133,12 @@
 | :--- | :--- | :--- |
 | 本地 `activity.json` | 优化读写与预留按年归档结构；导入/导出基于已有 `ActivityFile` 汇总结构；按 `memberID` 隔离多小组共享/挑战累计（如 `groupShared` / `groupChallenge`） | 所有新增字段采用 `decodeIfPresent` 可选解码，原有单组 `shared` / `challenge` 自动挂接到旧单组 `memberID` 下，100% 兼容 v1.0.0 文件 |
 | 本地 `UserDefaults` | 菜单栏展示偏好、默认/自定义服务模式切换字段、多小组 `WorkspaceState` 配置 | 首次加载时检测旧版单组 `friendsState`，自动无损迁移为单元素多小组 `WorkspaceState` |
-| 服务端 `leaderboard.sqlite3` | 开启 WAL；扩展成员/恢复相关表或列（详见 [friends_architecture.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.1.0/friends_architecture.md)） | 启动时自动 `CREATE TABLE IF NOT EXISTS` 与 `ALTER TABLE` 增量迁移，不破坏现有组与奖章 |
+| 服务端 `leaderboard.sqlite3` | 开启 WAL；扩展成员/恢复相关表或列（详见 [friends_architecture.md](../../docs/v1.1.0/friends_architecture.md)） | 启动时自动 `CREATE TABLE IF NOT EXISTS` 与 `ALTER TABLE` 增量迁移，不破坏现有组与奖章 |
 | REST API `/v1/*` | 保留既有 `/v1/board`、`/v1/scores`、`/v1/challenges` 等全部接口，新增改昵称、转让、恢复及 `/join/<code>` 落地页 | 老版 v1.0.0 客户端连接新服务端继续正常运行，新接口做好版本兼容兜底 |
 
 ---
 
-## 全阶段统一验收清单（对照 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)）
+## 全阶段统一验收清单（对照 [AGENTS.md](../../AGENTS.md)）
 
 1. **构建与测试**：`xcodebuild -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destination 'platform=macOS' build` 零错误通过；服务端与客户端单元测试全绿。
 2. **授权与暂停**：无输入监控权限、暂停统计、休眠、锁屏、会话切换以及**系统安全输入期**均不产生任何新计数；`.unavailable` 状态提示准确不误报。

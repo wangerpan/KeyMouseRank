@@ -1,3 +1,5 @@
+> **历史归档文档（v1.1.0）** · 返回项目主页：[简体中文 README](../../README.md) · [English README](../../README.en.md)
+
 # 键鼠趣味榜（KeyMouseRank）V1.1.0 Sites 部署与运维手册
 
 本方案用一个 ChatGPT Site 承载官方好友榜 API、邀请落地页、安装包下载和版本更新。Worker 提供 HTTPS 接口，D1 保存好友榜数据，R2 保存安装包与备份。macOS 客户端在本地用 Xcode 构建和签名，由 Apple 完成公证，再将成品上传到 Sites。 [原云主机部署手册](deployment_guide.md) · [ChatGPT Sites 官方说明](https://help.openai.com/en/articles/20001339-creating-and-using-chatgpt-sites)

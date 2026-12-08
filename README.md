@@ -1,43 +1,117 @@
-# 键鼠趣味榜
+<div align="center">
 
-跨平台桌面键鼠统计与好友榜应用：包含 **macOS 13+ 客户端与 WidgetKit 小组件**，以及 **Windows 客户端**（`Windows/`，基于 Tauri 2 + Rust Win32 Raw Input + React/TypeScript）。
+# 键鼠趣味榜 (KeyMouseRank)
 
-- **macOS**：打开 `KeyMouseRank.xcodeproj`，选中 `KeyMouseRank` 和「My Mac」运行应用（或在系统桌面添加「键鼠趣味榜」小号/中号小组件）。开启统计需要在 macOS「隐私与安全性 → 输入监控」中授权；若系统提示重开，退出应用后重新运行。
-- **Windows**：位于 `Windows/`，使用无焦点全局 Win32 Raw Input 只读监听键盘、鼠标点击、移动与滚轮，托盘常驻运行，支持开机自启。前端构建：`cd Windows && npm run build`；Rust 单元测试：`cd Windows/src-tauri && cargo test`。
+**跨平台隐私优先的本机键鼠趣味统计与好友排行榜（macOS + Windows + 自建服务）**
 
-## 好友榜部署与联调
+[简体中文](README.md) · [English](README.en.md)
 
-从安装 Python、连接 macOS / Windows 客户端到局域网 HTTPS、Docker、备份和恢复，见 [好友榜 V1.2 本地部署指南](docs/v1.2.0/local_deployment_guide.md)。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.2.0/roadmap_and_spec.md)
+[![Version](https://img.shields.io/badge/Release-v1.2.1-success)](CHANGELOG.md)
+[![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
-在项目目录运行 `python3 Server/server.py`（单元测试：`python3 -m unittest discover -s Server -v`），在 macOS 或 Windows 客户端的好友榜或设置中填入 `http://127.0.0.1:8765`。服务默认仅监听本机回环地址，数据库为当前目录下的 `leaderboard.sqlite3`。本机模式提供邀请码、同步、平台标识与轻点赞联调入口；浏览器访问 `/join/<invite>` 会按 User-Agent 展示对应桌面端入口。个人统计和分享不依赖服务。
+</div>
 
-多台 Mac / Windows 设备使用同一榜单时，应用填写同一个 HTTPS 服务地址。独立服务可置于 HTTPS 反向代理之后，由代理转发到服务所在机器的回环地址。建议同时限制代理的请求体大小与请求速率，避免反向代理缓存榜单，并单独配置数据库持久化和备份。应用对远程地址要求 HTTPS。
+---
 
-## v1.2.0 / v1.2.1 新增特性
+**键鼠趣味榜（KeyMouseRank）** 是一款注重隐私的桌面应用，在 **macOS 13+**（AppKit + SwiftUI + WidgetKit）与 **Windows**（Tauri + Rust + React）上以只读方式实时汇总每天的敲击次数、鼠标移动距离、点击、滚轮与常用键帽分布，并可选择与好友组队参加每日排行榜和每周趣味挑战。
 
-- **双端同榜与口径对齐**：Windows 客户端按 `96 DPI -> 72 pt/inch`（× `0.75`）换算逻辑坐标，并将 Win32 虚拟键映射为与 macOS 一致的键位名称，可加入同一好友小组同榜排行。
-- **鼠标滚轮与中键统计**：双端独立记录鼠标滚轮滚动格数/距离（`MouseScroll`，过滤惯性滚动阶段，离散滚轮按单格 `54 pt` 换算，与光标移动距离分开统计）以及中键点击次数；分享卡默认不展示中键和滚轮，需在保存前主动勾选。
-- **可选平台标识与轻点赞**：好友榜按小组支持独立开关显示 `Mac` / `Win` 平台标（关闭共享会同步撤回）；组内成员可对好友当日表现发送或取消轻点赞（仅同组成员可见，保留近 30 天记录）。
-- **双持党多设备叠加合并**：导出的本地备份（v2）包含设备标识、名称与平台。在设置中以「作为外部设备叠加展示」导入其他设备（如 Windows ↔ macOS）的备份后，今日/历史/年度统计按日叠加显示，且不改写本地原始日历记录、好友榜共享或挑战进度，支持一键移除外部设备。
-- **年度报告与 macOS 桌面小组件**：macOS 个人成长页与 Windows 端新增「年度报告」（52 周日历热力图、年度键盘热力图、月度对比与长图导出，具体高峰日期默认隐私关闭）；macOS 新增 WidgetKit Small/Medium 桌面小组件，通过独立快照文件（权限 `0o600`）按节流策略同步今日统计与本周柱状图。
+## 核心特性
 
-## 数据口径
+- **本机即算、严守隐私红线**
+  - 仅在内存中对跨应用输入事件做实时计数累计，**绝不落盘或上传原始按键序列、逐次时间戳、前台应用信息或鼠标坐标轨迹**。
+  - macOS 使用 `CGEvent.tapCreate(..., options: .listenOnly)`，并在 `IsSecureEventInputEnabled()` 开启（如密码框输入）时自动静默跳过；Windows 使用 Raw Input（`RIDEV_INPUTSINK`）并配合锁屏/睡眠状态监听暂停统计。
+- **丰富的日常洞察与年度报告**
+  - 今日实时面板、历史趋势与活跃热力图、物理趣味换算（操场圈数 / 按键做功）、节律 15 分钟峰值、快捷键图鉴、个人键帽馆、年度总结以及多风格分享卡片。
+  - **macOS 桌面小组件**（WidgetKit Small / Medium）实时展示今日按键、鼠标距离、连续工作日与好友榜摘要。
+- **跨平台好友榜与小组挑战**
+  - 支持多小组并行、8 位邀请码（`/join/<CODE>` 落地页）、小组内昵称修改、群主转让，以及**跨设备 7 天一次性恢复口令（`KMR-REC-...`）**。
+  - 支持可选展示跨平台设备标识（`macOS` / `Windows`）、每日好友点赞互动，以及 10 秒前后台自动刷新。
+  - 默认仅同步日期、当日按键总数与光标逻辑距离；挑战扩展指标、平台标识均需单独开启，关闭共享立即撤回服务端个人记录。
+- **个人备份 v2（多设备安全合并）**
+  - 支持导出 JSON 个人历史备份，在同一份历史数据上进行「仅增量合并」或「覆盖导入」，兼容多设备同时使用时的个人汇总合并。
+- **零外部依赖的好友榜后端（支持自建）**
+  - 内置开箱即用的好友榜端点，同时提供纯 Python 标准库 + SQLite WAL 实现的 [`Server/server.py`](Server/server.py)，可一条命令本地启动或配合 Caddy / Docker 部署到局域网与云服务器。
 
-- 客户端只读接收键盘和光标事件，仅将每日汇总写入应用支持目录。只统计软件运行且授权期间收到的输入。日期统一按北京时间。
-- 本机光标距离按 macOS 提供的显示器尺寸和逻辑坐标换算。旧记录只有累计点数，显示时按当前主屏幕估算。好友榜仍用逻辑点排行，每 72 点折合 0.0254 米显示。
-- 「今日节奏」按北京时间每 15 分钟在本机记录按键总数、光标移动米数和活跃分钟数。「本周节奏」按日历史汇总周累计，也可点选热力图查看小时明细。旧记录仅计入周累计，分享卡中的节奏发现和具体时段均需单独勾选。
-- 左键和右键在按下并松开且期间无拖动时分别累计。点击汇总保存在本机，分享卡中可以单独勾选左右键次数。
-- 快捷键按标准键位及修饰键组合统计。今日面板可展开 Top 5，历史的「快捷键」可看某日全部已使用组合和趣味标签。设置可单独停止快捷键计数。早于本功能的统计不包含组合键明细。
-- 快捷键目录参考 [Apple 快捷键表](https://support.apple.com/zh-cn/102650) 和 [窗口平铺指南](https://support.apple.com/guide/mac-help/mchl9674d0b0/mac)。显示名称表示常见用途，具体行为由当前应用和系统设置决定。系统未交给应用的事件（例如部分硬件键）不计入。
-- 今日和历史页分别展示今日特色与长期习惯。按键或快捷键特色需符合原有占比条件，并比至少 5 个可比历史日的加权中位数高 2 个百分点。样本或覆盖不足时显示具体观察原因。长期习惯参考历史重复出现的模式，工种主题由用户选择。
-- 活跃标签比较累计量，节奏比较按每活跃分钟的按键次数和光标米数。当天只与历史截至相同北京时间的已结束 15 分钟时段比较，每个纳入的时段范围至少有 30 个活跃分钟。
-- 单组快捷键至少占开启快捷键统计期间非修饰键输入的 2%，才会按组内用量判断标签。快捷键多面手要求总占比至少 20%，且除最常用组合外的其他组合至少占 60%。标签原因显示整体占比和快捷键内部占比。
-- 本机历史从现有记录起长期保留每日汇总，默认可看最近 30 天，也可选择「全部」。标签比较只用所选日之前的有效记录，近 30 天权重更高。设置中的「清除本机历史」会一并清除标签参考数据。
-- 快捷键明细和标签仅保存在本机。分享卡默认只显示单键和次数，用户可主动勾选一个或多个已确认的标签、触发原因及最常用快捷键。
-- 好友榜默认同步每日按键总次数和光标总距离，默认按按键总次数降序。确认参加挑战后，额外同步当天最常用的非修饰键及次数、有效按键总数、光标米数和左右键点击总数。从确认后单独累计，重复快照按累计值合并。停止挑战共享会撤回新增的个人统计，关闭榜单共享会一并撤回榜单统计。
-- 键帽收集每周需要 6 种不同的最常用键，按北京时间每天结算。当天至少有 80 次有效按键，最常用键至少 10 次且占比达 8% 才有资格。同周迷你马拉松由至少两位成员累计 1,000 米。完赛的小组奖章按小组、挑战和周次保存，已颁发的奖章保留。
-- 群主可以保存带挑战进度和当前缺口提示的邀请图片，或复制包含小组邀请码及服务地址的邀请链接。受邀者确认入组后可在好友榜选择参加挑战，查看自己能怎样补上接力或键帽进度。
-- 好友榜展示本机已记录的个人接力里程、待结算键帽，以及由当日共享常用键汇总的默契键。每周回顾可查看近期有记录的周次并生成图片，个人里程需单独勾选。
-- 接力同步以服务确认的个人本周里程为准。离线后继续保留本机记录，刷新或定时重试会补传累计快照。个人阶段章在同周计入 1,000 米后颁发，仅本人可见。停止挑战共享会撤回个人统计及阶段章。
-- 今日发现优先展示日结后用键占比显著上升的「用键新面孔」，否则展示当日同期节奏变化。点开可查看数值和参考日期。
-- 组内身份保存在当前 Mac 的钥匙串，换机或重装后需要重新加入，首版无跨设备账号迁移。
+## 数据与隐私口径
+
+- **按北京时间（UTC+8）划分自然日**，避免跨时区切换或午夜节点对榜单产生偏差。
+- **鼠标移动距离**：仅用于单日长度估算，不与按键或屏幕位置关联回放；滚动与中键点击不掺入光标移动距离。
+- **密钥与传输安全**：
+  - 组员身份凭证分别保存在 macOS Keychain 或 Windows 凭据管理器（Credential Manager）中。
+  - 远程好友榜通信强制使用 HTTPS（仅允许 `127.0.0.1` / `localhost` 在本地联调时使用 HTTP），且所有端云客户端均显式禁用 HTTP 重定向。
+
+## 项目结构
+
+| 目录 / 文件 | 说明 |
+| --- | --- |
+| [`App/`](App) | macOS 客户端源码（AppKit 菜单栏与窗口管理、SwiftUI 页面、本地监控与同步） |
+| [`Widget/`](Widget) | macOS WidgetKit 桌面小组件扩展 |
+| [`Tests/`](Tests) | macOS 单元测试（`KeyMouseRankTests`） |
+| [`Windows/`](Windows) | Windows 客户端源码（`src-tauri/` Rust 后端与 Raw Input 监听，`src/` React + TypeScript 前端） |
+| [`Server/`](Server) | 纯 Python 标准库好友榜服务端、Dockerfile、Docker Compose、Caddy 配置示例与服务端单元测试 |
+| [`scripts/`](scripts) | macOS Universal（`arm64 + x86_64`）打包与公证脚本 |
+| [`docs/`](docs) | 版本规范、部署运维指南、架构文档及历史设计归档 |
+
+## 本地构建与运行
+
+### 1. macOS 客户端（Xcode / macOS 13+）
+
+```bash
+# 构建主程序
+xcodebuild -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destination 'platform=macOS' build
+
+# 运行 macOS 单元测试
+xcodebuild -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destination 'platform=macOS' test
+```
+
+> [!NOTE]
+> 首次运行并开启真实全局键鼠统计前，请在 macOS **「系统设置 → 隐私与安全性 → 输入监控」** 中为应用授予权限。打包通用安装包可执行 [`scripts/package_release.sh`](scripts/package_release.sh)。
+
+### 2. Windows 客户端（Tauri 2 + Rust + Node.js）
+
+```bash
+# 前端类型检查与构建
+cd Windows
+npm ci
+npm run build
+
+# 运行 Rust 单元测试
+cd src-tauri
+cargo test
+
+# 在 Windows 主机打包 NSIS 安装包
+cd ..
+npm run tauri build
+```
+
+### 3. 自建好友榜服务端（Python 3）
+
+服务端默认仅在回环地址 `127.0.0.1:8765` 启动，无需额外第三方依赖：
+
+```bash
+# 直接运行测试服务（默认 127.0.0.1:8765）
+python3 Server/server.py --db ./leaderboard.sqlite3
+
+# 运行服务端回归测试
+python3 -m unittest discover -s Server -v
+```
+
+局域网多设备 HTTPS（Caddy）、Docker 容器部署、SQLite 在线快照备份、恢复及 V1.1 → V1.2 升级完整说明，请查看：
+
+- **[好友榜服务本地部署指南（V1.2）](docs/v1.2.0/local_deployment_guide.md)**（[English](docs/v1.2.0/local_deployment_guide.en.md)）
+
+## 文档导航
+
+- **版本变更记录**：[CHANGELOG.md](CHANGELOG.md)（[English](CHANGELOG.en.md)）
+- **V1.2 统一规范与双端架构**：[docs/v1.2.0/roadmap_and_spec.md](docs/v1.2.0/roadmap_and_spec.md)（[English](docs/v1.2.0/roadmap_and_spec.en.md)）
+- **V1.2 本地 / Docker / Caddy 部署指南**：[docs/v1.2.0/local_deployment_guide.md](docs/v1.2.0/local_deployment_guide.md)（[English](docs/v1.2.0/local_deployment_guide.en.md)）
+- **参与贡献指南**：[CONTRIBUTING.md](CONTRIBUTING.md)（[English](CONTRIBUTING.en.md)）
+- **安全政策与隐私边界**：[SECURITY.md](SECURITY.md)（[English](SECURITY.en.md)）
+- **行为准则**：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)（[English](CODE_OF_CONDUCT.en.md)）
+- **历史设计文档归档**：[`docs/v1.1.0/`](docs/v1.1.0/requirements_backlog.md)、[`docs/v1.0.0/`](docs/v1.0.0/requirements_backlog.md)
+
+## 开源协议
+
+本项目基于 **[MIT License](LICENSE)** 开源。

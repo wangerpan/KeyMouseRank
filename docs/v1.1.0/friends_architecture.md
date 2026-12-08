@@ -1,6 +1,8 @@
+> **历史归档文档（v1.1.0）** · 返回项目主页：[简体中文 README](../../README.md) · [English README](../../README.en.md)
+
 # 好友榜（Friends）跨公网架构与功能完善设计方案
 
-> 本文档为 [v1.1.0 需求规划与优化清单](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/docs/v1.1.0/requirements_backlog.md) 的 P1 专项设计文档，针对现有好友榜“仅限本机/局域网联调且组管理薄弱”的痛点，给出基于 **方案 A（官方公网默认 + 私有自建）** 的端云协议升级与产品完善方案。
+> 本文档为 [v1.1.0 需求规划与优化清单](../../docs/v1.1.0/requirements_backlog.md) 的 P1 专项设计文档，针对现有好友榜“仅限本机/局域网联调且组管理薄弱”的痛点，给出基于 **方案 A（官方公网默认 + 私有自建）** 的端云协议升级与产品完善方案。
 >
 > **实施策略**：优先完成客户端体验升级、端云完整协议与服务端公网化加固；官方公网国内云轻量主机（Docker + Python + SQLite WAL + Caddy 自动 HTTPS）部署作为最后上线步骤，不阻塞当前研发与本地联调。
 
@@ -8,20 +10,20 @@
 
 ## 1. 现状问题诊断
 
-基于 [Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift)、[FriendsView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/FriendsView.swift) 与 [server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) 的现状代码审计，当前好友榜存在四类核心障碍：
+基于 [Friends.swift](../../App/Friends.swift)、[FriendsView.swift](../../App/FriendsView.swift) 与 [server.py](../../Server/server.py) 的现状代码审计，当前好友榜存在四类核心障碍：
 
 1. **无默认公网服务，普通用户零可用性**：
    - `FriendsStore.endpoint` 默认为空字符串，新用户点进好友榜首页即面对「好友榜服务地址」输入框，缺乏开箱即用的官方公网服务。
 2. **局域网与自建反代联调门槛高**：
-   - [server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py#L589) 默认仅监听 `127.0.0.1`，客户端 `groupServerURL`（[Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift#L155-L162)）强制除 `127.0.0.1`、`localhost` 外必须使用 `https://`，同一局域网设备直接填写 `http://192.168.x.x:8765` 会被直接拦截；
-   - `GroupInvitation.parse`（[Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift#L142-L152)）限制 `components.port == nil`，导致使用非标准端口的自建 HTTPS 邀请链接无法解析。
+   - [server.py](../../Server/server.py#L589) 默认仅监听 `127.0.0.1`，客户端 `groupServerURL`（[Friends.swift](../../App/Friends.swift#L155-L162)）强制除 `127.0.0.1`、`localhost` 外必须使用 `https://`，同一局域网设备直接填写 `http://192.168.x.x:8765` 会被直接拦截；
+   - `GroupInvitation.parse`（[Friends.swift](../../App/Friends.swift#L142-L152)）限制 `components.port == nil`，导致使用非标准端口的自建 HTTPS 邀请链接无法解析。
 3. **成员生命周期与组管理能力缺失**：
    - **无法改名**：加入小组时填写的 `nickname` 在服务端无修改接口，填错或想改昵称只能退组重建；
-   - **群主退出即解散**：[server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py#L278-L283) 中 `DELETE /v1/membership` 在 `member["owner"]` 为真时直接 `DELETE FROM groups`，没有群主转让机制，极易误毁全组历史奖章；
-   - **换机/重装即失联**：凭证仅存于当前 Mac 钥匙串（[README.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/README.md#L30)），换机或清理系统后既无法找回原组员身份，群主也无法恢复管理权限；
+   - **群主退出即解散**：[server.py](../../Server/server.py#L278-L283) 中 `DELETE /v1/membership` 在 `member["owner"]` 为真时直接 `DELETE FROM groups`，没有群主转让机制，极易误毁全组历史奖章；
+   - **换机/重装即失联**：凭证仅存于当前 Mac 钥匙串（[README.md](../../README.md#L30)），换机或清理系统后既无法找回原组员身份，群主也无法恢复管理权限；
    - **单组限制**：`FriendsStore` 仅维护单个 `State?`，无法同时加入「同事组」与「朋友组」。
 4. **公网并发与运维短板**：
-   - [server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py#L214-L216) 尚未开启 SQLite WAL，且 `GET /v1/challenges` 每次拉取都会请求 `BEGIN IMMEDIATE` 写锁；同时缺少僵尸空组定期清理、HTTPS 邀请落地页与健康诊断体验。
+   - [server.py](../../Server/server.py#L214-L216) 尚未开启 SQLite WAL，且 `GET /v1/challenges` 每次拉取都会请求 `BEGIN IMMEDIATE` 写锁；同时缺少僵尸空组定期清理、HTTPS 邀请落地页与健康诊断体验。
 
 ---
 
@@ -48,7 +50,7 @@ flowchart LR
    - **服务归属透明提示**：在「确认榜单共享」页与好友榜顶部明确标识当前连接为 `官方云端服务` 或 `自定义服务（host）`，让用户清楚汇总数据发往何处。
 2. **完整保留私有自建与本地联调**：
    - 在入组页底部以折叠高级选项暴露「使用自定义 / 私有服务」，并在「设置 → 好友榜」中支持查看当前服务模式、切换地址与运行连接诊断；
-   - 本地开发联调继续严格遵守 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)，`server.py` 默认仅监听 `127.0.0.1:8765`。
+   - 本地开发联调继续严格遵守 [AGENTS.md](../../AGENTS.md)，`server.py` 默认仅监听 `127.0.0.1:8765`。
 3. **官方地址可配置占位**：
    - 在官方域名正式部署上线前，客户端预设 `OfficialConfig.defaultEndpoint`（可为空占位或读取编译配置/构建变量）；当默认地址未配置时自动降级展示「配置服务地址」提示并保留无缝一键启用能力，确保当前开发与联调不受域名是否就绪的阻塞。
 
@@ -57,7 +59,7 @@ flowchart LR
 ## 3. 好友榜功能完善详细规格
 
 ### 3.1 接入体验、端口兼容与连接诊断
-- **客户端（[Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift) & [FriendsView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/FriendsView.swift)）**：
+- **客户端（[Friends.swift](../../App/Friends.swift) & [FriendsView.swift](../../App/FriendsView.swift)）**：
   1. `FriendsStore` 增加服务模式枚举（`ServiceMode: .official | .custom`）；未设置自定义地址且存在内置官方地址时默认使用 `.official`。
   2. **放宽私有自建端口兼容**：修改 `GroupInvitation.parse` 与 `groupServerURL`，允许 `https://` 携带显式端口（如 `https://rank.team.internal:8443`），继续严禁非回环明文 `http://`（除非明确引入只读联调标记，生产默认仍仅允许 `https://` 与 `127.0.0.1`/`localhost`），并保持禁用重定向（`FriendsSessionDelegate` 返回 `nil`）与无 userinfo/fragment 校验。
   3. **连接与延迟诊断**：新增 `testConnection(to: URL) async -> ConnectionDiagnostic` 方法，向目标调用 `GET /health`，展示「服务就绪 / HTTP 状态 / 往返耗时（ms）/ 是否支持 v1.1 能力」。
@@ -111,21 +113,21 @@ flowchart LR
 
 ### 3.6 多小组支持（正式纳入 v1.1.0）
 - **背景与目标**：接入跨公网服务后，用户常需同时加入多个圈子（如「团队同事组」「大学好友组」或「官方群 + 公司私有群」），并在各组间互不干扰地独立使用昵称、榜单共享与挑战统计。
-- **客户端状态结构（[Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift)）**：
+- **客户端状态结构（[Friends.swift](../../App/Friends.swift)）**：
   - 将 `FriendsStore.State`（单对象）升级为 `FriendsStore.WorkspaceState`：
     - `groups: [GroupSession]`：支持同时接入多个小组（跨官方服务或不同自建服务端亦可共存）；
     - `activeGroupID: String?`：记录当前在「好友榜」与「分享卡」中展示的活跃小组（`membership.id`）。
   - 每条 `GroupSession` 独立维护：`membership`、`url`、`sharing`、`challengeSharing`、`pending`（如某组待撤回/待退出不影响其他组同步）、`challengeReceipt`、`cache` 以及该组的运行时 `challenge` / `offline` / `managedMembers` 状态。
-  - Keychain 的 `kSecAttrAccount` 本身已使用 `membership.id`（[Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift#L577-L580)），天然支持多组独立 Token 存储；退出或解散某一组时仅删除该组对应的 Keychain 项。
-- **`ActivityStore` 数据隔离设计（[Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift)）**：
-  - 为严格遵守 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)「各小组独立从确认参加/开启共享后累计，关闭共享立即撤回」红线，将当前单一开关与全局缓存升级为按 `memberID` 隔离：
+  - Keychain 的 `kSecAttrAccount` 本身已使用 `membership.id`（[Friends.swift](../../App/Friends.swift#L577-L580)），天然支持多组独立 Token 存储；退出或解散某一组时仅删除该组对应的 Keychain 项。
+- **`ActivityStore` 数据隔离设计（[Activity.swift](../../App/Activity.swift)）**：
+  - 为严格遵守 [AGENTS.md](../../AGENTS.md)「各小组独立从确认参加/开启共享后累计，关闭共享立即撤回」红线，将当前单一开关与全局缓存升级为按 `memberID` 隔离：
     - 活动状态集合：`activeSharedMemberIDs: Set<String>` 与 `activeChallengeMemberIDs: Set<String>`；
     - 落盘结构：`ActivityFile` 中新增可选字典 `groupShared: [String: [String: SharedScore]]?` 与 `groupChallenge: [String: [String: ChallengeActivity]]?`（外层 Key 为 `memberID`）。
     - **输入记录行为**：单次按键/光标/点击事件触发时，仅向已开启对应权限的 `memberID` 累加计数（不同小组的起点互不污染；光标距离变动跨组仍只保留单份 `lastPoint` 计算段长，避免额外开销）。
     - **独立撤回**：关闭或退出小组 A 时，仅清理 `groupShared[A]` / `groupChallenge[A]` 并通知服务端 A 撤回，小组 B 的累计与排行榜排名完全不受影响。
-- **客户端交互升级（[FriendsView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/FriendsView.swift) & [KeyMouseRank.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/KeyMouseRank.swift)）**：
+- **客户端交互升级（[FriendsView.swift](../../App/FriendsView.swift) & [KeyMouseRank.swift](../../App/KeyMouseRank.swift)）**：
   - **顶部小组切换器**：已加入 ≥ 1 个小组时，在 `FriendsView` 顶部提供小组下拉切换器（展示组名、所属服务类型与人数/状态）及「+ 加入 / 创建新小组」按钮；允许用户在不同小组使用不同的组内昵称。
-  - **邀请链接处理放开**：取消原有「仅未加入任何小组时才能打开邀请链接」的限制（[Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift#L300-L308)）；打开邀请链接时先校验是否已加入同一服务下的目标小组，若已加入则直接切换过去，否则打开入组确认流完成新增入组。
+  - **邀请链接处理放开**：取消原有「仅未加入任何小组时才能打开邀请链接」的限制（[Friends.swift](../../App/Friends.swift#L300-L308)）；打开邀请链接时先校验是否已加入同一服务下的目标小组，若已加入则直接切换过去，否则打开入组确认流完成新增入组。
   - **设置页与分享卡联动**：`SettingsView` 中的「好友榜」卡片按小组列出各自的「共享每日总量」开关、服务端地址、待同步状态与「退出/解散小组…」操作；`ShareView` 与 `MainWorkspaceView` 中的群内昵称和排名默认跟随当前活跃小组（`activeGroupID`）。
 - **无损迁移与向后兼容**：
   - 首次加载时若发现旧版单组 `friendsState`（无 `groups` 数组），自动将其包装为单元素 `[GroupSession]` 并设为 `activeGroupID`；
@@ -135,7 +137,7 @@ flowchart LR
 
 ## 4. 服务端公网化加固与部署预留
 
-### 4.1 协议与数据库加固（在 [Server/server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) 落地）
+### 4.1 协议与数据库加固（在 [Server/server.py](../../Server/server.py) 落地）
 1. **SQLite WAL 与事务分级**：
    - 初始化时执行 `PRAGMA journal_mode=WAL;`、`PRAGMA synchronous=NORMAL;` 与 `PRAGMA busy_timeout=5000;`。
    - **读写分离**：仅在 `POST`/`PUT`/`DELETE` 以及 `GET /v1/challenges` 确实检测到需补发 `awards` / `personal_tier_milestones` 时才开启写事务，常规 `GET /v1/board`、`GET /v1/members`、`GET /v1/challenges`（无新奖章写入时）直接走只读并发快照。
@@ -155,7 +157,7 @@ flowchart LR
   - `Server/Dockerfile`：基于精简 Python 镜像运行 `server.py`（非 root 用户运行，数据目录挂载独立卷）。
   - `Server/Caddyfile.example`：官方域名/私有域名自动 HTTPS 申请与续期、限制请求体 `max_size 32KB`、禁止榜单响应缓存（`Cache-Control: no-store`）、请求速率限制并反代至容器内部回环或内网端口。
   - `Server/docker-compose.yml`：一键编排 `keymouserank-server` + `caddy` + 定时 `sqlite3 .backup` 冷备任务。
-- **注意**：[server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) 默认启动参数仍保留 `--host 127.0.0.1`（仅在 Docker/生产显式配置下监听容器内网端口），确保本地直接运行 `python3 Server/server.py` 依然严格遵守回环安全约定。
+- **注意**：[server.py](../../Server/server.py) 默认启动参数仍保留 `--host 127.0.0.1`（仅在 Docker/生产显式配置下监听容器内网端口），确保本地直接运行 `python3 Server/server.py` 依然严格遵守回环安全约定。
 
 ---
 
@@ -172,7 +174,7 @@ flowchart LR
 | `POST /v1/membership/recovery` | Bearer | 生成一次性身份恢复口令（刷新即作废旧口令） | 新增接口 |
 | `POST /v1/membership/recover` | 无（强限流） | 凭恢复口令换取新 Token 并吊销旧 Token | 新增接口 |
 
-### SQLite 增量迁移（[Server/server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) 启动时自动执行）
+### SQLite 增量迁移（[Server/server.py](../../Server/server.py) 启动时自动执行）
 
 | 表名 | 变更 | 说明 |
 | :--- | :--- | :--- |
@@ -195,7 +197,7 @@ flowchart LR
    - 补齐 `Server/test_server.py` 与 `KeyMouseRankTests`，全面覆盖并发、隔离、转让、恢复、撤回与多小组数据隔离逻辑；
    - 编写 `Dockerfile` / `Caddyfile` / `docker-compose.yml`，配置国内云轻量主机与域名，填入官方默认地址并完成实网全链路联调上线。
 
-### 专项验收清单（对照 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)）
+### 专项验收清单（对照 [AGENTS.md](../../AGENTS.md)）
 1. **默认联调安全**：直接运行 `python3 Server/server.py` 仅监听 `127.0.0.1`；客户端远程地址强制 HTTPS 且禁用重定向。
 2. **非组员隔离与权限边界**：非群主调用 `/v1/group/transfer-owner` 返回 403；跨组目标 ID 无法被转让或踢出；普通成员或外部 Token 无法读取榜单与生成他人恢复口令。
 3. **身份恢复与旧凭证吊销**：恢复成功后旧 Token 立即返回 `401` 并触发旧设备自动清理对应小组会话；同一恢复口令不可二次复用。

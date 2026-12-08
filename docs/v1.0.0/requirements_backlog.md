@@ -1,3 +1,5 @@
+> **历史归档文档（v1.0.0）** · 返回项目主页：[简体中文 README](../../README.md) · [English README](../../README.en.md)
+
 # 键鼠趣味榜（KeyMouseRank）功能迭代需求清单
 
 本文档将「用户趣味性」与「产品运营/留存」两个视角的方案转化为可落地的研发需求清单，按 **P0 → P1 → P2** 三个阶段编排。
@@ -17,7 +19,7 @@
 | :--- | :--- | :--- | :--- |
 | **P0** | 趣味具象化与分享破圈 | 解决“天天晒退格”审美疲劳，放大本地数据趣味性与传播欲 | 纯客户端（无需改服务端） |
 | **P1** | 周期仪式感与效率护城河 | 建立日/周/月回访闭环，融合快捷键成长与护手轻提醒，提升 30 日留存 | 纯客户端（新增视图与轻量本地状态） |
-| **P2** | 好友榜与小组挑战升级 | 修正挑战目标过轻/撞车问题，增强小组每周互动与社交粘性 | 客户端 + [server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) |
+| **P2** | 好友榜与小组挑战升级 | 修正挑战目标过轻/撞车问题，增强小组每周互动与社交粘性 | 客户端 + [server.py](../../Server/server.py) |
 
 ---
 
@@ -36,8 +38,8 @@
      - **左右键点击比**：`左键 : 右键`（当点击总数 ≥ 50 时展示），突出左键劳模或右键高频反差。
      - **今日黑马键**：排除「退格」「空格」及修饰键后的最常用键（或相对历史中位数增幅最大的键），避免每天首推键位雷同。
 - **展示入口**：
-  - [KeyMouseRank.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/KeyMouseRank.swift) 的 `TodayView` 增加可折叠的「今日趣味」摘要条。
-  - [HistoryView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/HistoryView.swift) 的区间概览区展示累计物理换算。
+  - [KeyMouseRank.swift](../../App/KeyMouseRank.swift) 的 `TodayView` 增加可折叠的「今日趣味」摘要条。
+  - [HistoryView.swift](../../App/HistoryView.swift) 的区间概览区展示累计物理换算。
 - **验收标准**：无历史/零点击/零快捷键数据时优雅隐藏对应指标，不出现除零或 `NaN`；数值随实时输入更新无卡顿。
 
 ### P0-2：可视化键盘热力图（键帽磨损图）
@@ -48,13 +50,13 @@
   3. 颜色映射采用对数或分位数阶梯着色（避免退格/空格一枝独秀导致其他键全白），悬停任意键帽显示具体键名、按压次数与占比。
   4. 增加「键帽磨损等级」趣味标签（如单键累计达 1,000 / 5,000 / 10,000 次分别标记为 `初现光泽 / 明显打油 / 彻底包浆`）。
 - **展示入口**：
-  - [HistoryView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/HistoryView.swift) 单日明细与区间概览中新增「键盘热力图」标签页。
-- **验收标准**：键位映射完全对齐 [Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift) 中 `KeyboardKey.names` 与 `modifiers`；暗色与浅色模式下对比度清晰。
+  - [HistoryView.swift](../../App/HistoryView.swift) 单日明细与区间概览中新增「键盘热力图」标签页。
+- **验收标准**：键位映射完全对齐 [Activity.swift](../../App/Activity.swift) 中 `KeyboardKey.names` 与 `modifiers`；暗色与浅色模式下对比度清晰。
 
 ### P0-3：分享卡升级——「收工小票」模式与黑马键选项
 - **目标**：提升分享图颜值与职场共鸣度，打破“天天只晒退格”的单调感。
 - **功能规格**：
-  1. 在 [ShareView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/ShareView.swift) 顶部增加卡片风格切换：**经典海报** / **收工小票** / **键盘热力图**。
+  1. 在 [ShareView.swift](../../App/ShareView.swift) 顶部增加卡片风格切换：**经典海报** / **收工小票** / **键盘热力图**。
   2. **「收工小票」模板**：拟真热敏纸小票排版（锯齿底边、等宽数字、时间戳与编号），默认展示今日按键总数、光标米数（附生活换算），所有隐私/扩展项均**保持手动勾选**：
      - 勾选「黑马键（排除退格与空格）」或「最忙单键」
      - 勾选「退格悔改率」「复制粘贴比」「左右键点击」
@@ -69,13 +71,13 @@
 ### P1-1：活跃贡献日历与「工作日连胜」
 - **目标**：建立类似 GitHub Contribution Graph 的长期资产可视化与正向打卡激励，但不逼迫用户周末加班。
 - **功能规格**：
-  1. 在 [HistoryView.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/HistoryView.swift) 顶部增加**近 16 周 / 全年活跃色块图**（按按键数或活跃分钟分 5 档着色），点击任意方块直接跳转至该日明细。
+  1. 在 [HistoryView.swift](../../App/HistoryView.swift) 顶部增加**近 16 周 / 全年活跃色块图**（按按键数或活跃分钟分 5 档着色），点击任意方块直接跳转至该日明细。
   2. **工作日连胜（Workday Streak）**：统计连续达标天数（当日活跃分钟 ≥ 30 或按键 ≥ 500），**周六、周日自动豁免不中断连胜**（周末有记录则额外加分显示「周末加练」小标）。
   3. 展示历史最高纪录卡片（单日最高按键、单日最远光标、最长工作日连胜）。
 - **验收标准**：按北京时间准确判定星期与跨日；跨年日期渲染正确。
 
 ### P1-2：快捷键图鉴与「首次点亮」效率教练
-- **目标**：复用 [ShortcutCatalog.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/ShortcutCatalog.swift) 中收录的 Apple 官方快捷键，把娱乐应用升级为“效率成长工具”。
+- **目标**：复用 [ShortcutCatalog.swift](../../App/ShortcutCatalog.swift) 中收录的 Apple 官方快捷键，把娱乐应用升级为“效率成长工具”。
 - **功能规格**：
   1. **快捷键图鉴页**：按分类（通用、访达与系统、文本编辑、辅助功能、窗口平铺）展示全部已收录快捷键，已触发过的呈点亮状态（显示历史累计次数），未触发的呈灰态锁定。
   2. 顶部展示**探索进度条**（如 `已解锁 14 / 170`）。
@@ -107,7 +109,7 @@
 ### P1-5：轻量护手与作息提醒（默认关闭）
 - **目标**：用健康关怀增强工具黏性与防卸载护城河。
 - **功能规格**：
-  1. 在 [KeyMouseRank.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/KeyMouseRank.swift) 的 `SettingsView` 新增「健康提醒」分组（默认全部关闭）：
+  1. 在 [KeyMouseRank.swift](../../App/KeyMouseRank.swift) 的 `SettingsView` 新增「健康提醒」分组（默认全部关闭）：
      - **连续高强度提醒**：连续 `N` 分钟（可选 45 / 60 / 90 分钟）每个 15 分钟槽位均高活跃时，触发一次温和的菜单栏图标微提示或系统通知（「连续输入满 60 分钟，建议起身活动手腕」）。
      - **晚间收工提醒**：开启后若在北京时间指定时刻（如 `21:30` / `22:30`）后仍有持续输入，触发一次「夜深了，记得早点收工」提示（每晚最多提醒一次）。
   2. 暂停统计、锁屏或系统休眠后自动重置连续计时，不误报。
@@ -120,10 +122,10 @@
 ### P2-1：光标马拉松「阶梯奖牌」与动态难度
 - **目标**：解决当前 1,000 米周目标对高频办公用户过轻、周一即通关的问题。
 - **功能规格**：
-  1. **服务端**（[Server/server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py)）：
+  1. **服务端**（[Server/server.py](../../Server/server.py)）：
      - 保留原有 1,000 米基础奖章（`marathon`）以确保兼容，新增阶梯目标档位：**2 km（青铜）/ 5 km（白银）/ 10 km（黄金）**，仍要求至少 2 位成员贡献。
      - 个人阶段章同步扩展阶梯（1 km / 3 km / 5 km），仅本人可见。
-  2. **客户端**（[GroupChallenges.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/GroupChallenges.swift)）：
+  2. **客户端**（[GroupChallenges.swift](../../App/GroupChallenges.swift)）：
      - 马拉松进度条自动推进至下一未达成档位，已达成档位点亮对应奖牌徽章。
      - 邀请卡与每周回顾卡同步展示本周最高达成档位。
 - **验收标准**：老版本客户端访问新服务端不报错；离线补传与重复快照合并（`max` 语义）保持幂等；停止挑战共享仍撤回个人统计与个人阶段章，保留已颁发小组奖章。
@@ -131,9 +133,9 @@
 ### P2-2：优化「键帽收集」规则（引入黑马候选键）
 - **目标**：解决成员 Top 1 全是「退格 / 空格」导致小组长期凑不齐 6 颗不同键帽的卡关问题。
 - **功能规格**：
-  1. **客户端**（[Activity.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Activity.swift) & [Friends.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift)）：
+  1. **客户端**（[Activity.swift](../../App/Activity.swift) & [Friends.swift](../../App/Friends.swift)）：
      - 在已授权参加挑战的前提下，`ChallengeScore` 新增可选字段 `altKey` / `altKeyCount`（当日排除「退格」「空格」后的最常用非修饰键及次数）。
-  2. **服务端**（[Server/server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py)）：
+  2. **服务端**（[Server/server.py](../../Server/server.py)）：
      - 每日零点结算键帽时，优先尝试收录成员的 `topKey`；若该键本周已被收录且存在达标的 `altKey`（同样满足有效键 ≥ 80、次数 ≥ 10、占比 ≥ 8%），则自动替补收录 `altKey`。
   3. **客户端提示**：挑战卡片清晰提示“你的「退格」本周已收录，备选键「I」有望补上第 4 颗键帽”。
 - **验收标准**：服务端兼容不传 `altKey` 的旧请求；隐私授权弹窗文案明确说明新增的备选常用键口径。
@@ -141,13 +143,13 @@
 ### P2-3：小组周报趣味颁奖（脱敏汇总称号）
 - **目标**：丰富小组每周回顾的社交话题与群聊传播素材。
 - **功能规格**：
-  1. **服务端**（[Server/server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py)）：
+  1. **服务端**（[Server/server.py](../../Server/server.py)）：
      - 仅基于已在挑战中授权同步的汇总字段（`top_key`、`key_count`、`key_total`、`meters`、`left_clicks`、`right_clicks`），在 `/v1/challenges` 的 `recaps` 中计算小组周度趣味称号（至少 2 人参与才颁发）：
        - **光标领跑王**（本周光标米数最高）
        - **点击达人**（本周左右键总点击最高）
        - **右键稀客 / 右键大师**（本周右键点击最高）
        - **专注键主**（单日最常用键占比最高）
-  2. **客户端**（[GroupChallenges.swift](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/GroupChallenges.swift)）：
+  2. **客户端**（[GroupChallenges.swift](../../App/GroupChallenges.swift)）：
      - 在 `GroupRecapView` 的每周回顾卡片中新增「本周小组趣榜」区块（仅展示称号与昵称，不暴露未授权细节），支持随周报图片一键导出。
 - **验收标准**：未参加挑战的成员不进入趣味颁奖计算；关闭挑战共享后立即从当前周计算中剔除；非组员接口隔离测试通过。
 

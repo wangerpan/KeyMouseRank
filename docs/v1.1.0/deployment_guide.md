@@ -1,4 +1,8 @@
+> **历史归档文档（v1.1.0）** · 返回项目主页：[简体中文 README](../../README.md) · [English README](../../README.en.md)
+
 # 键鼠趣味榜（KeyMouseRank）v1.1.0 端云部署与发布运维手册
+
+> 本地运行 V1.2 好友榜服务，请参阅 [好友榜 V1.2 本地部署指南](../v1.2.0/local_deployment_guide.md)。
 
 > 本文档面向 **v1.1.0 正式上线部署**，涵盖「国内云轻量主机服务端部署（Docker + Python + SQLite WAL + Caddy 自动 HTTPS）」「SQLite 安全热备与日常运维」「macOS 客户端配置、签名公证与 GitHub Release 发布」及上线前验收与故障排查指南。
 
@@ -21,7 +25,7 @@ flowchart LR
 4. **本地打包机器（macOS）**：安装 Xcode（含 `xcodebuild`、`xcrun notarytool`、`xcrun stapler`）；如需分发免弹窗升级且不断掉 TCC 权限的版本，需准备 **Developer ID Application** 证书及 App Store Connect API 密钥或 App 专用密码。
 
 > [!IMPORTANT]
-> **隐私与安全约束（对齐 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)）**
+> **隐私与安全约束（对齐 [AGENTS.md](../../AGENTS.md)）**
 > - 客户端对所有远程好友榜地址**强制 HTTPS 且禁用 HTTP 重定向**；
 > - `Server/server.py` 仅在显式传入 `--host 0.0.0.0`（容器内网）时对代理开放，本地开发联调不带 `--host` 时仍默认监听回环地址 `127.0.0.1`；
 > - 服务端严禁记录 Bearer Token、邀请码、恢复口令与用户输入汇总到访问日志或反向代理缓存中。
@@ -30,7 +34,7 @@ flowchart LR
 
 ## 第一部分：服务端部署（国内云轻量主机 · Docker + Caddy）
 
-相关部署模板位于项目 `Server/` 目录：[Dockerfile](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/Dockerfile)、[docker-compose.yml](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/docker-compose.yml)、[Caddyfile.example](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/Caddyfile.example)。
+相关部署模板位于项目 `Server/` 目录：[Dockerfile](../../Server/Dockerfile)、[docker-compose.yml](../../Server/docker-compose.yml)、[Caddyfile.example](../../Server/Caddyfile.example)。
 
 ### 1.1 服务器环境初始化（以 Ubuntu/Debian 为例）
 
@@ -87,14 +91,14 @@ rank.example.com {
 ```
 
 **关键配置说明**：
-- `max_size 32KB`：与 [server.py](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/server.py) 的 32KB 请求体上限对齐，防止超大请求耗尽内存；
+- `max_size 32KB`：与 [server.py](../../Server/server.py) 的 32KB 请求体上限对齐，防止超大请求耗尽内存；
 - `Cache-Control "no-store"`：禁止代理或中间缓存保留榜单、邀请码或 `/join/<code>` 落地页；
 - `header_up X-Forwarded-Proto {scheme}` 与 `Host {host}`：使 `/join/<invite>` 落地页能准确构造带 `https://<域名>` 的 `keymouserank://` 客户端唤起链接；
 - 注意 `server.py` 内置限流基于直连地址 `client_address[0]`，若需在公网针对单真实客户端 IP 限流，建议在云安全组/WAF 或 Caddy 插件层追加边缘限流，避免容器内全部流量共享同一个代理 IP 触发误限流（或根据用户量调整限流策略）。
 
 ### 1.3 初始化持久化数据目录（关键权限步骤）
 
-[Dockerfile](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/Server/Dockerfile) 使用非 root 用户 `kmr`（**UID/GID 为 `10001`**）运行服务，挂载宿主机 `./data:/data`。若宿主机目录仍为 `root` 所有，容器启动时会因无法创建或写入 SQLite 文件而退出：
+[Dockerfile](../../Server/Dockerfile) 使用非 root 用户 `kmr`（**UID/GID 为 `10001`**）运行服务，挂载宿主机 `./data:/data`。若宿主机目录仍为 `root` 所有，容器启动时会因无法创建或写入 SQLite 文件而退出：
 
 ```bash
 cd /opt/keymouserank/Server
@@ -222,7 +226,7 @@ docker compose up -d
 
 ## 第三部分：macOS 客户端配置、签名公证与打包发布
 
-### 3.1 发版前配置修改（[Info.plist](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Info.plist)）
+### 3.1 发版前配置修改（[Info.plist](../../App/Info.plist)）
 
 在正式构建 v1.1.0 分发包前，确认修改以下三项配置：
 1. **版本号更新**：
@@ -233,7 +237,7 @@ docker compose up -d
    <key>FriendsOfficialEndpoint</key>
    <string>https://rank.example.com</string>
    ```
-   > 客户端 [FriendsServiceConfig](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/App/Friends.swift#L12-L26) 会读取该键值作为官方默认托管地址，使用户安装后免填 URL 直接建群/入群；未发布正式包前本地联调也可通过环境变量 `KMR_OFFICIAL_ENDPOINT=https://rank.example.com` 临时注入测试。
+   > 客户端 [FriendsServiceConfig](../../App/Friends.swift#L12-L26) 会读取该键值作为官方默认托管地址，使用户安装后免填 URL 直接建群/入群；未发布正式包前本地联调也可通过环境变量 `KMR_OFFICIAL_ENDPOINT=https://rank.example.com` 临时注入测试。
 
 ### 3.2 发版前全量自动化验证
 
@@ -251,7 +255,7 @@ xcodebuild test -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destinatio
 bash -n scripts/package_release.sh
 ```
 
-### 3.3 构建 Universal 安装包（[package_release.sh](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/scripts/package_release.sh)）
+### 3.3 构建 Universal 安装包（[package_release.sh](../../scripts/package_release.sh)）
 
 #### 方式 A：正式签名 + Apple 公证（推荐生产分发）
 
@@ -301,7 +305,7 @@ git push origin main --tags
 
 ---
 
-## 第四部分：上线实机验收清单（对照 [AGENTS.md](file:///Users/wangerpan/Desktop/wep/OPC/KeyMouseRank/AGENTS.md)）
+## 第四部分：上线实机验收清单（对照 [AGENTS.md](../../AGENTS.md)）
 
 部署完毕后，使用两台 Mac（或一台客户端 + 测试机）按以下清单逐项实测通过：
 

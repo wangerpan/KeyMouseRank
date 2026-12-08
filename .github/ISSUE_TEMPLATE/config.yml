@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Security Vulnerability / 安全漏洞私密报告"
+    url: https://github.com/wangerpan/KeyMouseRank/security/advisories/new
+    about: "私密反馈隐私越界、越权访问或凭据安全问题 / Report security or privacy vulnerabilities privately."
