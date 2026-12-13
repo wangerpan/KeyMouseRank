@@ -14,7 +14,18 @@ final class KeyMouseRankTests: XCTestCase {
         // 2026-12-03 16:30 UTC == 2026-12-04 00:30 Asia/Shanghai
         let date = utcCal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 16, minute: 30))!
         XCTAssertEqual(RankDay.key(date), "2026-12-04")
+        let prevLang = UserDefaults.standard.string(forKey: L10n.defaultsKey)
+        defer {
+            if let prevLang {
+                UserDefaults.standard.set(prevLang, forKey: L10n.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: L10n.defaultsKey)
+            }
+        }
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: L10n.defaultsKey)
         XCTAssertEqual(RankDay.label("2026-12-04"), "12月4日")
+        UserDefaults.standard.set(AppLanguage.en.rawValue, forKey: L10n.defaultsKey)
+        XCTAssertEqual(RankDay.label("2026-12-04"), "12/4")
     }
 
     func testDailyActivityLegacyDecodingCompatibility() throws {
