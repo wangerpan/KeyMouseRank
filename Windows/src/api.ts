@@ -2,6 +2,7 @@ import type {
   AppSettings,
   BackupImportMode,
   ConnectionDiagnostic,
+  DailyGoalsConfig,
   DashboardSnapshot,
   FriendMembership,
   FriendRow,
@@ -9,7 +10,10 @@ import type {
   GroupChallenge,
   GroupInvitation,
   GroupSession,
+  MonthlyBoardResponse,
+  WeeklyBoardResponse,
   RecoveryCodeReply,
+  ReleaseCheckReply,
   ShortcutDef,
 } from "./types";
 
@@ -71,6 +75,7 @@ export async function listenFriendsUpdated(cb: () => void): Promise<() => void> 
 export const api = {
   getSnapshot: () => call<DashboardSnapshot>("get_snapshot"),
   setCollectActivity: (enabled: boolean) => call<DashboardSnapshot>("set_collect_activity", { enabled }),
+  dismissSedentaryBanner: () => call<DashboardSnapshot>("dismiss_sedentary_banner"),
   updateSettings: (payload: {
     deviceLabel: string;
     countsShortcuts: boolean;
@@ -79,7 +84,13 @@ export const api = {
     appearance?: string;
     serviceMode: string;
     customEndpoint: string;
+    language?: string;
+    syncFolder?: string;
+    keyboardLayout?: string;
+    goals?: DailyGoalsConfig;
   }) => call<DashboardSnapshot>("update_settings", payload),
+  syncFolderNow: () => call<DashboardSnapshot>("sync_folder_now"),
+  checkUpdates: () => call<ReleaseCheckReply>("check_updates"),
   clearLocalHistory: () => call<DashboardSnapshot>("clear_local_history"),
   exportBackupJson: () => call<string>("export_backup_json"),
   importBackupJson: (rawJson: string, mode: BackupImportMode, customLabel?: string) =>
@@ -111,6 +122,12 @@ export const api = {
     call<FriendsStateSnapshot>("friends_set_challenge_sharing", { groupId, enabled }),
   friendsSetSharePlatform: (groupId: string, enabled: boolean) =>
     call<FriendsStateSnapshot>("friends_set_share_platform", { groupId, enabled }),
+  friendsSetStatus: (groupId: string, status: string | null) =>
+    call<FriendsStateSnapshot>("friends_set_status", { groupId, status }),
+  friendsWeeklyBoard: (groupId: string) =>
+    call<FriendsStateSnapshot>("friends_weekly_board", { groupId }),
+  friendsMonthlyBoard: (groupId: string, month: string) =>
+    call<FriendsStateSnapshot>("friends_monthly_board", { groupId, month }),
   friendsToggleKudos: (groupId: string, targetMemberId: string, day: string) =>
     call<FriendsStateSnapshot>("friends_toggle_kudos", { groupId, targetMemberId, day }),
   friendsUpdateNickname: (groupId: string, nickname: string) =>
@@ -582,6 +599,9 @@ async function browserCall<T>(cmd: string, args?: Record<string, unknown>): Prom
       savePreviewSettings(settings);
       return buildPreviewSnapshot(settings) as T;
     }
+    case "dismiss_sedentary_banner": {
+      return { ...buildPreviewSnapshot(loadPreviewSettings()), sedentaryBannerActive: false } as T;
+    }
     case "update_settings": {
       const prev = loadPreviewSettings();
       const next: AppSettings = {
@@ -1050,6 +1070,64 @@ async function browserCall<T>(cmd: string, args?: Record<string, unknown>): Prom
       const groupId = String(args?.groupId ?? "");
       const removed = removeGroupLocally(loadFriendsState(), groupId);
       return saveFriendsState({ ...removed, notice: null }) as T;
+    }
+    case "friends_weekly_board": {
+      const groupId = String(args?.groupId ?? "");
+      const state = loadFriendsState();
+      const session = state.workspace.groups.find((g) => g.membership.id === groupId);
+      if (!session) throw new Error("未找到小组");
+      const token = getToken(groupId);
+      const reply = await friendsFetch<WeeklyBoardResponse>(
+        session.url,
+        "v1/board?period=week",
+        { token, groupIdFor401: groupId }
+      );
+      return saveFriendsState({
+        ...loadFriendsState(),
+        weeklyBoardsByGroup: { ...(loadFriendsState().weeklyBoardsByGroup ?? {}), [groupId]: reply },
+      }) as T;
+    }
+    case "friends_monthly_board": {
+      const groupId = String(args?.groupId ?? "");
+      const month = String(args?.month ?? beijingToday().slice(0, 7));
+      const state = loadFriendsState();
+      const session = state.workspace.groups.find((g) => g.membership.id === groupId);
+      if (!session) throw new Error("未找到小组");
+      const token = getToken(groupId);
+      const reply = await friendsFetch<MonthlyBoardResponse>(
+        session.url,
+        `v1/board?month=${encodeURIComponent(month)}`,
+        { token, groupIdFor401: groupId }
+      );
+      return saveFriendsState({
+        ...loadFriendsState(),
+        monthlyBoardsByGroup: { ...(loadFriendsState().monthlyBoardsByGroup ?? {}), [groupId]: reply },
+      }) as T;
+    }
+    case "friends_set_status": {
+      const groupId = String(args?.groupId ?? "");
+      const status = (args?.status as string | null | undefined) ?? null;
+      const state = loadFriendsState();
+      const session = state.workspace.groups.find((g) => g.membership.id === groupId);
+      if (!session) throw new Error("未找到小组");
+      const token = getToken(groupId);
+      const reply = await friendsFetch<{ status?: string | null }>(session.url, "v1/membership/status", {
+        method: "PUT",
+        token,
+        body: { status },
+        groupIdFor401: groupId,
+      });
+      const latest = loadFriendsState();
+      const myStatusByGroup = { ...(latest.myStatusByGroup ?? {}) };
+      if (reply.status) myStatusByGroup[groupId] = reply.status;
+      else delete myStatusByGroup[groupId];
+      return saveFriendsState({ ...latest, myStatusByGroup }) as T;
+    }
+    case "sync_folder_now": {
+      return buildPreviewSnapshot(loadPreviewSettings()) as T;
+    }
+    case "check_updates": {
+      return { tag_name: "v1.3.0", html_url: "https://github.com" } as T;
     }
     default:
       return null as T;

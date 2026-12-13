@@ -6,15 +6,59 @@ use tauri::{
 
 use crate::AppState;
 
-pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "打开键鼠趣味榜", true, None::<&str>)?;
-    let toggle_item = MenuItem::with_id(app, "toggle", "暂停 / 恢复统计", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出应用", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &toggle_item, &quit_item])?;
+pub fn resolve_is_en(lang: &str) -> bool {
+    match lang {
+        "en" => true,
+        "zh-Hans" => false,
+        _ => std::env::var("LANG")
+            .or_else(|_| std::env::var("LC_ALL"))
+            .map(|v| v.to_lowercase().starts_with("en"))
+            .unwrap_or(false),
+    }
+}
+
+fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
+    let show_item = MenuItem::with_id(
+        app,
+        "show",
+        if is_en { "Open KeyMouseRank" } else { "打开键鼠趣味榜" },
+        true,
+        None::<&str>,
+    )?;
+    let toggle_item = MenuItem::with_id(
+        app,
+        "toggle",
+        if is_en { "Pause / Resume" } else { "暂停 / 恢复统计" },
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(
+        app,
+        "quit",
+        if is_en { "Quit" } else { "退出应用" },
+        true,
+        None::<&str>,
+    )?;
+    Menu::with_items(app, &[&show_item, &toggle_item, &quit_item])
+}
+
+pub fn rebuild_tray_menu(app: &AppHandle, lang: &str) {
+    let is_en = resolve_is_en(lang);
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Ok(menu) = build_menu(app, is_en) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let _ = tray.set_tooltip(Some(if is_en { "KeyMouseRank" } else { "键鼠趣味榜" }));
+    }
+}
+
+pub fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
+    let is_en = resolve_is_en(lang);
+    let menu = build_menu(app, is_en)?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .tooltip("键鼠趣味榜")
+        .tooltip(if is_en { "KeyMouseRank" } else { "键鼠趣味榜" })
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {

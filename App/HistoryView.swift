@@ -12,18 +12,32 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    var displayName: String {
+        switch self {
+        case .presses: return L10n.t("按键次数", "Presses")
+        case .distance: return L10n.t("光标距离", "Distance")
+        case .scroll: return L10n.t("滚轮距离", "Scroll")
+        case .shortcuts: return L10n.t("快捷键", "Shortcuts")
+        case .left: return L10n.t("左键", "Left Click")
+        case .right: return L10n.t("右键", "Right Click")
+        case .middle: return L10n.t("中键", "Middle Click")
+        case .active: return L10n.t("活跃分钟", "Active Min")
+        }
+    }
+
     var unit: String {
         switch self {
-        case .distance, .scroll: "米"
-        case .active: "分钟"
-        default: "次"
+        case .distance, .scroll: L10n.t("米", "m")
+        case .active: L10n.t("分钟", "min")
+        default: L10n.t("次", "")
         }
     }
 
     func formatted(_ value: Double?) -> String {
-        guard let value else { return "暂无记录" }
+        guard let value else { return L10n.t("暂无记录", "No data") }
         if self == .distance || self == .scroll { return CursorDistance.formatted(meters: value) }
-        return "\(value.formatted(.number.precision(.fractionLength(0)))) \(unit)"
+        let num = value.formatted(.number.precision(.fractionLength(0)))
+        return unit.isEmpty ? num : "\(num) \(unit)"
     }
 }
 
@@ -76,9 +90,11 @@ struct HistoryTimeline {
 
     static func label(_ day: String, relativeTo today: String, withWeekday: Bool = false) -> String {
         let monthDay = RankDay.label(day)
-        let date = day.prefix(4) == today.prefix(4) ? monthDay : "\(day.prefix(4))年\(monthDay)"
+        let date = day.prefix(4) == today.prefix(4) ? monthDay : L10n.t("\(day.prefix(4))年\(monthDay)", "\(day.prefix(4)) \(monthDay)")
         guard withWeekday, let parsed = RankDay.date(day) else { return date }
-        let weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        let weekdays = L10n.isEnglish
+            ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            : ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
         return "\(date) \(weekdays[RankDay.calendar.component(.weekday, from: parsed) - 1])"
     }
 }
@@ -87,6 +103,15 @@ struct HistoryView: View {
     private enum Detail: String, CaseIterable, Identifiable {
         case keys = "常用按键", heatmap = "键盘热力图", shortcuts = "快捷键", rhythm = "使用节奏", tags = "标签"
         var id: Self { self }
+        var displayName: String {
+            switch self {
+            case .keys: return L10n.t("常用按键", "Top Keys")
+            case .heatmap: return L10n.t("键盘热力图", "Heatmap")
+            case .shortcuts: return L10n.t("快捷键", "Shortcuts")
+            case .rhythm: return L10n.t("使用节奏", "Rhythm")
+            case .tags: return L10n.t("标签", "Tags")
+            }
+        }
     }
 
     @ObservedObject var activity: ActivityStore
@@ -141,19 +166,19 @@ struct HistoryView: View {
     private func header(_ timeline: HistoryTimeline) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text("历史统计").font(.title2.bold())
+                Text(L10n.t("历史统计", "History")).font(.title2.bold())
                 Text("\(HistoryTimeline.label(timeline.first, relativeTo: timeline.today))–\(RankDay.label(timeline.today))")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if let controller {
-                Button { controller.open(.report) } label: { Label("个人报告", systemImage: "chart.bar.doc.horizontal") }
-                Button { controller.open(.atlas) } label: { Label("图鉴", systemImage: "trophy") }
+                Button { controller.open(.report) } label: { Label(L10n.t("个人报告", "Report"), systemImage: "chart.bar.doc.horizontal") }
+                Button { controller.open(.atlas) } label: { Label(L10n.t("图鉴", "Atlas"), systemImage: "trophy") }
             }
-            Picker("范围", selection: $range) {
-                Text("最近 7 天").tag(7)
-                Text("最近 30 天").tag(30)
-                Text("全部记录").tag(0)
+            Picker(L10n.t("范围", "Range"), selection: $range) {
+                Text(L10n.t("最近 7 天", "Last 7 Days")).tag(7)
+                Text(L10n.t("最近 30 天", "Last 30 Days")).tag(30)
+                Text(L10n.t("全部记录", "All Time")).tag(0)
             }
             .fixedSize()
         }
@@ -177,9 +202,12 @@ struct HistoryView: View {
         let middle = total(.middle)
         let clicks = left.value.flatMap { lhs in right.value.map { lhs + $0 + (middle.value ?? 0) } }
         let timingCoverage = shortcuts.count < days.count || active.count < days.count
-            ? "\n快捷键 \(shortcuts.count) 天 · 活跃 \(active.count) 天" : ""
-        let clickCoverage = left.count < days.count ? "\n\(left.count) 天有点击数据" : ""
-        let middleSuffix = (middle.value ?? 0) > 0 ? " · 中 \(Int(middle.value ?? 0).formatted())" : ""
+            ? L10n.t("\n快捷键 \(shortcuts.count) 天 · 活跃 \(active.count) 天",
+                     "\nShortcuts \(shortcuts.count)d · Active \(active.count)d") : ""
+        let clickCoverage = left.count < days.count
+            ? L10n.t("\n\(left.count) 天有点击数据", "\n\(left.count)d with click data") : ""
+        let middleSuffix = (middle.value ?? 0) > 0
+            ? L10n.t(" · 中 \(Int(middle.value ?? 0).formatted())", " · M \(Int(middle.value ?? 0).formatted())") : ""
         let previousRange: (presses: Double?, meters: Double?) = {
             guard range == 7 || range == 30 else { return (nil, nil) }
             let prevLast = HistoryTimeline.shift(timeline.first, by: -1)
@@ -196,24 +224,32 @@ struct HistoryView: View {
         func deltaSuffix(current: Double?, previous: Double?) -> String {
             guard let current, let previous, previous > 0 else { return "" }
             let pct = Int((((current - previous) / previous) * 100).rounded())
-            return "\n较上周期 \(pct > 0 ? "+" : "")\(pct)%"
+            return L10n.t("\n较上周期 \(pct > 0 ? "+" : "")\(pct)%", "\nVs prev \(pct > 0 ? "+" : "")\(pct)%")
         }
         return VStack(alignment: .leading, spacing: 7) {
-            Text("区间概览 · \(days.count.formatted()) 天有记录").font(.subheadline.weight(.semibold))
+            Text(L10n.t("区间概览 · \(days.count.formatted()) 天有记录",
+                        "Range Overview · \(days.count.formatted()) Active Days")).font(.subheadline.weight(.semibold))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                summary("按键次数", symbol: "keyboard", value: HistoryMetric.presses.formatted(presses.value),
+                summary(L10n.t("按键次数", "Keystrokes"), symbol: "keyboard", value: HistoryMetric.presses.formatted(presses.value),
                         note: presses.value.map {
-                            "日均 \(HistoryMetric.presses.formatted($0 / Double(presses.count)))\(deltaSuffix(current: presses.value, previous: previousRange.presses))"
+                            L10n.t("日均 \(HistoryMetric.presses.formatted($0 / Double(presses.count)))",
+                                   "Avg \(HistoryMetric.presses.formatted($0 / Double(presses.count)))/d") + deltaSuffix(current: presses.value, previous: previousRange.presses)
                         })
-                summary("光标移动", symbol: "cursorarrow", value: HistoryMetric.distance.formatted(distance.value),
+                summary(L10n.t("光标移动", "Cursor Distance"), symbol: "cursorarrow", value: HistoryMetric.distance.formatted(distance.value),
                         note: distance.value.map {
-                            "日均 \(HistoryMetric.distance.formatted($0 / Double(distance.count)))\(deltaSuffix(current: distance.value, previous: previousRange.meters))"
+                            L10n.t("日均 \(HistoryMetric.distance.formatted($0 / Double(distance.count)))",
+                                   "Avg \(HistoryMetric.distance.formatted($0 / Double(distance.count)))/d") + deltaSuffix(current: distance.value, previous: previousRange.meters)
                         })
-                    .help("光标距离按显示器尺寸换算，旧记录按当前主屏幕估算。")
-                summary("快捷键", symbol: "command", value: HistoryMetric.shortcuts.formatted(shortcuts.value),
-                        note: "活跃 \(HistoryMetric.active.formatted(active.value))\(timingCoverage)")
-                summary("鼠标点击", symbol: "computermouse", value: HistoryMetric.left.formatted(clicks),
-                        note: left.value.map { "左 \($0.formatted()) · 右 \(right.value?.formatted() ?? "—")\(middleSuffix)\(clickCoverage)" })
+                    .help(L10n.t("光标距离按显示器尺寸换算，旧记录按当前主屏幕估算。",
+                                 "Cursor distance is scaled by display DPI; older entries use main display."))
+                summary(L10n.t("快捷键", "Shortcuts"), symbol: "command", value: HistoryMetric.shortcuts.formatted(shortcuts.value),
+                        note: L10n.t("活跃 \(HistoryMetric.active.formatted(active.value))",
+                                     "Active \(HistoryMetric.active.formatted(active.value))") + timingCoverage)
+                summary(L10n.t("鼠标点击", "Mouse Clicks"), symbol: "computermouse", value: HistoryMetric.left.formatted(clicks),
+                        note: left.value.map {
+                            L10n.t("左 \($0.formatted()) · 右 \(right.value?.formatted() ?? "—")",
+                                   "L \($0.formatted()) · R \(right.value?.formatted() ?? "—")") + middleSuffix + clickCoverage
+                        })
             }
             let fun = FunMetrics(days: days.map(\.record), estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
             let notes = [fun.trackLapsText, fun.fingerWeightText, fun.scrollHeightText, fun.backspaceSummary, fun.copyPasteSummary].compactMap { $0 }
@@ -243,11 +279,11 @@ struct HistoryView: View {
         let first = timeline.dates.first ?? selectedDay
         let last = timeline.dates.last ?? selectedDay
         return HStack {
-            Button("较早日期") { selectedDay = HistoryTimeline.shift(first, by: -1) }
+            Button(L10n.t("较早日期", "Earlier")) { selectedDay = HistoryTimeline.shift(first, by: -1) }
                 .disabled(first <= timeline.first)
             Text("\(HistoryTimeline.label(first, relativeTo: timeline.today))–\(HistoryTimeline.label(last, relativeTo: timeline.today))")
                 .foregroundStyle(.secondary)
-            Button("较近日期") { selectedDay = HistoryTimeline.shift(last, by: 1) }
+            Button(L10n.t("较近日期", "Later")) { selectedDay = HistoryTimeline.shift(last, by: 1) }
                 .disabled(last >= timeline.today)
             Spacer()
         }
@@ -261,15 +297,15 @@ struct HistoryView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("单日明细").font(.headline)
+                    Text(L10n.t("单日明细", "Daily Breakdown")).font(.headline)
                     let label = HistoryTimeline.label(selectedDay, relativeTo: timeline.today, withWeekday: true)
-                    Text(selectedDay == timeline.today ? "\(label) · 今天 · 持续更新" : label)
+                    Text(selectedDay == timeline.today ? L10n.t("\(label) · 今天 · 持续更新", "\(label) · Today · Live") : label)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("前一天") { selectedDay = HistoryTimeline.shift(selectedDay, by: -1) }
+                Button(L10n.t("前一天", "Prev")) { selectedDay = HistoryTimeline.shift(selectedDay, by: -1) }
                     .disabled(selectedDay <= timeline.first)
-                Button("后一天") { selectedDay = HistoryTimeline.shift(selectedDay, by: 1) }
+                Button(L10n.t("后一天", "Next")) { selectedDay = HistoryTimeline.shift(selectedDay, by: 1) }
                     .disabled(selectedDay >= timeline.today)
                 datePicker(timeline)
             }
@@ -277,7 +313,7 @@ struct HistoryView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3), spacing: 6) {
                     ForEach(HistoryMetric.allCases) { metric in
                         HStack(spacing: 5) {
-                            Text(metric.rawValue).foregroundStyle(.secondary)
+                            Text(metric.displayName).foregroundStyle(.secondary)
                             Text(metric.formatted(day.value(metric))).fontWeight(.medium).monospacedDigit()
                         }
                         .font(.caption)
@@ -285,8 +321,8 @@ struct HistoryView: View {
                     }
                 }
             }
-            Picker("明细类别", selection: $detail) {
-                ForEach(Detail.allCases) { option in Text(option.rawValue).tag(option) }
+            Picker(L10n.t("明细类别", "Detail Tab"), selection: $detail) {
+                ForEach(Detail.allCases) { option in Text(option.displayName).tag(option) }
             }
             .labelsHidden()
             .pickerStyle(.segmented)
@@ -295,7 +331,7 @@ struct HistoryView: View {
             if let day {
                 detailContent(day.record)
             } else {
-                Text("当天暂无统计记录").foregroundStyle(.secondary)
+                Text(L10n.t("当天暂无统计记录", "No data recorded for this day")).foregroundStyle(.secondary)
             }
         }
     }
@@ -320,43 +356,45 @@ struct HistoryView: View {
         case .keys:
             let keys = record.topKeys
             if keys.isEmpty {
-                Text("当天暂无按键数据").foregroundStyle(.secondary)
+                Text(L10n.t("当天暂无按键数据", "No keystroke data for this day")).foregroundStyle(.secondary)
             } else {
                 KeyFrequencyRows(keys: keys, totalPresses: record.presses, limit: keysExpanded ? nil : 3, accentColor: theme.primary)
                 if keys.count > 3 {
                     Button {
                         keysExpanded.toggle()
                     } label: {
-                        Label(keysExpanded ? "收起其他常用按键" : "查看其余 \(keys.count - 3) 个常用按键",
+                        Label(keysExpanded
+                              ? L10n.t("收起其他常用按键", "Collapse other keys")
+                              : L10n.t("查看其余 \(keys.count - 3) 个常用按键", "Show \(keys.count - 3) more keys"),
                               systemImage: keysExpanded ? "chevron.up" : "chevron.down")
                     }
-                    .accessibilityValue(keysExpanded ? "已展开" : "已收起")
+                    .accessibilityValue(keysExpanded ? "Expanded" : "Collapsed")
                 }
             }
         case .heatmap:
             if record.keys.isEmpty {
-                Text("当天暂无按键数据").foregroundStyle(.secondary)
+                Text(L10n.t("当天暂无按键数据", "No keystroke data for this day")).foregroundStyle(.secondary)
             } else {
                 KeyboardHeatmapView(keys: record.keys, theme: theme)
             }
         case .shortcuts:
             let report = ShortcutReport(record.shortcuts)
             if report.uses.isEmpty {
-                Text("当天暂无快捷键记录").foregroundStyle(.secondary)
+                Text(L10n.t("当天暂无快捷键记录", "No shortcuts recorded for this day")).foregroundStyle(.secondary)
             } else {
                 ShortcutRows(uses: report.uses, total: record.shortcutTotal)
             }
         case .rhythm:
             if let slots = record.rhythm, !slots.isEmpty {
                 let hours = RhythmDay(slots).hourly
-                peakHour("按键最多的一小时", metric: .presses, hours: hours) { Double($0.presses) }
-                peakHour("光标移动最多的一小时", metric: .distance, hours: hours) { $0.meters }
-                peakHour("最活跃的一小时", metric: .active, hours: hours) { Double($0.activeMinutes) }
+                peakHour(L10n.t("按键最多的一小时", "Busiest Hour (Keys)"), metric: .presses, hours: hours) { Double($0.presses) }
+                peakHour(L10n.t("光标移动最多的一小时", "Busiest Hour (Cursor)"), metric: .distance, hours: hours) { $0.meters }
+                peakHour(L10n.t("最活跃的一小时", "Most Active Hour"), metric: .active, hours: hours) { Double($0.activeMinutes) }
             } else {
-                Text("当天暂无分时记录").foregroundStyle(.secondary)
+                Text(L10n.t("当天暂无分时记录", "No hourly data for this day")).foregroundStyle(.secondary)
             }
         case .tags:
-            DayTagPanel(title: "当天特色", report: activity.tags(for: selectedDay), theme: activity.tagTheme, showAll: true, accent: theme.primary)
+            DayTagPanel(title: L10n.t("当天特色", "Day Profile"), report: activity.tags(for: selectedDay), theme: activity.tagTheme, showAll: true, accent: theme.primary)
         }
     }
 
@@ -367,7 +405,7 @@ struct HistoryView: View {
         let hour = values.firstIndex(of: maximum) ?? 0
         let start = RhythmDay.timeLabel(hour * RhythmDay.slotsPerHour)
         let end = RhythmDay.timeLabel((hour + 1) * RhythmDay.slotsPerHour)
-        return LabeledContent(title, value: maximum > 0 ? "\(start)–\(end) · \(metric.formatted(maximum))" : "暂无记录")
+        return LabeledContent(title, value: maximum > 0 ? "\(start)–\(end) · \(metric.formatted(maximum))" : L10n.t("暂无记录", "No data"))
             .font(.callout)
     }
 }
@@ -385,10 +423,10 @@ private struct HistoryTrend: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("每日趋势").font(.headline)
+                Text(L10n.t("每日趋势", "Daily Trend")).font(.headline)
                 Spacer()
-                Picker("趋势指标", selection: $metric) {
-                    ForEach(HistoryMetric.allCases) { option in Text(option.rawValue).tag(option) }
+                Picker(L10n.t("趋势指标", "Trend Metric"), selection: $metric) {
+                    ForEach(HistoryMetric.allCases) { option in Text(option.displayName).tag(option) }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -415,7 +453,7 @@ private struct HistoryTrend: View {
         let axisDigits = axisMax >= 10 ? 0 : 2
         let axisFormat = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...axisDigits))
         return VStack(alignment: .leading, spacing: 5) {
-            Text("\(metric.rawValue)（\(metric.unit)）").font(.caption).foregroundStyle(.secondary)
+            Text(metric.unit.isEmpty ? metric.displayName : "\(metric.displayName) (\(metric.unit))").font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .trailing) {
                     if axisMax > 0 {
@@ -530,19 +568,19 @@ private struct HistoryTrend: View {
                 Text(HistoryTimeline.label(key, relativeTo: today, withWeekday: true))
                     .fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 2)
-                Text(key == selectedDay ? "已选日期" : "预览")
+                Text(key == selectedDay ? L10n.t("已选日期", "Selected") : L10n.t("预览", "Preview"))
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(accentColor.opacity(0.14), in: Capsule())
             }
             if let entry {
                 ForEach(HistoryMetric.allCases) { metric in
-                    LabeledContent(metric.rawValue, value: metric.formatted(entry.value(metric)))
+                    LabeledContent(metric.displayName, value: metric.formatted(entry.value(metric)))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
                 }
             } else {
-                Text("当天暂无统计记录").foregroundStyle(.secondary)
+                Text(L10n.t("当天暂无统计记录", "No data for this day")).foregroundStyle(.secondary)
             }
         }
         .font(.caption)

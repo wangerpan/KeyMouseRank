@@ -14,10 +14,13 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::friends::{
     ConnectionDiagnostic, FriendRow, FriendsClient, FriendsStateSnapshot, GroupInvitation,
-    RecoveryCodeReply,
+    RecoveryCodeReply, ReleaseCheckReply,
 };
 use crate::keymap::{ShortcutDef, WINDOWS_SHORTCUTS};
-use crate::model::{normalize_appearance_name, normalize_theme_name, BackupImportMode, DashboardSnapshot};
+use crate::model::{
+    normalize_appearance_name, normalize_keyboard_layout, normalize_language_name,
+    normalize_theme_name, BackupImportMode, DailyGoalsConfig, DashboardSnapshot,
+};
 use crate::storage::ActivityEngine;
 use crate::time_util::{beijing_now, today_key};
 
@@ -41,7 +44,15 @@ fn set_collect_activity(state: State<'_, AppState>, enabled: bool) -> Result<Das
 }
 
 #[tauri::command]
+fn dismiss_sedentary_banner(state: State<'_, AppState>) -> Result<DashboardSnapshot, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    eng.dismiss_sedentary_banner();
+    Ok(eng.snapshot())
+}
+
+#[tauri::command]
 fn update_settings(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     device_label: String,
     counts_shortcuts: bool,
@@ -50,6 +61,10 @@ fn update_settings(
     appearance: Option<String>,
     service_mode: String,
     custom_endpoint: String,
+    language: Option<String>,
+    sync_folder: Option<String>,
+    keyboard_layout: Option<String>,
+    goals: Option<DailyGoalsConfig>,
 ) -> Result<DashboardSnapshot, String> {
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
     let trimmed_label = device_label.trim();
@@ -65,9 +80,44 @@ fn update_settings(
     if let Some(app_mode) = appearance {
         eng.settings.appearance = normalize_appearance_name(&app_mode);
     }
+    let mut lang_changed = false;
+    if let Some(lang) = language {
+        let next_lang = normalize_language_name(&lang);
+        if next_lang != eng.settings.language {
+            eng.settings.language = next_lang;
+            lang_changed = true;
+        }
+    }
+    if let Some(folder) = sync_folder {
+        let trimmed = folder.trim();
+        eng.settings.sync_folder = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+    if let Some(layout) = keyboard_layout {
+        eng.settings.keyboard_layout = normalize_keyboard_layout(&layout);
+    }
+    if let Some(next_goals) = goals {
+        eng.settings.goals = next_goals;
+    }
     eng.settings.service_mode = service_mode;
     eng.settings.custom_endpoint = custom_endpoint;
     eng.save_settings();
+    let lang_for_tray = eng.settings.language.clone();
+    let snap = eng.snapshot();
+    drop(eng);
+    if lang_changed {
+        tray::rebuild_tray_menu(&app, &lang_for_tray);
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+fn sync_folder_now(state: State<'_, AppState>) -> Result<DashboardSnapshot, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    let _ = eng.sync_folder_now()?;
     Ok(eng.snapshot())
 }
 
@@ -287,6 +337,49 @@ async fn friends_set_share_platform(
 }
 
 #[tauri::command]
+async fn friends_set_status(
+    state: State<'_, AppState>,
+    group_id: String,
+    status: Option<String>,
+) -> Result<FriendsStateSnapshot, String> {
+    {
+        let mut f = state.friends.lock().await;
+        let _ = f.set_member_status(&group_id, status).await?;
+    }
+    let _ = sync_single_group(&state, &group_id, &today_key()).await;
+    let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_weekly_board(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<FriendsStateSnapshot, String> {
+    let mut f = state.friends.lock().await;
+    let _ = f.fetch_weekly_board(&group_id).await?;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_monthly_board(
+    state: State<'_, AppState>,
+    group_id: String,
+    month: String,
+) -> Result<FriendsStateSnapshot, String> {
+    let mut f = state.friends.lock().await;
+    let _ = f.fetch_monthly_board(&group_id, &month).await?;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn check_updates(state: State<'_, AppState>) -> Result<ReleaseCheckReply, String> {
+    let f = state.friends.lock().await;
+    f.check_latest_release("https://keymouserank.objwep.chatgpt.site/releases/latest.json")
+        .await
+}
+
+#[tauri::command]
 async fn friends_toggle_kudos(
     state: State<'_, AppState>,
     group_id: String,
@@ -437,7 +530,11 @@ pub fn run() {
     tauri::Builder::default()
         .manage(app_state)
         .setup(move |app| {
-            tray::setup_tray(app.handle())?;
+            let init_lang = engine_arc
+                .lock()
+                .map(|e| e.settings.language.clone())
+                .unwrap_or_else(|_| "system".to_string());
+            tray::setup_tray(app.handle(), &init_lang)?;
             win_input::start_listener(Arc::clone(&engine_arc), Some(app.handle().clone()));
 
             let handle = app.handle().clone();
@@ -450,7 +547,7 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     tick_count += 1;
 
-                    let (presses, meters, status_label, ui_changed) = {
+                    let (presses, meters, status_label, is_en, ui_changed) = {
                         if let Ok(mut eng) = engine_bg.lock() {
                             eng.tick_at(beijing_now());
                             if tick_count % 5 == 0 {
@@ -461,19 +558,24 @@ pub fn run() {
                             let snap = eng.data.days.get(&today);
                             let p = snap.map(|d| d.presses).unwrap_or(0);
                             let m = snap.map(|d| d.cursor_meters(eng.estimated_meters_per_point)).unwrap_or(0.0);
+                            let en = tray::resolve_is_en(&eng.settings.language);
                             let st = match eng.status {
-                                crate::model::TrackingStatus::Active => "统计中",
-                                crate::model::TrackingStatus::Paused => "已暂停",
-                                crate::model::TrackingStatus::Unavailable => "暂不可用",
+                                crate::model::TrackingStatus::Active => if en { "Active" } else { "统计中" },
+                                crate::model::TrackingStatus::Paused => if en { "Paused" } else { "已暂停" },
+                                crate::model::TrackingStatus::Unavailable => if en { "Unavailable" } else { "暂不可用" },
                             };
-                            (p, m, st, changed)
+                            (p, m, st, en, changed)
                         } else {
-                            (0, 0.0, "统计中", false)
+                            (0, 0.0, "统计中", false, false)
                         }
                     };
 
                     if ui_changed || tick_count % 3 == 0 {
-                        let tip = format!("键鼠趣味榜 ({status_label})\n今日 {presses} 键 · 约 {meters:.1} 米");
+                        let tip = if is_en {
+                            format!("KeyMouseRank ({status_label})\nToday {presses} keys · ~{meters:.1} m")
+                        } else {
+                            format!("键鼠趣味榜 ({status_label})\n今日 {presses} 键 · 约 {meters:.1} 米")
+                        };
                         tray::update_tray_tooltip(&handle, &tip);
                         let _ = handle.emit("activity-tick", ());
                     }
@@ -522,6 +624,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             set_collect_activity,
+            dismiss_sedentary_banner,
             update_settings,
             clear_local_history,
             export_backup_json,
@@ -541,6 +644,9 @@ pub fn run() {
             friends_set_sharing,
             friends_set_challenge_sharing,
             friends_set_share_platform,
+            friends_set_status,
+            friends_weekly_board,
+            friends_monthly_board,
             friends_toggle_kudos,
             friends_update_nickname,
             friends_transfer_owner,
@@ -550,6 +656,8 @@ pub fn run() {
             friends_remove_member,
             friends_leave_group,
             friends_force_remove_group,
+            sync_folder_now,
+            check_updates,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -651,8 +759,73 @@ mod tests {
         assert!((sc.horizontal_points - 108.0).abs() < 1e-6);
         assert_eq!(sc.notches, 3);
 
-        // Middle click should not count as left/right challenge activity
-        assert!(eng.challenge_scores_for("m1").is_empty());
+        // Middle click should not count as left/right clicks, while scroll tracks for Scroll Surfer challenge
+        let ch_scores = eng.challenge_scores_for("m1");
+        assert_eq!(ch_scores.len(), 1);
+        assert_eq!(ch_scores[0].left_clicks, 0);
+        assert_eq!(ch_scores[0].right_clicks, 0);
+        assert_eq!(ch_scores[0].scroll_notches, Some(3));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn annual_archive_cold_hot_split_and_sync_folder_isolation() {
+        let dir = temp_dir("v13_archive_sync");
+        let sync_dir = dir.join("sync");
+        std::fs::create_dir_all(&sync_dir).unwrap();
+
+        let today = today_key();
+        let past_day = "2024-05-10";
+        let seed = format!(
+            r#"{{
+              "days": {{
+                "{past_day}": {{ "presses": 700, "distance": 900.0, "keys": {{"A": 100}}, "shortcuts": {{}} }},
+                "{today}": {{ "presses": 150, "distance": 300.0, "keys": {{"E": 50}}, "shortcuts": {{}} }}
+              }},
+              "groupShared": {{
+                "g1": {{
+                  "{today}": {{ "day": "{today}", "presses": 150, "distance": 300.0 }}
+                }}
+              }}
+            }}"#
+        );
+        std::fs::write(dir.join("activity.json"), seed).unwrap();
+
+        let mut eng = ActivityEngine::load(&dir);
+        assert!(dir.join("archive-2024.json").exists());
+        assert!(!eng.data.days.contains_key(past_day));
+        assert_eq!(eng.local_personal_days().get(past_day).map(|d| d.presses), Some(700));
+
+        // Drop a Mac peer snapshot into sync_dir
+        let mac_peer = format!(
+            r#"{{
+              "version": 2,
+              "exportedAt": "2026-12-12T10:00:00Z",
+              "deviceId": "mac-peer-1",
+              "deviceLabel": "MacBook Pro",
+              "platform": "macos",
+              "days": {{
+                "{today}": {{ "presses": 400, "distance": 800.0, "keys": {{"空格": 80}}, "shortcuts": {{}} }}
+              }}
+            }}"#
+        );
+        std::fs::write(sync_dir.join("device-mac-peer-1.json"), mac_peer).unwrap();
+
+        eng.settings.sync_folder = Some(sync_dir.to_string_lossy().to_string());
+        let peers = eng.sync_folder_now().unwrap();
+        assert_eq!(peers, 1);
+        assert!(sync_dir.join(format!("device-{}.json", eng.settings.device_id)).exists());
+
+        // Combined includes peer, while Friends & Backup export remain strictly isolated
+        let snap = eng.snapshot();
+        assert_eq!(snap.archived_years_count, 1);
+        assert_eq!(snap.days.get(&today).map(|d| d.presses), Some(550));
+        assert_eq!(eng.scores_for("g1").first().map(|s| s.presses), Some(150));
+
+        let exported: serde_json::Value = serde_json::from_str(&eng.export_backup_json().unwrap()).unwrap();
+        assert_eq!(exported["days"][past_day]["presses"], 700);
+        assert_eq!(exported["days"][today]["presses"], 150);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -778,5 +951,41 @@ mod tests {
         assert_eq!(normalize_theme_name("unknown"), "ocean");
         assert_eq!(normalize_appearance_name("dark"), "dark");
         assert_eq!(normalize_appearance_name("invalid"), "system");
+    }
+
+    #[test]
+    fn sedentary_reminder_triggers_cools_down_and_resets_after_break() {
+        let dir = std::env::temp_dir().join(format!("kmr_sedentary_{}", uuid::Uuid::new_v4()));
+        let mut eng = ActivityEngine::load(&dir);
+        eng.set_collect_activity(true);
+        eng.settings.goals.reminders_enabled = true;
+        eng.settings.goals.sedentary_minutes_cap = 45;
+
+        let base_sec: i64 = 1_765_600_000;
+        for m in 0..44 {
+            assert!(!eng.evaluate_sedentary(base_sec + m * 60, true));
+        }
+        assert_eq!(eng.continuous_minutes, 44);
+        assert!(!eng.sedentary_banner_active);
+
+        // 45th continuous active minute fires banner
+        assert!(eng.evaluate_sedentary(base_sec + 44 * 60, true));
+        assert!(eng.sedentary_banner_active);
+        assert_eq!(eng.continuous_minutes, 0);
+
+        eng.dismiss_sedentary_banner();
+        assert!(!eng.sedentary_banner_active);
+
+        // Immediate follow-up inside cooldown does not re-trigger
+        assert!(!eng.evaluate_sedentary(base_sec + 45 * 60, true));
+        assert!(!eng.sedentary_banner_active);
+
+        // >= 3-minute break resets window cleanly
+        assert!(!eng.evaluate_sedentary(base_sec + 49 * 60, false));
+        assert_eq!(eng.continuous_minutes, 0);
+        assert!(!eng.evaluate_sedentary(base_sec + 50 * 60, true));
+        assert_eq!(eng.continuous_minutes, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2,7 +2,30 @@
 
 # 更新日志 (Changelog)
 
-本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.2.1` 语义化版本，对应好友榜协议版本为 `v1.2`。
+本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.3.0` 语义化版本，对应好友榜协议版本为 `v1.3`。
+
+---
+
+## [v1.3.0]
+
+### 新增与跨平台演进
+- **中英双语国际化（macOS / WidgetKit / Windows / Server `/join`）**：
+  - 双端支持「跟随系统 / 简体中文 / English」即时切换；`/join/<CODE>` 邀请落地页根据 `Accept-Language` 自动适配并支持页面内语言切换。
+  - 底层本地存储与服务端协议保持中文规范键名不变，仅在 UI 展示层映射本地化键帽名称，确保中英文用户同组参加「键帽收集」与「默契键」100% 互通。
+- **多设备「同步目录」自动合账与冷热数据归档**：
+  - 支持将同步目录指向 iCloud Drive / OneDrive / NAS 文件夹，每台设备独立原子写入 `device-<deviceId>.json`（Backup v2 Schema），自动扫描合并同组其他设备至 `externalDevices`（严格隔离，绝不混入本机 `days` 或好友榜）。
+  - 跨入北京自然新一年时自动将往年每日汇总封存至 `archive-YYYY.json`，保持 `activity.json` 轻量流畅。
+- **好友榜与端云协议 v1.3（向后兼容 v1.0–v1.2）**：
+  - 服务端数据留存窗口由 30 天扩展至 **65 天**，新增自然月榜单 `GET /v1/board?month=YYYY-MM`。
+  - 新增纯手动小组状态标签 `PUT /v1/membership/status`（次日北京时间零点自动清空，关闭共享立即撤回，绝不探测前台应用）。
+  - 新增周挑战「滚轮冲浪手」（100 m 小组目标与周趣榜奖项），`PUT /v1/challenge-scores` 扩展可选 `scrollMeters` 与 `scrollNotches`。
+- **每日轻目标、反内卷护手上限与 Windows 体验对齐**：
+  - 双端及 macOS WidgetKit 新增每日按键轻目标与护手上限温和提醒（不阻断输入）。
+  - Windows 端补齐 15 分钟节律生物钟（`RhythmView`）、每日画像标签（`DayTags`）、周报/月报/年报统一视图与手动检查更新。
+  - 双端热力图新增 `60%` / `MacBook` / `75%` / `TKL 87` / `全尺寸 104` 五种键盘布局切换。
+- **自建服务 Webhook 播报与开源分发模板**：
+  - `Server/server.py` 新增可选 `--webhook-config` / `KMR_WEBHOOK_CONFIG` 与 `--test-webhook`，支持飞书、企业微信、Slack、Discord 定时脱敏播报。
+  - 新增 `packaging/` 下的 Homebrew Cask、Scoop 与 WinGet 分发清单模板，以及 [V1.3.0 设计规范](docs/v1.3.0/roadmap_and_spec.md) 与 [交互 UI 原型](docs/v1.3.0/ui_design.html)。
 
 ---
 

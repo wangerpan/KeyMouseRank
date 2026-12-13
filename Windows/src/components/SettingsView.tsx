@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, isOfficialUrl, OFFICIAL_FRIENDS_ENDPOINT, serviceOriginLabel } from "../api";
+import { resolveLang, t } from "../i18n";
 import type {
   BackupImportMode,
   ConnectionDiagnostic,
+  DailyGoalsConfig,
   DashboardSnapshot,
   FriendsStateSnapshot,
   GroupSession,
@@ -50,6 +52,20 @@ export function SettingsView({
   const [externalLabel, setExternalLabel] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
+  const [language, setLanguage] = useState(s.language ?? "system");
+  const [syncFolder, setSyncFolder] = useState(s.syncFolder ?? "");
+  const [goals, setGoals] = useState<DailyGoalsConfig>(
+    s.goals ?? {
+      dailyPressGoal: 12000,
+      dailyCursorGoalMeters: 150,
+      handCarePressCap: 25000,
+      sedentaryMinutesCap: 50,
+      remindersEnabled: true,
+    }
+  );
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState("");
+  const lang = resolveLang(language);
 
   const runFriendsAction = async (fn: () => Promise<FriendsStateSnapshot>) => {
     setFriendsErr(null);
@@ -80,6 +96,10 @@ export function SettingsView({
         appearance: overrides?.appearance ?? appearance,
         serviceMode: nextMode,
         customEndpoint: nextEndpoint,
+        language: overrides?.language ?? language,
+        syncFolder: overrides?.syncFolder ?? syncFolder,
+        keyboardLayout: overrides?.keyboardLayout ?? s.keyboardLayout,
+        goals: overrides?.goals ?? goals,
       });
       onSnapshotChange(next);
       setNotice("设置已保存");
@@ -138,21 +158,35 @@ export function SettingsView({
       )}
 
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div className="row-bar">
-          <strong style={{ fontSize: 15 }}>外观与主题（与 macOS 一致）</strong>
-          <div className="segmented">
-            {APPEARANCE_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                className={`seg-btn ${appearance === opt.id ? "active" : ""}`}
-                onClick={() => {
-                  setAppearance(opt.id);
-                  void saveSettings({ appearance: opt.id });
-                }}
-              >
-                {opt.label}
-              </button>
-            ))}
+        <div className="row-bar" style={{ flexWrap: "wrap", gap: 8 }}>
+          <strong style={{ fontSize: 15 }}>{t("外观、主题与语言（与 macOS 一致）", "Appearance, Theme & Language", lang)}</strong>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <select
+              className="select"
+              value={language}
+              onChange={(e) => {
+                setLanguage(e.target.value);
+                void saveSettings({ language: e.target.value });
+              }}
+            >
+              <option value="system">{t("跟随系统语言", "System Language", lang)}</option>
+              <option value="zh-Hans">简体中文</option>
+              <option value="en">English</option>
+            </select>
+            <div className="segmented">
+              {APPEARANCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  className={`seg-btn ${appearance === opt.id ? "active" : ""}`}
+                  onClick={() => {
+                    setAppearance(opt.id);
+                    void saveSettings({ appearance: opt.id });
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -239,6 +273,130 @@ export function SettingsView({
           </label>
           <button className="btn" onClick={() => void saveSettings()}>
             保存设备名
+          </button>
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="row-bar">
+            <strong style={{ fontSize: 13 }}>{t("多设备同步目录（M2 自动合账）", "Multi-Device Sync Folder (Auto-Merge)", lang)}</strong>
+            {(snapshot.archivedYearsCount ?? 0) > 0 && (
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                {t(`冷归档 ${snapshot.archivedYearsCount} 年 / ${snapshot.archivedDayCount} 天`,
+                   `Archived ${snapshot.archivedYearsCount}y / ${snapshot.archivedDayCount}d`, lang)}
+              </span>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 220 }}
+              placeholder={t("输入 OneDrive / Dropbox / NAS 本地同步目录路径", "Enter OneDrive / Dropbox / NAS folder path", lang)}
+              value={syncFolder}
+              onChange={(e) => setSyncFolder(e.target.value)}
+            />
+            <button className="btn" onClick={() => void saveSettings({ syncFolder })}>
+              {t("保存目录", "Save Folder", lang)}
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                try {
+                  await saveSettings({ syncFolder });
+                  onSnapshotChange(await api.syncFolderNow());
+                  setNotice(t("已完成同步目录写入与跨设备扫描", "Sync folder written & scanned", lang));
+                } catch (e) {
+                  setNotice(String(e));
+                }
+              }}
+            >
+              {t("立即同步", "Sync Now", lang)}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <strong style={{ fontSize: 13 }}>{t("每日轻目标与反内卷护手上限（M5）", "Daily Goal & Hand-Care Cap", lang)}</strong>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", fontSize: 12.5 }}>
+            <label>
+              {t("轻目标按键：", "Press Goal:", lang)}
+              <input
+                type="number"
+                className="input"
+                style={{ width: 96, marginLeft: 6, display: "inline-block" }}
+                value={goals.dailyPressGoal}
+                onChange={(e) => setGoals({ ...goals, dailyPressGoal: Math.max(1000, Number(e.target.value) || 12000) })}
+              />
+            </label>
+            <label>
+              {t("护手上限：", "Hand-Care Cap:", lang)}
+              <input
+                type="number"
+                className="input"
+                style={{ width: 96, marginLeft: 6, display: "inline-block" }}
+                value={goals.handCarePressCap}
+                onChange={(e) => setGoals({ ...goals, handCarePressCap: Math.max(2000, Number(e.target.value) || 25000) })}
+              />
+            </label>
+            <label>
+              {t("久坐提醒(分)：", "Break Cap(m):", lang)}
+              <input
+                type="number"
+                className="input"
+                style={{ width: 74, marginLeft: 6, display: "inline-block" }}
+                value={goals.sedentaryMinutesCap}
+                min={15}
+                max={180}
+                onChange={(e) => setGoals({ ...goals, sedentaryMinutesCap: Math.max(15, Math.min(180, Number(e.target.value) || 50)) })}
+              />
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <input
+                type="checkbox"
+                checked={goals.remindersEnabled}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  const next = { ...goals, remindersEnabled: enabled };
+                  setGoals(next);
+                  if (enabled && typeof Notification !== "undefined" && Notification.permission === "default") {
+                    void Notification.requestPermission();
+                  }
+                }}
+              />
+              {t("启用护手通知", "Desktop Alerts", lang)}
+            </label>
+            <button className="btn" onClick={() => void saveSettings({ goals })}>
+              {t("保存目标", "Save Goals", lang)}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }} className="row-bar">
+          <div>
+            <strong style={{ fontSize: 13 }}>{t("版本与轻量检查更新（M7）", "Version & Updates", lang)}</strong>
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              {updateMsg || t("仅发起只读版本查询，零设备标识上报 · 当前 v1.3.0", "Read-only version check, zero telemetry · v1.3.0", lang)}
+            </div>
+          </div>
+          <button
+            className="btn"
+            disabled={checkingUpdate}
+            onClick={async () => {
+              setCheckingUpdate(true);
+              try {
+                const rel = await api.checkUpdates();
+                setUpdateMsg(
+                  rel.tag_name.replace(/^v/i, "") === "1.3.0"
+                    ? t("当前已是最新版本 v1.3.0", "Up to date: v1.3.0", lang)
+                    : t(`发现新版本 ${rel.tag_name}`, `New release available: ${rel.tag_name}`, lang)
+                );
+              } catch (e) {
+                setUpdateMsg(String(e));
+              } finally {
+                setCheckingUpdate(false);
+              }
+            }}
+          >
+            {checkingUpdate ? t("检查中…", "Checking…", lang) : t("检查更新", "Check Updates", lang)}
           </button>
         </div>
       </div>

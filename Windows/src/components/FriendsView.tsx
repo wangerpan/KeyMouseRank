@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isLoopbackUrl, isOfficialUrl, OFFICIAL_FRIENDS_ENDPOINT, serviceOriginLabel } from "../api";
+import { displayKeyName, MEMBER_STATUS_OPTIONS, statusOptionLabel, t, type ResolvedLang } from "../i18n";
 import type {
   ConnectionDiagnostic,
   DashboardSnapshot,
@@ -65,6 +66,8 @@ function awardMeta(kind: string): { title: string; badge: string; goal: string }
       return { title: "马拉松白银奖章", badge: "5 km", goal: "完成 5,000 米（白银）" };
     case "marathon_10k":
       return { title: "马拉松黄金奖章", badge: "10 km", goal: "完成 10,000 米（黄金）" };
+    case "scroll_surfer":
+      return { title: "滚轮冲浪手奖章", badge: "100 m", goal: "累计滚轮 100 米" };
     default:
       return { title: "光标迷你马拉松奖章", badge: "1 km", goal: "完成 1,000 米" };
   }
@@ -158,6 +161,7 @@ export function FriendsView({
   snapshot,
   friends,
   pendingInvite,
+  lang = "zh",
   onClearPendingInvite,
   onFriendsChange,
   onOpenShare,
@@ -165,6 +169,7 @@ export function FriendsView({
   snapshot: DashboardSnapshot;
   friends: FriendsStateSnapshot;
   pendingInvite: GroupInvitation | null;
+  lang?: ResolvedLang;
   onClearPendingInvite: () => void;
   onFriendsChange: (next: FriendsStateSnapshot) => void;
   onOpenShare?: () => void;
@@ -181,6 +186,7 @@ export function FriendsView({
       : "custom";
 
   const [day, setDay] = useState(snapshot.today);
+  const [boardPeriod, setBoardPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [sortCol, setSortCol] = useState<SortColumn>("presses");
   const [ascending, setAscending] = useState(false);
   const [addingGroup, setAddingGroup] = useState(false);
@@ -790,21 +796,53 @@ export function FriendsView({
               管理
             </button>
           )}
-          <select
-            className="select"
-            value={day}
-            onChange={(e) => {
-              const nextDay = e.target.value;
-              setDay(nextDay);
-              runAction(async () => onFriendsChange(await api.friendsRefresh(nextDay)));
-            }}
-          >
-            {recentBeijingDays(30, snapshot.today).map((d) => (
-              <option key={d} value={d}>
-                {d === snapshot.today ? `今天 · ${formatDayLabel(d)}` : formatDayLabel(d)}
-              </option>
-            ))}
-          </select>
+          <div className="segmented">
+            <button
+              className={`seg-btn ${boardPeriod === "daily" ? "active" : ""}`}
+              onClick={() => setBoardPeriod("daily")}
+            >
+              {t("今日", "Today", lang)}
+            </button>
+            <button
+              className={`seg-btn ${boardPeriod === "weekly" ? "active" : ""}`}
+              onClick={() => {
+                setBoardPeriod("weekly");
+                void runAction(async () =>
+                  onFriendsChange(await api.friendsWeeklyBoard(membership.id))
+                );
+              }}
+            >
+              {t("本周", "Week", lang)}
+            </button>
+            <button
+              className={`seg-btn ${boardPeriod === "monthly" ? "active" : ""}`}
+              onClick={() => {
+                setBoardPeriod("monthly");
+                void runAction(async () =>
+                  onFriendsChange(await api.friendsMonthlyBoard(membership.id, snapshot.today.slice(0, 7)))
+                );
+              }}
+            >
+              {t("本月", "Month", lang)}
+            </button>
+          </div>
+          {boardPeriod === "daily" && (
+            <select
+              className="select"
+              value={day}
+              onChange={(e) => {
+                const nextDay = e.target.value;
+                setDay(nextDay);
+                runAction(async () => onFriendsChange(await api.friendsRefresh(nextDay)));
+              }}
+            >
+              {recentBeijingDays(30, snapshot.today).map((d) => (
+                <option key={d} value={d}>
+                  {d === snapshot.today ? `今天 · ${formatDayLabel(d)}` : formatDayLabel(d)}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             className="btn"
             disabled={!activeChallenge}
@@ -923,6 +961,39 @@ export function FriendsView({
             </div>
           </div>
 
+          {activeChallenge.scrollMeters != null && (
+            <div className="card" style={{ padding: "10px 14px" }}>
+              <div className="row-bar">
+                <strong>🌊 {t("本周挑战 · 滚轮冲浪手", "Weekly Challenge · Scroll Surfer", lang)}</strong>
+                <span style={{ fontSize: 12, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                  {Math.min(activeChallenge.scrollGoal ?? 100, activeChallenge.scrollMeters).toFixed(1)} /{" "}
+                  {(activeChallenge.scrollGoal ?? 100).toFixed(0)} m
+                </span>
+              </div>
+              <div className="progress-track" style={{ marginTop: 6 }}>
+                <div
+                  className="progress-fill"
+                  style={{
+                    width: `${Math.min(100, (activeChallenge.scrollMeters / (activeChallenge.scrollGoal ?? 100)) * 100)}%`,
+                    background: "var(--highlight)",
+                  }}
+                />
+              </div>
+              <div className="row-bar" style={{ marginTop: 6, fontSize: 12, color: "var(--text-muted)" }}>
+                <span>
+                  {activeChallenge.scrollComplete
+                    ? t("已达成小组滚轮冲浪手奖章", "Scroll Surfer badge unlocked!", lang)
+                    : t("全组共同滚轮冲刺 100 米", "Group sprint to 100 m total scroll", lang)}
+                </span>
+                {(activeChallenge.ownScrollMeters ?? 0) > 0 && (
+                  <span>
+                    {t("我的贡献", "My scroll", lang)}: {(activeChallenge.ownScrollMeters ?? 0).toFixed(1)} m
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="row-bar">
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{promptText}</span>
             <button
@@ -987,7 +1058,107 @@ export function FriendsView({
         </div>
       )}
 
+      {activeSession.sharing && activeSession.pending == null && (
+        <div className="card row-bar" style={{ padding: "8px 12px", flexWrap: "wrap", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
+              {t("状态：", "Status:", lang)}
+            </span>
+            {MEMBER_STATUS_OPTIONS.map((opt) => {
+              const currentStatus = friends.myStatusByGroup?.[membership.id];
+              const active = currentStatus === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  className={`btn ${active ? "btn-primary" : ""}`}
+                  style={{ padding: "3px 9px", fontSize: 12 }}
+                  disabled={busy}
+                  onClick={() =>
+                    void runAction(async () =>
+                      onFriendsChange(await api.friendsSetStatus(membership.id, active ? null : opt.id))
+                    )
+                  }
+                >
+                  {opt.emoji} {lang === "en" ? opt.en : opt.zh}
+                </button>
+              );
+            })}
+          </div>
+          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+            {t("手动选择 · 次日零点清空 · 不探测前台应用", "Manual only · Clears at midnight · No app tracking", lang)}
+          </span>
+        </div>
+      )}
+
       <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+        {boardPeriod !== "daily" ? (
+          (() => {
+            const isWeekly = boardPeriod === "weekly";
+            const periodBoard = isWeekly
+              ? friends.weeklyBoardsByGroup?.[membership.id]
+              : friends.monthlyBoardsByGroup?.[membership.id];
+            return (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>{t("名次", "Rank", lang)}</th>
+                    <th>{t("昵称", "Member", lang)}</th>
+                    <th style={{ textAlign: "right" }}>{t("活跃天", "Days", lang)}</th>
+                    <th style={{ textAlign: "right" }}>
+                      {isWeekly ? t("本周按键", "Week Presses", lang) : t("本月按键", "Month Presses", lang)}
+                    </th>
+                    <th style={{ textAlign: "right" }}>
+                      {isWeekly ? t("本周光标", "Week Distance", lang) : t("本月光标", "Month Distance", lang)}
+                    </th>
+                    <th style={{ textAlign: "right" }}>
+                      {isWeekly ? t("本周获赞", "Week Kudos", lang) : t("本月获赞", "Month Kudos", lang)}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!periodBoard ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)", padding: 28 }}>
+                        {busy
+                          ? isWeekly
+                            ? t("正在加载本周榜单…", "Loading weekly board…", lang)
+                            : t("正在加载本月榜单…", "Loading monthly board…", lang)
+                          : isWeekly
+                            ? t("点击刷新获取本周榜单", "Click Refresh to load weekly board", lang)
+                            : t("点击刷新获取本月榜单", "Click Refresh to load monthly board", lang)}
+                      </td>
+                    </tr>
+                  ) : (
+                    periodBoard.members.map((m, idx) => {
+                      const own = m.id === membership.id;
+                      const stLabel = statusOptionLabel(m.status, lang);
+                      const kudosVal = isWeekly ? (m.kudosWeek ?? 0) : (m.kudosMonth ?? 0);
+                      return (
+                        <tr key={m.id} className={own ? "own" : ""}>
+                          <td>#{idx + 1}</td>
+                          <td>
+                            {own ? `${t("我", "Me", lang)} · ${m.nickname}` : m.nickname}
+                            {m.platform === "macos" && <span className="badge-platform mac">Mac</span>}
+                            {m.platform === "windows" && <span className="badge-platform win">Win</span>}
+                            {stLabel && (
+                              <span className="pill" style={{ marginLeft: 6, fontSize: 11 }}>{stLabel}</span>
+                            )}
+                          </td>
+                          <td style={{ textAlign: "right" }}>{m.activeDays}</td>
+                          <td style={{ textAlign: "right" }}>{m.presses != null ? m.presses.toLocaleString() : "—"}</td>
+                          <td style={{ textAlign: "right" }}>
+                            {m.distance != null ? formatMeters(m.distance * REF_METERS_PER_POINT) : "—"}
+                          </td>
+                          <td style={{ textAlign: "right" }}>♥ {kudosVal}</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            );
+          })()
+        ) : (
         <table className="table">
           <thead>
             <tr>
@@ -1034,8 +1205,13 @@ export function FriendsView({
                       {own ? `我 · ${m.nickname}` : m.nickname}
                       {m.platform === "macos" && <span className="badge-platform mac">Mac</span>}
                       {m.platform === "windows" && <span className="badge-platform win">Win</span>}
+                      {statusOptionLabel(m.status, lang) && (
+                        <span className="pill" style={{ marginLeft: 6, fontSize: 11 }}>
+                          {statusOptionLabel(m.status, lang)}
+                        </span>
+                      )}
                     </td>
-                    <td>{m.topKey ? `${m.topKey} · ${(m.topKeyCount ?? 0).toLocaleString()} 次` : "—"}</td>
+                    <td>{m.topKey ? `${displayKeyName(m.topKey, lang)} · ${(m.topKeyCount ?? 0).toLocaleString()} 次` : "—"}</td>
                     <td style={{ textAlign: "right" }}>{m.presses != null ? m.presses.toLocaleString() : "—"}</td>
                     <td style={{ textAlign: "right" }}>
                       {m.distance != null ? formatMeters(m.distance * REF_METERS_PER_POINT) : "—"}
@@ -1072,6 +1248,7 @@ export function FriendsView({
             )}
           </tbody>
         </table>
+        )}
       </div>
 
       <div className="row-bar">
@@ -1092,7 +1269,18 @@ export function FriendsView({
           <button
             className="btn"
             disabled={busy}
-            onClick={() => runAction(async () => onFriendsChange(await api.friendsRefresh(day)))}
+            onClick={() =>
+              runAction(async () => {
+                const refreshed = await api.friendsRefresh(day);
+                if (boardPeriod === "weekly") {
+                  onFriendsChange(await api.friendsWeeklyBoard(membership.id));
+                } else if (boardPeriod === "monthly") {
+                  onFriendsChange(await api.friendsMonthlyBoard(membership.id, snapshot.today.slice(0, 7)));
+                } else {
+                  onFriendsChange(refreshed);
+                }
+              })
+            }
           >
             {isOffline && !challengeParticipating ? "重试" : "刷新"}
           </button>

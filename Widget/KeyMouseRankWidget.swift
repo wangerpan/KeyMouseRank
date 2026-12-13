@@ -50,6 +50,17 @@ struct KeyMouseRankWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KeyMouseEntry
 
+    private var lang: ResolvedLanguage {
+        if let raw = entry.snapshot.language, let appLang = AppLanguage(rawValue: raw) {
+            return L10n.resolve(appLang)
+        }
+        return L10n.current
+    }
+
+    private func t(_ zh: String, _ en: String) -> String {
+        L10n.t(zh, en, language: lang)
+    }
+
     private var statusColor: Color {
         switch entry.snapshot.status {
         case "统计中": return .green
@@ -58,11 +69,22 @@ struct KeyMouseRankWidgetEntryView: View {
         }
     }
 
+    private var localizedStatus: String {
+        switch entry.snapshot.status {
+        case "统计中": return t("统计中", "Active")
+        case "已暂停": return t("已暂停", "Paused")
+        case "待授权": return t("待授权", "Permission")
+        case "统计暂不可用": return t("暂不可用", "Unavailable")
+        default: return entry.snapshot.status
+        }
+    }
+
     private func formatMeters(_ meters: Double) -> String {
-        if meters <= 0 { return "0 米" }
-        if meters < 0.01 { return "< 0.01 米" }
+        if meters <= 0 { return t("0 米", "0 m") }
+        if meters < 0.01 { return t("< 0.01 米", "< 0.01 m") }
         let places = meters < 1 ? 2 : 1
-        return "约 \(meters.formatted(.number.precision(.fractionLength(0...places)))) 米"
+        let num = meters.formatted(.number.precision(.fractionLength(0...places)))
+        return t("约 \(num) 米", "\(num) m")
     }
 
     var body: some View {
@@ -80,7 +102,7 @@ struct KeyMouseRankWidgetEntryView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
                 Image(systemName: "keyboard").font(.caption.weight(.semibold)).foregroundStyle(.blue)
-                Text("今日键鼠").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(t("今日键鼠", "Today")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 Circle().fill(statusColor).frame(width: 7, height: 7)
             }
@@ -91,7 +113,7 @@ struct KeyMouseRankWidgetEntryView: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                Text("次按键")
+                Text(t("次按键", "presses"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -103,7 +125,7 @@ struct KeyMouseRankWidgetEntryView: View {
                     .lineLimit(1)
             }
             if entry.snapshot.streakDays > 0 {
-                Label("连胜 \(entry.snapshot.streakDays) 天", systemImage: "flame.fill")
+                Label(t("连胜 \(entry.snapshot.streakDays) 天", "\(entry.snapshot.streakDays)d streak"), systemImage: "flame.fill")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.orange)
             }
@@ -116,14 +138,21 @@ struct KeyMouseRankWidgetEntryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Image(systemName: "keyboard").font(.caption.weight(.semibold)).foregroundStyle(.blue)
-                    Text("键鼠趣味榜").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(t("键鼠趣味榜", "KeyMouseRank")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Circle().fill(statusColor).frame(width: 7, height: 7)
                 }
-                Text("\(entry.snapshot.presses.formatted()) 键")
+                Text(t("\(entry.snapshot.presses.formatted()) 键", "\(entry.snapshot.presses.formatted()) keys"))
                     .font(.title2.bold())
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                if let goal = entry.snapshot.dailyPressGoal, goal > 0 {
+                    let capReached = (entry.snapshot.handCarePressCap ?? Int.max) <= entry.snapshot.presses
+                    let ratio = min(1.0, Double(entry.snapshot.presses) / Double(goal))
+                    ProgressView(value: ratio)
+                        .tint(capReached ? .orange : .blue)
+                        .controlSize(.small)
+                }
                 HStack(spacing: 10) {
                     Label(formatMeters(entry.snapshot.cursorMeters), systemImage: "cursorarrow")
                     Label(formatMeters(entry.snapshot.scrollMeters), systemImage: "arrow.up.and.down")
@@ -132,7 +161,9 @@ struct KeyMouseRankWidgetEntryView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 Spacer(minLength: 0)
-                Label(entry.snapshot.streakDays > 0 ? "工作日连胜 \(entry.snapshot.streakDays) 天" : entry.snapshot.status,
+                Label(entry.snapshot.streakDays > 0
+                      ? t("工作日连胜 \(entry.snapshot.streakDays) 天", "\(entry.snapshot.streakDays)d workday streak")
+                      : localizedStatus,
                       systemImage: entry.snapshot.streakDays > 0 ? "flame.fill" : "pause.circle")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(entry.snapshot.streakDays > 0 ? .orange : .secondary)
@@ -140,7 +171,7 @@ struct KeyMouseRankWidgetEntryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(alignment: .trailing, spacing: 6) {
-                Text("近 7 日按键").font(.caption2).foregroundStyle(.secondary)
+                Text(t("近 7 日按键", "Last 7 Days")).font(.caption2).foregroundStyle(.secondary)
                 HStack(alignment: .bottom, spacing: 5) {
                     ForEach(entry.snapshot.recentDays) { bar in
                         let isToday = bar.day == entry.snapshot.day
@@ -174,8 +205,8 @@ struct KeyMouseRankWidget: Widget {
         StaticConfiguration(kind: kind, provider: KeyMouseProvider()) { entry in
             KeyMouseRankWidgetEntryView(entry: entry)
         }
-        .configurationDisplayName("今日键鼠统计")
-        .description("实时查看今日按键次数、光标与滚轮里程及工作日连胜。")
+        .configurationDisplayName(L10n.t("今日键鼠统计", "Today's KeyMouse"))
+        .description(L10n.t("实时查看今日按键次数、光标与滚轮里程及工作日连胜。", "View today's presses, cursor/scroll distance, and workday streak."))
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

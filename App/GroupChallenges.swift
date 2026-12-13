@@ -70,27 +70,32 @@ struct GroupChallengeCards: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("本周键帽收集").font(.headline)
+                    Text(L10n.t("本周键帽收集", "Keycap Collector")).font(.headline)
                     Spacer()
                     Text("\(challenge.keys.count) / 6").monospacedDigit().foregroundStyle(.secondary)
                 }
                 Text(challenge.weekLabel).font(.caption).foregroundStyle(.secondary)
                 ChallengeKeycaps(keys: challenge.keys)
                 if challenge.keys.count == 6 {
-                    Text("已集齐 · 奖章已解锁").font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.t("已集齐 · 奖章已解锁", "All 6 collected · Badge unlocked")).font(.caption).foregroundStyle(.secondary)
                 } else if let qualifyingKey {
+                    let displayQKey = LocalizedKeyName.display(qualifyingKey)
                     if !challenge.keys.contains(qualifyingKey) {
-                        Text("你的「\(qualifyingKey)」有望成为第 \(challenge.keys.count + 1) 颗 · 零点结算")
+                        Text(L10n.t("你的「\(displayQKey)」有望成为第 \(challenge.keys.count + 1) 颗 · 零点结算",
+                                    "Your \"\(displayQKey)\" may unlock #\(challenge.keys.count + 1) at midnight"))
                             .font(.caption).foregroundStyle(.secondary)
                     } else if let alt = qualifyingAltKey, !challenge.keys.contains(alt) {
-                        Text("「\(qualifyingKey)」已收录 · 备选键「\(alt)」有望补上第 \(challenge.keys.count + 1) 颗")
+                        let displayAlt = LocalizedKeyName.display(alt)
+                        Text(L10n.t("「\(displayQKey)」已收录 · 备选键「\(displayAlt)」有望补上第 \(challenge.keys.count + 1) 颗",
+                                    "\"\(displayQKey)\" in · alt \"\(displayAlt)\" may unlock #\(challenge.keys.count + 1)"))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("你的「\(qualifyingKey)」本周已收录")
+                        Text(L10n.t("你的「\(displayQKey)」本周已收录", "\"\(displayQKey)\" collected this week"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("每天结算一次，集齐 6 种键帽解锁奖章。").font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.t("每天结算一次，集齐 6 种键帽解锁奖章。", "Settled daily; collect 6 keycaps to unlock badge."))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 125, alignment: .topLeading)
@@ -99,7 +104,7 @@ struct GroupChallengeCards: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("光标迷你马拉松").font(.headline)
+                    Text(L10n.t("光标迷你马拉松", "Cursor Marathon")).font(.headline)
                     Spacer()
                     Text(marathonProgress(challenge.meters, goal: challenge.nextMarathonGoal)).monospacedDigit().foregroundStyle(.secondary)
                 }
@@ -107,13 +112,46 @@ struct GroupChallengeCards: View {
                 MarathonTrack(meters: challenge.meters, goal: challenge.nextMarathonGoal, milestones: true, accent: theme.secondary)
                 Text(marathonStatus(challenge)).font(.caption).foregroundStyle(.secondary)
                 if let personalAward {
-                    Label("已获得个人 \(personalAward.tierLabel) 阶段章", systemImage: "medal.fill")
+                    Label(L10n.t("已获得个人 \(personalAward.tierLabel) 阶段章", "Personal \(personalAward.tierLabel) milestone"),
+                          systemImage: "medal.fill")
                         .font(.caption.weight(.semibold))
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 125, alignment: .topLeading)
             .padding(13)
             .background(theme.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 11))
+
+            if let scrollMeters = challenge.scrollMeters {
+                let scrollGoal = challenge.scrollGoal ?? 100.0
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(L10n.t("滚轮冲浪手", "Scroll Surfer")).font(.headline)
+                        Spacer()
+                        Text("\(String(format: "%.1f", min(scrollGoal, scrollMeters))) / \(Int(scrollGoal)) m")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Text(challenge.weekLabel).font(.caption).foregroundStyle(.secondary)
+                    MarathonTrack(meters: scrollMeters, goal: scrollGoal, milestones: false, accent: theme.highlight)
+                    if challenge.scrollComplete == true {
+                        Text(L10n.t("已达成 \(Int(scrollGoal)) 米 · 奖章已解锁", "\(Int(scrollGoal)) m reached · Badge unlocked"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        let remain = max(0, scrollGoal - scrollMeters)
+                        Text(L10n.t("距本周目标还差 \(String(format: "%.1f", remain)) 米",
+                                    "\(String(format: "%.1f", remain)) m left to goal"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let ownScroll = challenge.ownScrollMeters, ownScroll > 0 {
+                        Label(L10n.t("我的滚轮贡献 \(String(format: "%.1f", ownScroll)) 米",
+                                     "My scroll: \(String(format: "%.1f", ownScroll)) m"),
+                              systemImage: "arrow.up.and.down.circle.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 125, alignment: .topLeading)
+                .padding(13)
+                .background(theme.highlight.opacity(0.15), in: RoundedRectangle(cornerRadius: 11))
+            }
         }
     }
 }
@@ -145,7 +183,7 @@ private struct ChallengeKeycaps: View {
         HStack(spacing: 7) {
             ForEach(0..<6) { index in
                 if keys.indices.contains(index) {
-                    Text(keys[index])
+                    Text(LocalizedKeyName.display(keys[index]))
                         .font(.callout.weight(.semibold))
                         .lineLimit(1).minimumScaleFactor(0.65)
                         .foregroundStyle(Color(red: 0.14, green: 0.17, blue: 0.26))

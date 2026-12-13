@@ -1,20 +1,36 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { displayKeyName, t, type ResolvedLang } from "../i18n";
 import type { DashboardSnapshot, ShortcutDef } from "../types";
-import { computeFunSummary, cursorMeters, formatMeters, scrollMeters, topKeys, topShortcuts } from "../utils/metrics";
-import { KeyboardHeatmap } from "./KeyboardHeatmap";
+import { computeFunSummary, cursorMeters, formatMeters, recentBeijingDays, scrollMeters, topKeys, topShortcuts } from "../utils/metrics";
+import { KeyboardHeatmap, type KeyboardLayoutMode } from "./KeyboardHeatmap";
+
+const DISMISSED_RECAP_KEY = "kmr_dismissed_recap_key";
 
 export function TodayView({
   snapshot,
   catalog,
+  lang = "zh",
   onToggleTracking,
+  onDismissSedentary,
+  onOpenReport,
   onOpenAtlas,
 }: {
   snapshot: DashboardSnapshot;
   catalog: ShortcutDef[];
+  lang?: ResolvedLang;
   onToggleTracking: () => void;
+  onDismissSedentary?: () => void;
+  onOpenReport?: () => void;
   onOpenAtlas?: () => void;
 }) {
   const [funExpanded, setFunExpanded] = useState(true);
+  const [dismissedRecap, setDismissedRecap] = useState<string>(() => {
+    try {
+      return localStorage.getItem(DISMISSED_RECAP_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
   const stats = snapshot.current;
   const meters = cursorMeters(stats, snapshot.estimatedMetersPerPoint);
   const sMeters = scrollMeters(stats);
@@ -27,11 +43,128 @@ export function TodayView({
   const unlockedCount = Object.keys(snapshot.unlockedShortcuts).length;
   const catalogTotal = catalog.length || 85;
 
+  const recapPrompt = useMemo(() => {
+    const todayStr = snapshot.today;
+    const [yStr, mStr, dStr] = todayStr.split("-");
+    const year = Number(yStr);
+    const month = Number(mStr);
+    const dayNum = Number(dStr);
+    if (!year || !month || !dayNum) return null;
+
+    // 1st of month in Beijing time -> check last month activity
+    if (dayNum === 1) {
+      const prevM = month === 1 ? 12 : month - 1;
+      const prevY = month === 1 ? year - 1 : year;
+      const prevPrefix = `${prevY}-${String(prevM).padStart(2, "0")}`;
+      const activePrevMonth = Object.entries(snapshot.days).filter(
+        ([k, v]) => k.startsWith(prevPrefix) && v.presses > 0
+      ).length;
+      const key = `M:${prevPrefix}`;
+      if (activePrevMonth >= 3 && dismissedRecap !== key) {
+        return {
+          key,
+          text: t(
+            "上月个人键鼠月报已就绪，点击查看完整生物钟与键盘热力图。",
+            "Last month's report is ready with your chronotype and keyboard heatmap.",
+            lang
+          ),
+        };
+      }
+    }
+
+    // Weekday in Beijing time (Sunday=0 .. Saturday=6)
+    const bjNow = new Date(Date.now() + 8 * 3600_000);
+    const weekday = new Date(`${todayStr}T12:00:00Z`).getUTCDay();
+    const bjHour = bjNow.getUTCHours();
+    const weekDays = recentBeijingDays(7, todayStr);
+    const activeInWindow = weekDays.filter((d) => (snapshot.days[d]?.presses ?? 0) > 0).length;
+    const weekKey = `W:${weekDays[0] ?? todayStr}`;
+    if (dismissedRecap !== weekKey && activeInWindow >= 3) {
+      if (weekday === 5 && bjHour >= 18) {
+        return {
+          key: weekKey,
+          text: t(
+            "本周个人键鼠周报已生成，周末前不妨回顾一下本周节奏。",
+            "This week's review is ready — inspect your weekly rhythm and heatmap.",
+            lang
+          ),
+        };
+      }
+      if (weekday === 1) {
+        return {
+          key: weekKey,
+          text: t(
+            "上周个人键鼠周报已生成，点击查看最近 7 日总结。",
+            "Last week's review is ready — view your 7-day summary.",
+            lang
+          ),
+        };
+      }
+    }
+    return null;
+  }, [snapshot.today, snapshot.days, dismissedRecap, lang]);
+
+  const dismissRecapBanner = (key: string) => {
+    setDismissedRecap(key);
+    try {
+      localStorage.setItem(DISMISSED_RECAP_KEY, key);
+    } catch {
+      // ignore storage failure
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       {snapshot.storageWarning && (
         <div className="card" style={{ borderColor: "rgba(234, 88, 12, 0.35)", color: "#ea580c" }}>
           {snapshot.storageWarning}
+        </div>
+      )}
+
+      {snapshot.sedentaryBannerActive && (
+        <div
+          className="card row-bar"
+          style={{
+            background: "rgba(234, 88, 12, 0.10)",
+            borderColor: "rgba(234, 88, 12, 0.35)",
+          }}
+        >
+          <span>
+            {t(
+              `🖐️ 连续输入已达 ${snapshot.settings.goals?.sedentaryMinutesCap ?? 50} 分钟，起身喝口水、活动一下手腕吧。`,
+              `🖐️ Continuous input reached ${snapshot.settings.goals?.sedentaryMinutesCap ?? 50} min — take a gentle wrist break.`,
+              lang
+            )}
+          </span>
+          <button className="btn" onClick={() => onDismissSedentary?.()}>
+            {t("知道了", "Dismiss", lang)}
+          </button>
+        </div>
+      )}
+
+      {recapPrompt && (
+        <div
+          className="card row-bar"
+          style={{
+            background: "rgba(var(--primary-rgb), 0.10)",
+            borderColor: "rgba(var(--primary-rgb), 0.28)",
+          }}
+        >
+          <span>📄 {recapPrompt.text}</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                dismissRecapBanner(recapPrompt.key);
+                onOpenReport?.();
+              }}
+            >
+              {t("立即查看", "View", lang)}
+            </button>
+            <button className="btn" onClick={() => dismissRecapBanner(recapPrompt.key)}>
+              {t("关闭", "Dismiss", lang)}
+            </button>
+          </div>
         </div>
       )}
 
@@ -66,31 +199,69 @@ export function TodayView({
 
       <div className="grid-4">
         <div className="kpi-card accent-primary">
-          <div className="kpi-title">按键次数</div>
+          <div className="kpi-title">{t("按键次数", "Key Presses", lang)}</div>
           <div className="kpi-value">{stats.presses.toLocaleString()}</div>
-          <div className="kpi-sub">{fun.fingerWeightText ?? "今日累计敲击"}</div>
+          <div className="kpi-sub">{fun.fingerWeightText ?? t("今日累计敲击", "Today's total", lang)}</div>
         </div>
         <div className="kpi-card accent-secondary">
-          <div className="kpi-title">光标移动</div>
+          <div className="kpi-title">{t("光标移动", "Cursor Distance", lang)}</div>
           <div className="kpi-value">{formatMeters(meters)}</div>
-          <div className="kpi-sub">{fun.trackLapsText ?? "按显示器物理 DPI 换算"}</div>
+          <div className="kpi-sub">{fun.trackLapsText ?? t("按显示器物理 DPI 换算", "Scaled by display DPI", lang)}</div>
         </div>
         <div className="kpi-card accent-highlight">
-          <div className="kpi-title">鼠标点击与滚轮</div>
-          <div className="kpi-value">{stats.mouseClicks ? `${totalClicks.toLocaleString()} 次` : "—"}</div>
+          <div className="kpi-title">{t("鼠标点击与滚轮", "Clicks & Scroll", lang)}</div>
+          <div className="kpi-value">{stats.mouseClicks ? `${totalClicks.toLocaleString()}` : "—"}</div>
           <div className="kpi-sub">
             {stats.mouseClicks
-              ? `左 ${stats.mouseClicks.left} · 右 ${stats.mouseClicks.right}${middle > 0 ? ` · 中 ${middle}` : ""}`
-              : "暂无点击记录"}
-            {sMeters > 0 ? ` · 滚轮 ${formatMeters(sMeters)}` : ""}
+              ? `${t("左", "L", lang)} ${stats.mouseClicks.left} · ${t("右", "R", lang)} ${stats.mouseClicks.right}${middle > 0 ? ` · ${t("中", "M", lang)} ${middle}` : ""}`
+              : t("暂无点击记录", "No clicks yet", lang)}
+            {sMeters > 0 ? ` · ${t("滚轮", "Scroll", lang)} ${formatMeters(sMeters)}` : ""}
           </div>
         </div>
         <div className="kpi-card accent-tertiary">
-          <div className="kpi-title">今日黑马键</div>
-          <div className="kpi-value">{fun.darkHorse ? `${fun.darkHorse.name} · ${fun.darkHorse.count}` : "—"}</div>
-          <div className="kpi-sub">{fun.backspaceSummary ?? "排除退格与空格后的高频键"}</div>
+          <div className="kpi-title">{t("今日黑马键", "Dark Horse Key", lang)}</div>
+          <div className="kpi-value">
+            {fun.darkHorse ? `${displayKeyName(fun.darkHorse.name, lang)} · ${fun.darkHorse.count}` : "—"}
+          </div>
+          <div className="kpi-sub">{fun.backspaceSummary ?? t("排除退格与空格后的高频键", "Top key excluding Space & Backspace", lang)}</div>
         </div>
       </div>
+
+      {(() => {
+        const goals = snapshot.settings.goals;
+        if (!goals || goals.dailyPressGoal <= 0) return null;
+        const capReached = goals.handCarePressCap > 0 && stats.presses >= goals.handCarePressCap;
+        const ratio = Math.min(100, Math.round((stats.presses / goals.dailyPressGoal) * 100));
+        return (
+          <div
+            className="card"
+            style={{
+              padding: "10px 14px",
+              borderColor: capReached ? "rgba(234, 88, 12, 0.35)" : "var(--border)",
+            }}
+          >
+            <div className="row-bar" style={{ marginBottom: 6, fontSize: 12.5 }}>
+              <strong style={{ color: capReached ? "#ea580c" : "var(--text)" }}>
+                {capReached
+                  ? t(`🖐️ 今日已达护手上限（${goals.handCarePressCap.toLocaleString()} 键），建议让手腕休息`, `🖐️ Hand-care cap (${goals.handCarePressCap.toLocaleString()}) reached — take a break`, lang)
+                  : t(`🎯 今日轻目标 · 护手上限 ${goals.handCarePressCap.toLocaleString()} 键`, `🎯 Daily Goal · Hand-care cap ${goals.handCarePressCap.toLocaleString()}`, lang)}
+              </strong>
+              <span style={{ color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                {stats.presses.toLocaleString()} / {goals.dailyPressGoal.toLocaleString()} ({ratio}%)
+              </span>
+            </div>
+            <div style={{ height: 6, borderRadius: 999, background: "var(--surface-muted)", overflow: "hidden" }}>
+              <div
+                style={{
+                  width: `${ratio}%`,
+                  height: "100%",
+                  background: capReached ? "#ea580c" : "var(--primary)",
+                }}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="grid-2">
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -108,7 +279,11 @@ export function TodayView({
                 开启统计并在任意窗口敲击键盘或移动鼠标后，这里会实时点亮热力分布。
               </div>
             ) : (
-              <KeyboardHeatmap keys={stats.keys} />
+              <KeyboardHeatmap
+                keys={stats.keys}
+                initialLayout={(snapshot.settings.keyboardLayout as KeyboardLayoutMode) || "macbook"}
+                lang={lang}
+              />
             )}
           </div>
 

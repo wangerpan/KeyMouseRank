@@ -20,6 +20,25 @@ enum TagTheme: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    var displayName: String {
+        switch self {
+        case .general: return L10n.t("通用", "General")
+        case .writing: return L10n.t("内容写作、翻译", "Writing & Translation")
+        case .editing: return L10n.t("编辑、校对", "Editing & Proofreading")
+        case .development: return L10n.t("研发、测试", "Engineering & QA")
+        case .dataEntry: return L10n.t("数据分析、财务、录入", "Data, Finance & Entry")
+        case .design: return L10n.t("平面设计、排版", "Design & Layout")
+        case .media: return L10n.t("视频剪辑、音频制作", "Video & Audio")
+        case .project: return L10n.t("产品、项目管理", "Product & PM")
+        case .support: return L10n.t("客服、销售支持", "Support & Sales")
+        case .commerce: return L10n.t("运营、电商", "Operations & Commerce")
+        case .administration: return L10n.t("行政、法务、档案", "Admin & Legal")
+        case .research: return L10n.t("研究、教学、调研", "Research & Teaching")
+        case .engineering: return L10n.t("工程制图、三维建模", "CAD & 3D Modeling")
+        case .games: return L10n.t("游戏、休闲", "Gaming & Leisure")
+        }
+    }
+
     private var preferred: [DayTag] {
         switch self {
         case .general: return []
@@ -43,14 +62,14 @@ enum TagTheme: String, CaseIterable, Identifiable {
 
     func title(for tag: DayTag) -> String {
         switch (self, tag) {
-        case (.design, .pointer): return "画布巡游者"
-        case (.dataEntry, .arrows): return "方向键巡表员"
-        case (.engineering, .arrows): return "方向微调派"
-        case (.media, .spaces): return "空格节拍手"
-        case (.commerce, .files): return "素材整理员"
-        case (.research, .find): return "关键词猎手"
-        case (.research, .screenshot): return "资料快照派"
-        default: return tag.rawValue
+        case (.design, .pointer): return L10n.t("画布巡游者", "Canvas Navigator")
+        case (.dataEntry, .arrows): return L10n.t("方向键巡表员", "Sheet Arrow Walker")
+        case (.engineering, .arrows): return L10n.t("方向微调派", "Precision Nudger")
+        case (.media, .spaces): return L10n.t("空格节拍手", "Spacebar Playback")
+        case (.commerce, .files): return L10n.t("素材整理员", "Asset Organizer")
+        case (.research, .find): return L10n.t("关键词猎手", "Keyword Hunter")
+        case (.research, .screenshot): return L10n.t("资料快照派", "Snapshot Collector")
+        default: return tag.displayTitle
         }
     }
 }
@@ -92,6 +111,45 @@ enum DayTag: String, Identifiable {
     case print = "文稿输出派"
 
     var id: Self { self }
+
+    var displayTitle: String {
+        switch self {
+        case .pointer: return L10n.t("光标漫游者", "Cursor Explorer")
+        case .keyboardOutput: return L10n.t("键盘输出派", "Keyboard Powerhouse")
+        case .bothActive: return L10n.t("键鼠双开", "Dual Input Pro")
+        case .wasd: return L10n.t("WASD 战士", "WASD Warrior")
+        case .arrows: return L10n.t("方向键选手", "Arrow Navigator")
+        case .repetition: return L10n.t("连击选手", "Combo Striker")
+        case .digits: return L10n.t("数字录入派", "Number Cruncher")
+        case .coordinates: return L10n.t("坐标录入派", "Coordinate Typist")
+        case .spaces: return L10n.t("空格常客", "Spacebar Regular")
+        case .returnKey: return L10n.t("回车利落派", "Crisp Returner")
+        case .deletion: return L10n.t("退格修订派", "Revision Editor")
+        case .punctuation: return L10n.t("标点讲究派", "Punctuation Crafter")
+        case .symbols: return L10n.t("符号密集派", "Symbol Coder")
+        case .timeline: return L10n.t("时间轴穿梭者", "Timeline Scrubbing")
+        case .horizontal: return L10n.t("逐格细调派", "Frame Nudger")
+        case .confirm: return L10n.t("确认接力员", "Tab & Confirm")
+        case .copyPaste: return L10n.t("复制粘贴搭档", "Copy-Paste Duo")
+        case .undo: return L10n.t("撤销常客", "Undo Explorer")
+        case .save: return L10n.t("随手保存", "Quick Saver")
+        case .find: return L10n.t("查找达人", "Search Finder")
+        case .appSwitch: return L10n.t("应用穿梭者", "App Switcher")
+        case .tile: return L10n.t("窗口调度员", "Window Tiler")
+        case .screenshot: return L10n.t("截图收藏家", "Screenshot Saver")
+        case .files: return L10n.t("文件整理员", "File Organizer")
+        case .format: return L10n.t("排版讲究派", "Style Formatter")
+        case .selection: return L10n.t("选区掌控者", "Selection Master")
+        case .inputSource: return L10n.t("输入法切换派", "Input Switcher")
+        case .shortcutUse: return L10n.t("快捷键派", "Shortcut Virtuoso")
+        case .refresh: return L10n.t("刷新巡检派", "Live Refresher")
+        case .alignment: return L10n.t("对齐控", "Alignment Keeper")
+        case .tabs: return L10n.t("标签页来回派", "Tab Juggler")
+        case .newTab: return L10n.t("新页开拓者", "New Tab Opener")
+        case .saveAs: return L10n.t("版本留存派", "Version Archiver")
+        case .print: return L10n.t("文稿输出派", "Document Printer")
+        }
+    }
 }
 
 struct DayTagMatch: Identifiable {
@@ -116,15 +174,17 @@ struct DailyDiscovery {
     let referenceDays: [String]
 
     var referenceText: String {
-        let recent = referenceDays.sorted().suffix(5).map(RankDay.label).joined(separator: "、")
-        return "参考 \(referenceDays.count) 个可比记录日 · 最近参考日 \(recent)"
+        let sep = L10n.isEnglish ? ", " : "、"
+        let recent = referenceDays.sorted().suffix(5).map(RankDay.label).joined(separator: sep)
+        return L10n.t("参考 \(referenceDays.count) 个可比记录日 · 最近参考日 \(recent)",
+                      "Compared across \(referenceDays.count) similar days · Latest \(recent)")
     }
 }
 
 struct DayTagReport {
     var matches: [DayTagMatch] = []
     var habits: [LongTermHabit] = []
-    var emptyReason = "暂无键鼠记录"
+    var emptyReason = L10n.t("暂无键鼠记录", "No key or mouse activity yet")
     var rhythm: DayRhythmComparison?
 
     var confirmed: [DayTagMatch] { matches.filter(\.confirmed) }
@@ -270,25 +330,36 @@ enum DayTagEngine {
         }
 
         func reason(for ratio: Ratio, inputShare: Ratio?, support: Ratio?) -> String {
+            let desc = localizedDescription
             if let inputShare {
-                return "\(description)占快捷键统计开启期间非修饰键输入的 \(share(inputShare))，占已记录快捷键的 \(share(ratio))" + balanceReason
+                return L10n.t(
+                    "\(desc)占快捷键统计开启期间非修饰键输入的 \(share(inputShare))，占已记录快捷键的 \(share(ratio))" + balanceReason,
+                    "\(desc) made up \(share(inputShare)) of non-modifier input while shortcuts were enabled, and \(share(ratio)) of shortcuts" + balanceReason
+                )
             }
             if case .shortcutUse = measure, let support {
-                return "全部快捷键占统计开启期间非修饰键输入的 \(share(ratio))。除最常用组合外，其余组合占已记录快捷键的 \(share(support))"
+                return L10n.t(
+                    "全部快捷键占统计开启期间非修饰键输入的 \(share(ratio))。除最常用组合外，其余组合占已记录快捷键的 \(share(support))",
+                    "All shortcuts made up \(share(ratio)) of non-modifier input; combos outside the top pair made up \(share(support))"
+                )
             }
-            return "\(description)占当天非修饰键的 \(share(ratio))" + balanceReason
+            return L10n.t("\(desc)占当天非修饰键的 \(share(ratio))" + balanceReason,
+                          "\(desc) made up \(share(ratio)) of non-modifier presses today" + balanceReason)
         }
 
         private func share(_ ratio: Ratio) -> String {
             let value = ratio.value.formatted(.percent.precision(.fractionLength(0...2)))
-            return "\(value)（\(ratio.count.formatted())/\(ratio.total.formatted())）"
+            return L10n.t("\(value)（\(ratio.count.formatted())/\(ratio.total.formatted())）",
+                          "\(value) (\(ratio.count.formatted())/\(ratio.total.formatted()))")
         }
 
         func historyReason(for ratio: Double) -> String {
             let value = DayTagEngine.precisePercent(ratio)
             switch measure {
-            case .shortcuts, .shortcutUse: return "历史占同期非修饰键的中位数约为 \(value)"
-            default: return "历史通常约占 \(value)"
+            case .shortcuts, .shortcutUse:
+                return L10n.t("历史占同期非修饰键的中位数约为 \(value)", "Historical median share of input: ~\(value)")
+            default:
+                return L10n.t("历史通常约占 \(value)", "Historical typical share: ~\(value)")
             }
         }
 
@@ -308,35 +379,78 @@ enum DayTagEngine {
 
         func observation(ratio: Ratio, inputShare: Ratio?, support: (Ratio, Double)?) -> String? {
             if let inputShare, !inputShare.confirms(DayTagEngine.minimumShortcutInputShare) {
-                return "整体输入占比虽达到 2%，保守估计仍低于 2%。"
+                return L10n.t("整体输入占比虽达到 2%，保守估计仍低于 2%。",
+                              "Overall input share reached 2%, though lower bound is still below 2%.")
             }
             if !ratio.confirms(threshold) {
                 let category: String
                 switch measure {
-                case .shortcuts: category = "快捷键内部占比"
-                case .shortcutUse: category = "整体输入占比"
-                default: category = "按键占比"
+                case .shortcuts: category = L10n.t("快捷键内部占比", "Share within shortcuts")
+                case .shortcutUse: category = L10n.t("整体输入占比", "Overall input share")
+                default: category = L10n.t("按键占比", "Key share")
                 }
-                return "\(category)尚未稳定达到 \(DayTagEngine.precisePercent(threshold))。"
+                return L10n.t("\(category)尚未稳定达到 \(DayTagEngine.precisePercent(threshold))。",
+                              "\(category) has not yet reliably cleared \(DayTagEngine.precisePercent(threshold)).")
             }
             if let (balance, minimum) = support, !balance.confirms(minimum) {
                 if tag == .copyPaste {
-                    return "复制加粘贴中，较少使用的一项占 \(DayTagEngine.precisePercent(balance.value))，保守估计仍低于 25%。"
+                    return L10n.t("复制加粘贴中，较少使用的一项占 \(DayTagEngine.precisePercent(balance.value))，保守估计仍低于 25%。",
+                                  "The smaller half of Copy+Paste is at \(DayTagEngine.precisePercent(balance.value)), still under 25% lower bound.")
                 }
-                let label = tag == .shortcutUse ? "排除最多用组合后的占比" : "组内用量分布"
-                return "\(label)尚未稳定达到 \(DayTagEngine.precisePercent(minimum)) 的要求。"
+                let label = tag == .shortcutUse
+                    ? L10n.t("排除最多用组合后的占比", "Share excluding top shortcut")
+                    : L10n.t("组内用量分布", "In-group distribution")
+                return L10n.t("\(label)尚未稳定达到 \(DayTagEngine.precisePercent(minimum)) 的要求。",
+                              "\(label) has not yet reliably cleared \(DayTagEngine.precisePercent(minimum)).")
             }
             return nil
         }
 
+        var localizedDescription: String {
+            switch tag {
+            case .wasd: return "W/A/S/D"
+            case .arrows: return L10n.t("四个方向键", "4 Arrow keys")
+            case .repetition: return L10n.t("最常用的三个键", "Top 3 keys")
+            case .digits: return L10n.t("数字键", "Digit keys")
+            case .coordinates: return L10n.t("数字和小数点键", "Digits & decimal")
+            case .spaces: return L10n.t("空格", "Spacebar")
+            case .returnKey: return L10n.t("回车", "Return")
+            case .deletion: return L10n.t("退格和向前删除", "Delete & Forward Delete")
+            case .punctuation: return L10n.t("标点键", "Punctuation keys")
+            case .symbols: return L10n.t("方括号、斜杠、等号等键位", "Brackets, slashes & operators")
+            case .timeline: return "J/K/L"
+            case .horizontal: return L10n.t("左右方向键", "Left/Right arrows")
+            case .confirm: return L10n.t("回车和 Tab", "Return & Tab")
+            case .copyPaste: return L10n.t("复制和粘贴", "Copy & Paste")
+            case .undo: return L10n.t("撤销和重做", "Undo & Redo")
+            case .save: return L10n.t("保存", "Save")
+            case .find: return L10n.t("查找类组合", "Find shortcuts")
+            case .appSwitch: return L10n.t("切换 App", "App Switcher")
+            case .tile: return L10n.t("窗口排列类组合", "Window tiling shortcuts")
+            case .screenshot: return L10n.t("截图与录屏类组合", "Screenshot shortcuts")
+            case .files: return L10n.t("文件夹、边栏和废纸篓类组合", "File & folder shortcuts")
+            case .format: return L10n.t("粗体、下划线和样式类组合", "Formatting shortcuts")
+            case .selection: return L10n.t("按字、词或段扩选", "Text selection shortcuts")
+            case .inputSource: return L10n.t("输入源切换组合", "Input source switch")
+            case .shortcutUse: return L10n.t("快捷键触发量", "Shortcut trigger rate")
+            case .refresh: return "⌘R"
+            case .alignment: return L10n.t("左对齐、右对齐和居中", "Alignment shortcuts")
+            case .tabs: return L10n.t("新建和关闭标签页或窗口", "New/Close tab shortcuts")
+            case .newTab: return L10n.t("新建标签页或窗口", "New tab/window shortcuts")
+            case .saveAs: return L10n.t("另存或复制文稿", "Save As / Duplicate")
+            case .print: return L10n.t("打印组合", "Print shortcut")
+            default: return description
+            }
+        }
+
         var balanceReason: String {
             switch tag {
-            case .wasd: return "，至少三个键各占这组用量的 10%"
-            case .copyPaste: return "，复制和粘贴各占这组用量的至少 25%"
-            case .repetition: return "，第二常用键占这组用量的至少 20%"
-            case .arrows, .horizontal: return "，用量分布在多个方向"
-            case .timeline: return "，用量分布在多个键上"
-            case .tabs: return "，新建和关闭的操作都比较常见"
+            case .wasd: return L10n.t("，至少三个键各占这组用量的 10%", ", with at least 3 keys ≥10% each")
+            case .copyPaste: return L10n.t("，复制和粘贴各占这组用量的至少 25%", ", with Copy & Paste ≥25% each")
+            case .repetition: return L10n.t("，第二常用键占这组用量的至少 20%", ", with 2nd top key ≥20%")
+            case .arrows, .horizontal: return L10n.t("，用量分布在多个方向", ", distributed across directions")
+            case .timeline: return L10n.t("，用量分布在多个键上", ", distributed across keys")
+            case .tabs: return L10n.t("，新建和关闭的操作都比较常见", ", with both open & close active")
             default: return ""
             }
         }
@@ -428,9 +542,15 @@ enum DayTagEngine {
             return firstChange == secondChange ? first.key < second.key : firstChange > secondChange
         }.first
         guard let candidate else { return nil }
-        return DailyDiscovery(title: "用键新面孔 · \(candidate.key)",
-                              detail: "\(RankDay.label(day.date))按下 \(candidate.share.count.formatted()) 次，占非修饰键 \(precisePercent(candidate.share.value))，历史通常为 \(precisePercent(candidate.usual))。",
-                              referenceDays: comparable.map(\.date))
+        let displayKey = LocalizedKeyName.display(candidate.key)
+        return DailyDiscovery(
+            title: L10n.t("用键新面孔 · \(displayKey)", "Key Spotlight · \(displayKey)"),
+            detail: L10n.t(
+                "\(RankDay.label(day.date))按下 \(candidate.share.count.formatted()) 次，占非修饰键 \(precisePercent(candidate.share.value))，历史通常为 \(precisePercent(candidate.usual))。",
+                "Pressed \(candidate.share.count.formatted()) times on \(RankDay.label(day.date)) (\(precisePercent(candidate.share.value)) of non-modifiers vs \(precisePercent(candidate.usual)) usual)."
+            ),
+            referenceDays: comparable.map(\.date)
+        )
     }
 
     static func evaluate(_ day: TagDay, history: [TagDay], theme: TagTheme, live: Bool,
@@ -438,9 +558,11 @@ enum DayTagEngine {
         let (comparable, minimumCoverage) = comparableHistory(for: day, history: history)
         let coverageNote: String?
         if let minimumCoverage, let seconds = day.observedSeconds, seconds < minimumCoverage {
-            coverageNote = "只记录了 \(Int(seconds / 60)) 分钟，全天表现待观察。"
+            coverageNote = L10n.t("只记录了 \(Int(seconds / 60)) 分钟，全天表现待观察。",
+                                  "Only \(Int(seconds / 60)) min observed; full-day pattern pending.")
         } else if day.observedSeconds == nil {
-            coverageNote = "这天缺少统计时长，全天表现待观察。"
+            coverageNote = L10n.t("这天缺少统计时长，全天表现待观察。",
+                                  "Observed duration missing; full-day pattern pending.")
         } else {
             coverageNote = nil
         }
@@ -457,13 +579,15 @@ enum DayTagEngine {
             .map { LongTermHabit(id: $0.tag, title: theme.title(for: $0.tag), detail: $0.reason) }
         let emptyReason: String
         if !day.hasActivity {
-            emptyReason = "暂无键鼠记录"
+            emptyReason = L10n.t("暂无键鼠记录", "No key or mouse activity yet")
         } else if let coverageNote {
             emptyReason = coverageNote
         } else if comparable.days.count < minimumHistoryDays {
-            emptyReason = "观察中 · 至少需要 \(minimumHistoryDays) 天可比记录来判断今日特色"
+            emptyReason = L10n.t("观察中 · 至少需要 \(minimumHistoryDays) 天可比记录来判断今日特色",
+                                 "Observing · At least \(minimumHistoryDays) comparable days needed")
         } else {
-            emptyReason = "当天暂无明显偏离平时的按键或活跃量"
+            emptyReason = L10n.t("当天暂无明显偏离平时的按键或活跃量",
+                                 "No notable deviation from your usual pattern")
         }
         return DayTagReport(matches: matches, habits: habits, emptyReason: emptyReason, rhythm: rhythm.comparison)
     }
@@ -499,12 +623,17 @@ enum DayTagEngine {
         let reasons = [
             coverageNote,
             rule.observation(ratio: ratio, inputShare: inputShare, support: support),
-            usual == nil ? "可比历史记录不足 \(minimumHistoryDays) 天，暂无法确认是否比平时更突出。" : nil
+            usual == nil ? L10n.t("可比历史记录不足 \(minimumHistoryDays) 天，暂无法确认是否比平时更突出。",
+                                  "Under \(minimumHistoryDays) comparable days; prominence unconfirmed.") : nil
         ].compactMap { $0 }
         return Candidate(tag: rule.tag, family: rule.measure.family,
                          reason: rule.reason(for: ratio, inputShare: inputShare, support: support?.0),
-                         observation: reasons.isEmpty ? nil : reasons.joined(), strength: ratio.value / rule.threshold, broad: rule.broad,
-                         reference: usual.map { rule.historyReason(for: $0) + " · 今日特色要求高出至少 2 个百分点" })
+                         observation: reasons.isEmpty ? nil : reasons.joined(separator: " "),
+                         strength: ratio.value / rule.threshold, broad: rule.broad,
+                         reference: usual.map {
+                             rule.historyReason(for: $0) + L10n.t(" · 今日特色要求高出至少 2 个百分点",
+                                                                   " · Today must exceed baseline by ≥2pp")
+                         })
     }
 
     private static func habit(for rule: Rule, baseline: Baseline) -> Candidate? {
@@ -548,10 +677,17 @@ enum DayTagEngine {
             return ([], rates)
         }
         let observation = coverageNote
-            ?? (Double(total.activeMinutes) < usualMinutes * coverageRatio ? "同期有输入的分钟偏少，累计量仍需观察。" : nil)
-            ?? (!movement.stable || !typing.stable ? "近期可比样本仍偏少，历史分位暂不稳定。" : nil)
-        let period = endSlot == RhythmDay.slotsPerDay ? "全天" : "截至 \(RhythmDay.timeLabel(endSlot))"
-        var detail = "\(period)累计按键量在同期历史中的位置约为 \(percent(typing.rank))，光标移动量约为 \(percent(movement.rank))。"
+            ?? (Double(total.activeMinutes) < usualMinutes * coverageRatio
+                ? L10n.t("同期有输入的分钟偏少，累计量仍需观察。", "Fewer active minutes so far; volume still pending.") : nil)
+            ?? (!movement.stable || !typing.stable
+                ? L10n.t("近期可比样本仍偏少，历史分位暂不稳定。", "Too few comparable samples; percentile unstable.") : nil)
+        let period = endSlot == RhythmDay.slotsPerDay
+            ? L10n.t("全天", "Full day")
+            : L10n.t("截至 \(RhythmDay.timeLabel(endSlot))", "As of \(RhythmDay.timeLabel(endSlot))")
+        var detail = L10n.t(
+            "\(period)累计按键量在同期历史中的位置约为 \(percent(typing.rank))，光标移动量约为 \(percent(movement.rank))。",
+            "\(period) keystrokes rank ~\(percent(typing.rank)) vs history; cursor movement ~\(percent(movement.rank))."
+        )
         let tag: DayTag
         let strength: Double
         if movement.rank >= 0.75, typing.rank <= 0.25, total.meters > 0 {
@@ -562,7 +698,8 @@ enum DayTagEngine {
             guard letters.confirms(0.5) else { return ([], rates) }
             tag = .keyboardOutput
             strength = typing.rank - movement.rank
-            detail += "当天已记录的非修饰键中，字母和空格占 \(precisePercent(letters.value))。"
+            detail += L10n.t("当天已记录的非修饰键中，字母和空格占 \(precisePercent(letters.value))。",
+                             " Letters & Spacebar made up \(precisePercent(letters.value)) of non-modifiers.")
         } else if typing.rank >= 0.75, movement.rank >= 0.75, total.presses > 0, total.meters > 0 {
             tag = .bothActive
             strength = min(typing.rank, movement.rank)

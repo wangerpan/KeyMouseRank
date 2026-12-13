@@ -42,42 +42,105 @@ struct FriendRow: Codable, Identifiable {
     var leftClicks: Int?
     var rightClicks: Int?
     var platform: String?
+    var status: String?
     var kudosToday: Int?
     var kudosWeek: Int?
     var likedByMe: Bool?
 }
 
+enum MemberStatusTag: String, CaseIterable, Identifiable {
+    case coding
+    case grinding
+    case meeting
+    case chilling
+    case focus
+
+    var id: Self { self }
+
+    var emoji: String {
+        switch self {
+        case .coding: return "💻"
+        case .grinding: return "🔥"
+        case .meeting: return "🎙️"
+        case .chilling: return "☕"
+        case .focus: return "🎧"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .coding: return L10n.t("专注编码", "Coding")
+        case .grinding: return L10n.t("疯狂赶需求", "Shipping")
+        case .meeting: return L10n.t("开会沟通中", "In Meeting")
+        case .chilling: return L10n.t("摸鱼充电中", "Chilling")
+        case .focus: return L10n.t("勿扰冲刺", "Deep Focus")
+        }
+    }
+
+    var badgeText: String { "\(emoji) \(label)" }
+}
+
+struct PeriodBoardMember: Codable, Identifiable {
+    let id: String
+    let nickname: String
+    let presses: Int?
+    let distance: Double?
+    let activeDays: Int
+    let kudosMonth: Int?
+    let kudosWeek: Int?
+    let platform: String?
+    let status: String?
+
+    var periodKudos: Int { kudosWeek ?? kudosMonth ?? 0 }
+}
+
+typealias MonthlyBoardMember = PeriodBoardMember
+
+struct WeeklyBoardResponse: Codable {
+    let weekStart: String
+    let weekEnd: String
+    let members: [PeriodBoardMember]
+}
+
+struct MonthlyBoardResponse: Codable {
+    let month: String
+    let members: [PeriodBoardMember]
+}
+
 struct GroupAward: Decodable, Identifiable {
     enum Kind: String, Decodable {
-        case keys, marathon, marathon_2k, marathon_5k, marathon_10k
+        case keys, marathon, marathon_2k, marathon_5k, marathon_10k, scroll_surfer
 
         var title: String {
             switch self {
-            case .keys: return "键帽收集奖章"
-            case .marathon: return "光标迷你马拉松奖章"
-            case .marathon_2k: return "马拉松青铜奖章"
-            case .marathon_5k: return "马拉松白银奖章"
-            case .marathon_10k: return "马拉松黄金奖章"
+            case .keys: return L10n.t("键帽收集奖章", "Keycap Collector")
+            case .marathon: return L10n.t("光标迷你马拉松奖章", "Cursor Mini Marathon")
+            case .marathon_2k: return L10n.t("马拉松青铜奖章", "Marathon Bronze")
+            case .marathon_5k: return L10n.t("马拉松白银奖章", "Marathon Silver")
+            case .marathon_10k: return L10n.t("马拉松黄金奖章", "Marathon Gold")
+            case .scroll_surfer: return L10n.t("滚轮冲浪手奖章", "Scroll Surfer")
             }
         }
 
         var badgeLabel: String {
             switch self {
-            case .keys: return "6 键"
+            case .keys: return L10n.t("6 键", "6 keys")
             case .marathon: return "1 km"
             case .marathon_2k: return "2 km"
             case .marathon_5k: return "5 km"
             case .marathon_10k: return "10 km"
+            case .scroll_surfer: return "100 m"
             }
         }
 
         var goalDescription: String {
             switch self {
-            case .keys: return "集齐 6 种键帽"
-            case .marathon: return "完成 1,000 米"
-            case .marathon_2k: return "完成 2,000 米（青铜）"
-            case .marathon_5k: return "完成 5,000 米（白银）"
-            case .marathon_10k: return "完成 10,000 米（黄金）"
+            case .keys: return L10n.t("集齐 6 种键帽", "Collect 6 keycaps")
+            case .marathon: return L10n.t("完成 1,000 米", "Reach 1,000 m")
+            case .marathon_2k: return L10n.t("完成 2,000 米（青铜）", "Reach 2,000 m (Bronze)")
+            case .marathon_5k: return L10n.t("完成 5,000 米（白银）", "Reach 5,000 m (Silver)")
+            case .marathon_10k: return L10n.t("完成 10,000 米（黄金）", "Reach 10,000 m (Gold)")
+            case .scroll_surfer: return L10n.t("累计滚轮 100 米", "Scroll 100 m")
             }
         }
     }
@@ -153,6 +216,10 @@ struct GroupChallenge: Decodable {
     let todayMatch: GroupKeyMatch?
     let recaps: [GroupWeeklyRecap]?
     let ownMeters: Double?
+    let scrollMeters: Double?
+    let ownScrollMeters: Double?
+    let scrollGoal: Double?
+    let scrollComplete: Bool?
     let personalAwards: [PersonalMarathonAward]?
     let membership: FriendMembership?
 
@@ -289,6 +356,19 @@ private struct PlatformRequest: Encodable {
     }
 }
 private struct PlatformReply: Decodable { var platform: String? }
+private struct StatusRequest: Encodable {
+    var status: String?
+    enum CodingKeys: String, CodingKey { case status }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let status {
+            try container.encode(status, forKey: .status)
+        } else {
+            try container.encodeNil(forKey: .status)
+        }
+    }
+}
+private struct StatusReply: Decodable { var status: String?; var statusDay: String? }
 private struct KudosRequest: Encodable { var targetMemberId: String; var day: String }
 private struct KudosReply: Decodable {
     var day: String
@@ -360,6 +440,9 @@ final class FriendsStore: ObservableObject {
     @Published private(set) var offlineByGroup: [String: Bool] = [:]
     @Published private(set) var managedMembersByGroup: [String: [FriendRow]] = [:]
     @Published private(set) var challengesByGroup: [String: GroupChallenge] = [:]
+    @Published private(set) var monthlyBoardsByGroup: [String: MonthlyBoardResponse] = [:]
+    @Published private(set) var weeklyBoardsByGroup: [String: WeeklyBoardResponse] = [:]
+    @Published private(set) var myStatusByGroup: [String: String] = [:]
     @Published private(set) var notice: String?
     @Published private(set) var incomingInvitation: GroupInvitation?
     @Published var serviceMode: FriendsServiceMode {
@@ -399,6 +482,9 @@ final class FriendsStore: ObservableObject {
     var challengeReceipt: ChallengeSyncReceipt? { activeSession?.challengeReceipt }
     var offline: Bool { activeGroupID.flatMap { offlineByGroup[$0] } ?? false }
     var challenge: GroupChallenge? { activeGroupID.flatMap { challengesByGroup[$0] } }
+    var monthlyBoard: MonthlyBoardResponse? { activeGroupID.flatMap { monthlyBoardsByGroup[$0] } }
+    var weeklyBoard: WeeklyBoardResponse? { activeGroupID.flatMap { weeklyBoardsByGroup[$0] } }
+    var myStatus: String? { activeGroupID.flatMap { myStatusByGroup[$0] } }
     var managedMembers: [FriendRow] { activeGroupID.flatMap { managedMembersByGroup[$0] } ?? [] }
     var invitation: GroupInvitation? {
         guard let activeSession, let code = activeSession.membership.invite else { return nil }
@@ -805,6 +891,79 @@ final class FriendsStore: ObservableObject {
         return succeeded
     }
 
+    func setMemberStatus(_ status: String?, for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID,
+              let session = session(for: targetID),
+              session.sharing, session.pending == nil else { return }
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            let data: Data
+            do {
+                data = try await self.fetch(
+                    session.url, "v1/membership/status", method: "PUT", token: token,
+                    body: try JSONEncoder().encode(StatusRequest(status: status))
+                )
+            } catch FriendsError.notFound {
+                throw FriendsError.notFound(L10n.t("当前好友榜服务暂不支持手动状态标签（需将服务端升级至 v1.3）。",
+                                                   "This server does not support manual status tags yet (requires v1.3)."))
+            }
+            let reply = try JSONDecoder().decode(StatusReply.self, from: data)
+            if let s = reply.status {
+                self.myStatusByGroup[targetID] = s
+            } else {
+                self.myStatusByGroup.removeValue(forKey: targetID)
+            }
+            try await self.synchronize(groupID: targetID, day: RankDay.key())
+        }
+    }
+
+    func fetchWeeklyBoard(day: String? = nil, for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID,
+              let session = session(for: targetID) else { return }
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            var items = [URLQueryItem(name: "period", value: "week")]
+            if let day { items.append(URLQueryItem(name: "day", value: day)) }
+            let data: Data
+            do {
+                data = try await self.fetch(session.url, "v1/board", method: "GET", token: token, queryItems: items)
+            } catch FriendsError.notFound {
+                throw FriendsError.notFound(L10n.t("当前好友榜服务暂不支持周度榜单（需将服务端升级至 v1.3）。",
+                                                   "This server does not support weekly boards yet (requires v1.3)."))
+            }
+            if let decoded = try? JSONDecoder().decode(WeeklyBoardResponse.self, from: data) {
+                self.weeklyBoardsByGroup[targetID] = decoded
+            } else {
+                throw FriendsError.notFound(L10n.t("当前好友榜服务暂不支持周度榜单（需将服务端升级至 v1.3）。",
+                                                   "This server does not support weekly boards yet (requires v1.3)."))
+            }
+        }
+    }
+
+    func fetchMonthlyBoard(month: String, for groupID: String? = nil) async {
+        guard let targetID = groupID ?? activeGroupID,
+              let session = session(for: targetID) else { return }
+        await perform(trackGroupID: targetID) {
+            let token = try self.token(for: targetID)
+            let data: Data
+            do {
+                data = try await self.fetch(
+                    session.url, "v1/board", method: "GET", token: token,
+                    queryItems: [URLQueryItem(name: "month", value: month)]
+                )
+            } catch FriendsError.notFound {
+                throw FriendsError.notFound(L10n.t("当前好友榜服务暂不支持月度榜单（需将服务端升级至 v1.3）。",
+                                                   "This server does not support monthly boards yet (requires v1.3)."))
+            }
+            if let decoded = try? JSONDecoder().decode(MonthlyBoardResponse.self, from: data) {
+                self.monthlyBoardsByGroup[targetID] = decoded
+            } else {
+                throw FriendsError.notFound(L10n.t("当前好友榜服务暂不支持月度榜单（需将服务端升级至 v1.3）。",
+                                                   "This server does not support monthly boards yet (requires v1.3)."))
+            }
+        }
+    }
+
     func setSharePlatform(_ enabled: Bool, for groupID: String? = nil) async {
         guard let targetID = groupID ?? activeGroupID,
               let session = session(for: targetID),
@@ -962,6 +1121,9 @@ final class FriendsStore: ObservableObject {
             workspace.groups[idx].sharePlatform = false
             workspace.groups[idx].cache = [:]
         }
+        myStatusByGroup.removeValue(forKey: groupID)
+        monthlyBoardsByGroup.removeValue(forKey: groupID)
+        weeklyBoardsByGroup.removeValue(forKey: groupID)
         syncActivityFlags()
         persist()
         activity.clearSharedScores(for: groupID)
@@ -1051,6 +1213,13 @@ final class FriendsStore: ObservableObject {
         let members = try JSONDecoder().decode([FriendRow].self, from: data)
         if let latest = index(of: groupID) {
             workspace.groups[latest].cache[day] = FriendBoard(members: members, refreshed: .now)
+            if let selfRow = members.first(where: { $0.id == groupID }) {
+                if let s = selfRow.status {
+                    myStatusByGroup[groupID] = s
+                } else {
+                    myStatusByGroup.removeValue(forKey: groupID)
+                }
+            }
             let recent = Set(RankDay.recent())
             workspace.groups[latest].cache = workspace.groups[latest].cache.filter { recent.contains($0.key) }
         }

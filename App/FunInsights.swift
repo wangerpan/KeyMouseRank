@@ -299,9 +299,23 @@ struct KeyboardHeatmapView: View {
     }
 
     enum LayoutMode: String, CaseIterable, Identifiable {
-        case compact = "紧凑布局"
-        case full = "全尺寸（含小键盘）"
+        case compact60 = "60%"
+        case macbook = "MacBook"
+        case ansi75 = "75%"
+        case tkl87 = "TKL 87"
+        case full104 = "全尺寸 104"
+
         var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .compact60: return "60%"
+            case .macbook: return "MacBook"
+            case .ansi75: return "75%"
+            case .tkl87: return "TKL 87"
+            case .full104: return L10n.t("全尺寸 104", "Full 104")
+            }
+        }
     }
 
     let keys: [String: Int]
@@ -309,7 +323,11 @@ struct KeyboardHeatmapView: View {
     var showCounts = true
     var theme: AppTheme = .ocean
     @State private var hoveredKey: KeySpec?
-    @State private var layoutMode = LayoutMode.compact
+    @AppStorage("keyboardLayoutMode") private var layoutModeRaw = LayoutMode.macbook.rawValue
+
+    private var layoutMode: LayoutMode {
+        LayoutMode(rawValue: layoutModeRaw) ?? .macbook
+    }
 
     static let macLayoutRows: [[KeySpec]] = [
         [
@@ -404,6 +422,32 @@ struct KeyboardHeatmapView: View {
         ]
     ]
 
+    static let ansi75NavColumn: [KeySpec] = [
+        KeySpec(id: "nav75-del", label: "⌦", keyName: "向前删除", width: 1),
+        KeySpec(id: "nav75-home", label: "Hm", keyName: "Home", width: 1),
+        KeySpec(id: "nav75-pgup", label: "PU", keyName: "Page Up", width: 1),
+        KeySpec(id: "nav75-pgdn", label: "PD", keyName: "Page Down", width: 1),
+        KeySpec(id: "nav75-end", label: "End", keyName: "End", width: 1),
+        KeySpec(id: "nav75-right", label: "→", keyName: "→ 右", width: 1)
+    ]
+
+    static let tklNavRows: [[KeySpec?]] = [
+        [KeySpec(id: "tkl-f13", label: "Prt", keyName: "F13", width: 1),
+         KeySpec(id: "tkl-f14", label: "Scr", keyName: "F14", width: 1),
+         KeySpec(id: "tkl-f15", label: "Pau", keyName: "F15", width: 1)],
+        [KeySpec(id: "tkl-ins", label: "Ins", keyName: "Clear", width: 1),
+         KeySpec(id: "tkl-hm", label: "Hm", keyName: "Home", width: 1),
+         KeySpec(id: "tkl-pu", label: "PU", keyName: "Page Up", width: 1)],
+        [KeySpec(id: "tkl-del", label: "Del", keyName: "向前删除", width: 1),
+         KeySpec(id: "tkl-end", label: "End", keyName: "End", width: 1),
+         KeySpec(id: "tkl-pd", label: "PD", keyName: "Page Down", width: 1)],
+        [nil, nil, nil],
+        [nil, KeySpec(id: "tkl-up", label: "↑", keyName: "↑ 上", width: 1), nil],
+        [KeySpec(id: "tkl-left", label: "←", keyName: "← 左", width: 1),
+         KeySpec(id: "tkl-down", label: "↓", keyName: "↓ 下", width: 1),
+         KeySpec(id: "tkl-right", label: "→", keyName: "→ 右", width: 1)]
+    ]
+
     static let numpadRows: [[KeySpec]] = [
         [],
         [
@@ -448,31 +492,57 @@ struct KeyboardHeatmapView: View {
     var body: some View {
         let spacing: CGFloat = compact ? 3 : 4
         let keyHeight: CGFloat = compact ? 22 : 30
-        let fullLayout = !compact && layoutMode == .full
-        let boardHeight = keyHeight * 5.76 + spacing * 5
+        let activeLayout = compact ? .macbook : layoutMode
+        let hasFKeys = activeLayout != .compact60
+        let boardHeight = hasFKeys ? (keyHeight * 5.76 + spacing * 5) : (keyHeight * 5 + spacing * 4)
 
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             if !compact {
                 HStack {
-                    Picker("键盘布局", selection: $layoutMode) {
-                        ForEach(LayoutMode.allCases) { Text($0.rawValue).tag($0) }
+                    Picker(L10n.t("键盘布局", "Keyboard Layout"), selection: $layoutModeRaw) {
+                        ForEach(LayoutMode.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(maxWidth: 260)
+                    .frame(maxWidth: 420)
                     Spacer()
                 }
             }
 
             GeometryReader { geometry in
-                let numpadGap: CGFloat = fullLayout ? 10 : 0
-                let totalWidth = max(1, geometry.size.width - numpadGap)
-                let mainWidth = fullLayout ? totalWidth * (14.5 / 18.5) : geometry.size.width
-                let numpadWidth = max(1, totalWidth - mainWidth)
-                HStack(alignment: .top, spacing: numpadGap) {
-                    mainKeyboard(width: mainWidth, spacing: spacing, keyHeight: keyHeight)
+                let gap: CGFloat = 8
+                let totalUnits: CGFloat = {
+                    switch activeLayout {
+                    case .compact60, .macbook: return 14.5
+                    case .ansi75: return 15.8
+                    case .tkl87: return 18.0
+                    case .full104: return 22.4
+                    }
+                }()
+                let extraGaps: CGFloat = {
+                    switch activeLayout {
+                    case .compact60, .macbook: return 0
+                    case .ansi75, .tkl87: return gap
+                    case .full104: return gap * 2
+                    }
+                }()
+                let usable = max(1, geometry.size.width - extraGaps)
+                let mainWidth = usable * (14.5 / totalUnits)
+                let nav75Width = usable * (1.0 / totalUnits)
+                let tklWidth = usable * (3.1 / totalUnits)
+                let numpadWidth = usable * (4.1 / totalUnits)
+                HStack(alignment: .top, spacing: gap) {
+                    mainKeyboard(rows: hasFKeys ? Self.macLayoutRows : Array(Self.macLayoutRows.dropFirst()),
+                                 width: mainWidth, spacing: spacing, keyHeight: keyHeight, hasFKeys: hasFKeys)
                         .frame(width: mainWidth, height: boardHeight)
-                    if fullLayout {
+                    if activeLayout == .ansi75 {
+                        ansi75NavColumnView(width: nav75Width, spacing: spacing, keyHeight: keyHeight)
+                            .frame(width: nav75Width, height: boardHeight)
+                    } else if activeLayout == .tkl87 || activeLayout == .full104 {
+                        tklNavClusterView(width: tklWidth, spacing: spacing, keyHeight: keyHeight)
+                            .frame(width: tklWidth, height: boardHeight)
+                    }
+                    if activeLayout == .full104 {
                         numpadKeyboard(width: numpadWidth, spacing: spacing, keyHeight: keyHeight)
                             .frame(width: numpadWidth, height: boardHeight)
                     }
@@ -488,10 +558,12 @@ struct KeyboardHeatmapView: View {
                             ? (Double(count) / Double(totalPresses)).formatted(.percent.precision(.fractionLength(1)))
                             : "0%"
                         let wear = KeycapWearTier.forCount(count).rawValue
-                        Text("\(hovered.keyName) · \(count.formatted()) 次（\(share)）· 磨损：\(wear)")
+                        let displayName = LocalizedKeyName.display(hovered.keyName)
+                        Text(L10n.t("\(displayName) · \(count.formatted()) 次（\(share)）· 磨损：\(wear)",
+                                    "\(displayName) · \(count.formatted()) (\(share)) · Wear: \(wear)"))
                             .font(.caption.monospacedDigit())
                     } else {
-                        Text("悬停任意键帽查看按压次数与磨损程度")
+                        Text(L10n.t("悬停任意键帽查看按压次数与磨损程度", "Hover any keycap to inspect count and wear"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -501,16 +573,44 @@ struct KeyboardHeatmapView: View {
         }
     }
 
-    private func mainKeyboard(width: CGFloat, spacing: CGFloat, keyHeight: CGFloat) -> some View {
+    private func mainKeyboard(rows: [[KeySpec]], width: CGFloat, spacing: CGFloat, keyHeight: CGFloat, hasFKeys: Bool) -> some View {
         VStack(spacing: spacing) {
-            ForEach(Array(Self.macLayoutRows.enumerated()), id: \.offset) { rowIndex, row in
-                let height = rowIndex == 0 ? keyHeight * 0.76 : keyHeight
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                let height = (hasFKeys && rowIndex == 0) ? keyHeight * 0.76 : keyHeight
                 let totalUnits = row.reduce(CGFloat(0)) { $0 + $1.width }
                 let available = max(1, width - spacing * CGFloat(max(0, row.count - 1)))
                 let unit = available / max(1, totalUnits)
                 HStack(spacing: spacing) {
                     ForEach(row) { spec in
                         keycapCell(spec, width: unit * spec.width, height: height)
+                    }
+                }
+                .frame(height: height)
+            }
+        }
+    }
+
+    private func ansi75NavColumnView(width: CGFloat, spacing: CGFloat, keyHeight: CGFloat) -> some View {
+        VStack(spacing: spacing) {
+            ForEach(Array(Self.ansi75NavColumn.enumerated()), id: \.offset) { index, spec in
+                let height = index == 0 ? keyHeight * 0.76 : keyHeight
+                keycapCell(spec, width: width, height: height)
+            }
+        }
+    }
+
+    private func tklNavClusterView(width: CGFloat, spacing: CGFloat, keyHeight: CGFloat) -> some View {
+        let unit = max(1, (width - spacing * 2) / 3.0)
+        return VStack(spacing: spacing) {
+            ForEach(Array(Self.tklNavRows.enumerated()), id: \.offset) { index, row in
+                let height = index == 0 ? keyHeight * 0.76 : keyHeight
+                HStack(spacing: spacing) {
+                    ForEach(0..<3, id: \.self) { col in
+                        if let spec = row[col] {
+                            keycapCell(spec, width: unit, height: height)
+                        } else {
+                            Color.clear.frame(width: unit, height: height)
+                        }
                     }
                 }
                 .frame(height: height)

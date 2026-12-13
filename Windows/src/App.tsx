@@ -11,7 +11,9 @@ import {
   type AppearanceId,
   type ThemeId,
 } from "./utils/themes";
+import { resolveLang, t } from "./i18n";
 import { TodayView } from "./components/TodayView";
+import { RhythmView } from "./components/RhythmView";
 import { HistoryView } from "./components/HistoryView";
 import { FriendsView } from "./components/FriendsView";
 import { ShareCard } from "./components/ShareCard";
@@ -19,7 +21,7 @@ import { AnnualReportView } from "./components/AnnualReportView";
 import { AtlasView } from "./components/AtlasView";
 import { SettingsView } from "./components/SettingsView";
 
-type Tab = "today" | "history" | "annual" | "atlas" | "friends" | "share" | "settings";
+type Tab = "today" | "rhythm" | "history" | "annual" | "atlas" | "friends" | "share" | "settings";
 
 function NavIcon({ tab }: { tab: Tab }) {
   const common = {
@@ -38,6 +40,12 @@ function NavIcon({ tab }: { tab: Tab }) {
         <svg {...common}>
           <rect x="2" y="5" width="20" height="14" rx="2" />
           <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 15h10" />
+        </svg>
+      );
+    case "rhythm":
+      return (
+        <svg {...common}>
+          <path d="M2 12h3l3-7 4 14 3-7h7" />
         </svg>
       );
     case "history":
@@ -95,6 +103,24 @@ export function App() {
   const [pendingInvite, setPendingInvite] = useState<GroupInvitation | null>(null);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
+  const prevSedentaryRef = useRef(false);
+
+  useEffect(() => {
+    const active = Boolean(snapshot?.sedentaryBannerActive);
+    if (active && !prevSedentaryRef.current) {
+      const currentLang = resolveLang(snapshot?.settings.language);
+      const cap = snapshot?.settings.goals?.sedentaryMinutesCap ?? 50;
+      const body = t(
+        `连续输入已达 ${cap} 分钟，起身喝口水、活动一下手腕吧。`,
+        `Continuous activity reached ${cap} min — stretch your wrists and grab some water.`,
+        currentLang
+      );
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        new Notification(t("护手轻提醒", "Hand-Care Break", currentLang), { body });
+      }
+    }
+    prevSedentaryRef.current = active;
+  }, [snapshot?.sedentaryBannerActive, snapshot?.settings.goals?.sedentaryMinutesCap, snapshot?.settings.language]);
 
   useEffect(() => {
     let active = true;
@@ -183,8 +209,13 @@ export function App() {
   );
 
   const activeTheme = getThemeMeta(themeId);
+  const lang = resolveLang(snapshot.settings.language);
   const statusText =
-    snapshot.status === "active" ? "统计中" : snapshot.status === "unavailable" ? "暂不可用" : "已暂停";
+    snapshot.status === "active"
+      ? t("统计中", "Active", lang)
+      : snapshot.status === "unavailable"
+        ? t("暂不可用", "Unavailable", lang)
+        : t("已暂停", "Paused", lang);
 
   const activeMinutes = Object.values(snapshot.current.rhythm ?? {}).reduce(
     (sum, b) => sum + (b.activeMinutes ?? 0),
@@ -211,13 +242,14 @@ export function App() {
   };
 
   const tabTitles: Record<Tab, string> = {
-    today: "今日概览",
-    history: "历史趋势",
-    annual: "年度报告",
-    atlas: "图鉴成就",
-    friends: "好友榜",
-    share: "生成分享卡",
-    settings: "设置",
+    today: t("今日概览", "Today", lang),
+    rhythm: t("使用节奏", "Rhythm", lang),
+    history: t("历史趋势", "History", lang),
+    annual: t("周期报告", "Reports", lang),
+    atlas: t("图鉴成就", "Atlas", lang),
+    friends: t("好友榜", "Friends", lang),
+    share: t("生成分享卡", "Share Card", lang),
+    settings: t("设置", "Settings", lang),
   };
 
   return (
@@ -226,14 +258,14 @@ export function App() {
         <div className="brand">
           <img src="/icon.png" alt="键鼠趣味榜" className="brand-icon" />
           <div>
-            <div style={{ fontWeight: 700, fontSize: 13.5 }}>键鼠趣味榜</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Windows · v1.2.1</div>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>{t("键鼠趣味榜", "KeyMouseRank", lang)}</div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Windows · v1.3.0</div>
           </div>
         </div>
 
         <div className="nav-group">
-          <div className="nav-group-label">个人统计</div>
-          {(["today", "history", "annual", "atlas"] as Tab[]).map((id) => (
+          <div className="nav-group-label">{t("个人统计", "Personal", lang)}</div>
+          {(["today", "rhythm", "history", "annual", "atlas"] as Tab[]).map((id) => (
             <button
               key={id}
               className={`nav-btn ${tab === id ? "active" : ""}`}
@@ -246,31 +278,31 @@ export function App() {
         </div>
 
         <div className="nav-group">
-          <div className="nav-group-label">社交挑战</div>
+          <div className="nav-group-label">{t("社交挑战", "Social", lang)}</div>
           <button
             className={`nav-btn ${tab === "friends" ? "active" : ""}`}
             onClick={() => setTab("friends")}
           >
             <NavIcon tab="friends" />
-            好友榜
+            {tabTitles.friends}
           </button>
           <button
             className={`nav-btn ${tab === "share" ? "active" : ""}`}
             onClick={() => setTab("share")}
           >
             <NavIcon tab="share" />
-            分享卡
+            {t("分享卡", "Share Card", lang)}
           </button>
         </div>
 
         <div className="nav-group">
-          <div className="nav-group-label">系统</div>
+          <div className="nav-group-label">{t("系统", "System", lang)}</div>
           <button
             className={`nav-btn ${tab === "settings" ? "active" : ""}`}
             onClick={() => setTab("settings")}
           >
             <NavIcon tab="settings" />
-            设置
+            {tabTitles.settings}
           </button>
         </div>
 
@@ -345,7 +377,7 @@ export function App() {
                 setSnapshot(await api.setCollectActivity(snapshot.status !== "active"))
               }
             >
-              {snapshot.status === "active" ? "暂停统计" : "开启统计"}
+              {snapshot.status === "active" ? t("暂停统计", "Pause", lang) : t("开启统计", "Resume", lang)}
             </button>
 
             <div className="theme-popover-wrap" ref={themeMenuRef}>
@@ -410,7 +442,7 @@ export function App() {
             </div>
 
             <button className="btn btn-primary" onClick={() => setTab("share")}>
-              生成分享卡
+              {t("生成分享卡", "Share Card", lang)}
             </button>
           </div>
         </header>
@@ -420,18 +452,23 @@ export function App() {
             <TodayView
               snapshot={snapshot}
               catalog={catalog}
+              lang={lang}
               onToggleTracking={async () => setSnapshot(await api.setCollectActivity(true))}
+              onDismissSedentary={async () => setSnapshot(await api.dismissSedentaryBanner())}
+              onOpenReport={() => setTab("annual")}
               onOpenAtlas={() => setTab("atlas")}
             />
           )}
+          {tab === "rhythm" && <RhythmView snapshot={snapshot} lang={lang} />}
           {tab === "history" && <HistoryView snapshot={snapshot} />}
-          {tab === "annual" && <AnnualReportView snapshot={snapshot} />}
+          {tab === "annual" && <AnnualReportView snapshot={snapshot} lang={lang} />}
           {tab === "atlas" && <AtlasView snapshot={snapshot} catalog={catalog} />}
           {tab === "friends" && (
             <FriendsView
               snapshot={snapshot}
               friends={friends}
               pendingInvite={pendingInvite}
+              lang={lang}
               onClearPendingInvite={() => setPendingInvite(null)}
               onFriendsChange={setFriends}
               onOpenShare={() => setTab("share")}

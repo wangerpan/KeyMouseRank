@@ -19,6 +19,9 @@ struct WidgetSnapshot: Codable, Equatable {
     let recentDays: [WidgetDayBar]
     let status: String
     let updatedAt: Date
+    var dailyPressGoal: Int?
+    var handCarePressCap: Int?
+    var language: String?
 }
 
 enum WidgetSnapshotStore {

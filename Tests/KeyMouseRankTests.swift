@@ -382,4 +382,176 @@ final class KeyMouseRankTests: XCTestCase {
         XCTAssertNil(rows[1].platform)
         XCTAssertNil(rows[1].likedByMe)
     }
+
+    func testLocalizationCanonicalKeyDisplayAndLayoutModes() {
+        XCTAssertEqual(LocalizedKeyName.display("回车", language: .en), "Return")
+        XCTAssertEqual(LocalizedKeyName.display("空格", language: .en), "Space")
+        XCTAssertEqual(LocalizedKeyName.display("退格", language: .en), "Backspace")
+        XCTAssertEqual(LocalizedKeyName.display("小键盘 0", language: .en), "Num 0")
+        XCTAssertEqual(LocalizedKeyName.display("回车", language: .zh), "回车")
+        XCTAssertEqual(KeyboardHeatmapView.LayoutMode.allCases.count, 5)
+    }
+
+    @MainActor
+    func testColdHotAnnualArchiveSplitAndBackupExport() throws {
+        let fileURL = makeTempFileURL()
+        let baseDir = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        let todayKey = RankDay.key()
+        let pastDayKey = "2024-06-15"
+        let seed = """
+        {
+          "days": {
+            "\(pastDayKey)": { "presses": 450, "distance": 1200.0, "keys": { "A": 100 } },
+            "\(todayKey)": { "presses": 120, "distance": 300.0, "keys": { "E": 40 } }
+          }
+        }
+        """.data(using: .utf8)!
+        try seed.write(to: fileURL)
+
+        let store = ActivityStore(fileURL: fileURL)
+        store.save(synchronous: true)
+
+        // Past year should be archived to archive-2024.json with 0600 permissions
+        let archiveURL = baseDir.appending(path: "archive-2024.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
+        let attrs = try FileManager.default.attributesOfItem(atPath: archiveURL.path)
+        XCTAssertEqual(attrs[.posixPermissions] as? Int, 0o600)
+
+        // Hot activity.json should no longer retain 2024 day
+        let hotJSON = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        let hotDays = hotJSON?["days"] as? [String: Any]
+        XCTAssertNil(hotDays?[pastDayKey])
+        XCTAssertNotNil(hotDays?[todayKey])
+
+        // Combined days & Backup v2 export transparently include archived year
+        XCTAssertEqual(store.days[pastDayKey]?.presses, 450)
+        XCTAssertEqual(store.archivedYearsCount, 1)
+        let backup = try JSONDecoder().decode(LocalHistoryBackup.self, from: try store.exportBackupJSON())
+        XCTAssertEqual(backup.days[pastDayKey]?.presses, 450)
+        XCTAssertEqual(backup.days[todayKey]?.presses, 120)
+    }
+
+    @MainActor
+    func testSyncFolderPerDeviceWritePeerMergeAndSocialIsolation() throws {
+        let fileURL = makeTempFileURL()
+        let syncDir = fileURL.deletingLastPathComponent().appending(path: "sync_folder", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: syncDir, withIntermediateDirectories: true)
+
+        let todayKey = RankDay.key()
+        let seed = """
+        {
+          "days": {
+            "\(todayKey)": { "presses": 200, "distance": 500.0, "keys": { "A": 50 } }
+          },
+          "groupShared": {
+            "group-1": {
+              "\(todayKey)": { "day": "\(todayKey)", "presses": 200, "distance": 500.0 }
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        try seed.write(to: fileURL)
+
+        let store = ActivityStore(fileURL: fileURL)
+        // Drop a peer device file into syncDir
+        var winDay = DailyActivity()
+        winDay.presses = 350
+        winDay.distance = 800.0
+        let peerBackup = LocalHistoryBackup(
+            version: 2,
+            exportedAt: "2026-12-12T10:00:00Z",
+            deviceId: "win-peer-1",
+            deviceLabel: "Office Windows",
+            platform: "windows",
+            days: [todayKey: winDay],
+            unlockedShortcuts: nil
+        )
+        try JSONEncoder().encode(peerBackup).write(to: syncDir.appending(path: "device-win-peer-1.json"))
+
+        store.configureSyncFolder(url: syncDir, saveBookmark: false)
+        defer { store.clearSyncFolder() }
+
+        let ownSyncFile = syncDir.appending(path: "device-\(store.deviceID).json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ownSyncFile.path))
+        XCTAssertEqual(store.externalDevices.count, 1)
+        XCTAssertEqual(store.days[todayKey]?.presses, 550)
+
+        // Friends shared score and local backup export remain strictly isolated
+        XCTAssertEqual(store.scores(for: "group-1").first?.presses, 200)
+        let exported = try JSONDecoder().decode(LocalHistoryBackup.self, from: try store.exportBackupJSON())
+        XCTAssertEqual(exported.days[todayKey]?.presses, 200)
+    }
+
+    func testV13FriendsModelsAndDailyGoalsRoundTrip() throws {
+        let goals = DailyGoalsConfig(dailyPressGoal: 15_000, dailyCursorGoalMeters: 200,
+                                     handCarePressCap: 30_000, sedentaryMinutesCap: 45, remindersEnabled: true)
+        let encodedGoals = try JSONEncoder().encode(goals)
+        XCTAssertEqual(try JSONDecoder().decode(DailyGoalsConfig.self, from: encodedGoals), goals)
+
+        let monthlyJSON = """
+        {
+          "month": "2026-12",
+          "members": [
+            {
+              "id": "m1",
+              "nickname": "阿攀",
+              "presses": 180000,
+              "distance": 420000.0,
+              "activeDays": 12,
+              "kudosMonth": 15,
+              "platform": "macos",
+              "status": "coding"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let monthly = try JSONDecoder().decode(MonthlyBoardResponse.self, from: monthlyJSON)
+        XCTAssertEqual(monthly.month, "2026-12")
+        XCTAssertEqual(monthly.members.first?.status, "coding")
+        XCTAssertEqual(monthly.members.first?.activeDays, 12)
+    }
+
+    @MainActor
+    func testSedentaryReminderTriggerCooldownAndBreakReset() {
+        let controller = HealthReminderController()
+        let prevEnabled = controller.restReminderEnabled
+        let prevThreshold = controller.restThresholdMinutes
+        let prevLateNight = controller.lateNightEnabled
+        defer {
+            controller.restReminderEnabled = prevEnabled
+            controller.restThresholdMinutes = prevThreshold
+            controller.lateNightEnabled = prevLateNight
+        }
+
+        controller.lateNightEnabled = false
+        controller.restReminderEnabled = true
+        controller.restThresholdMinutes = 45
+        controller.resetStreak()
+        controller.dismissBanner()
+
+        let base = Date(timeIntervalSince1970: 1_765_600_000) // midday
+        let day = RankDay.key(base)
+        for minute in 0..<44 {
+            controller.recordActivity(at: base.addingTimeInterval(Double(minute * 60)), day: day)
+        }
+        XCTAssertNil(controller.activeBanner)
+        XCTAssertEqual(controller.currentContinuousMinutes, 44)
+
+        // 45th continuous minute triggers sedentary banner once
+        controller.recordActivity(at: base.addingTimeInterval(44 * 60), day: day)
+        XCTAssertNotNil(controller.activeBanner)
+        XCTAssertEqual(controller.currentContinuousMinutes, 0)
+        controller.dismissBanner()
+
+        // Activity immediately after in cooldown does not re-trigger
+        controller.recordActivity(at: base.addingTimeInterval(45 * 60), day: day)
+        XCTAssertNil(controller.activeBanner)
+
+        // >= 3-minute natural break resets continuous window back to 1
+        controller.recordActivity(at: base.addingTimeInterval(49 * 60), day: day)
+        XCTAssertEqual(controller.currentContinuousMinutes, 1)
+    }
 }

@@ -56,10 +56,14 @@ class RankServerTests(unittest.TestCase):
         status, payload = self.request("GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ready"])
-        self.assertEqual(payload["version"], "1.2")
+        self.assertEqual(payload["version"], "1.3")
         self.assertEqual(
             set(payload["capabilities"]),
-            {"nickname", "transfer_owner", "recovery", "landing_join", "platform_badge", "kudos"},
+            {
+                "nickname", "transfer_owner", "recovery", "landing_join",
+                "platform_badge", "kudos", "weekly_board", "monthly_board",
+                "member_status", "scroll_challenge",
+            },
         )
 
     def test_legacy_v1_schema_migration(self):
@@ -91,8 +95,8 @@ class RankServerTests(unittest.TestCase):
                 member_cols = {r[1] for r in db.execute("PRAGMA table_info(members)")}
                 score_cols = {r[1] for r in db.execute("PRAGMA table_info(challenge_scores)")}
             self.assertIn("last_active_at", group_cols)
-            self.assertTrue({"recovery_hash", "recovery_expires_at", "platform"}.issubset(member_cols))
-            self.assertTrue({"alt_key", "alt_key_count"}.issubset(score_cols))
+            self.assertTrue({"recovery_hash", "recovery_expires_at", "platform", "status", "status_day"}.issubset(member_cols))
+            self.assertTrue({"alt_key", "alt_key_count", "scroll_meters", "scroll_notches"}.issubset(score_cols))
 
     def test_non_member_isolation_and_retained_date_validation(self):
         status, g1 = self.request("POST", "/v1/groups", {"title": "一组", "nickname": "甲"})
@@ -106,7 +110,11 @@ class RankServerTests(unittest.TestCase):
             code, _ = self.request(method, path, {"nickname": "X"} if method == "PUT" else None, token=bad_token)
             self.assertEqual(code, 401)
 
-        expired_day = (srv.today() - timedelta(days=35)).isoformat()
+        within_retention = (srv.today() - timedelta(days=45)).isoformat()
+        code, _ = self.request("GET", f"/v1/board?day={within_retention}", token=tok1)
+        self.assertEqual(code, 200)
+
+        expired_day = (srv.today() - timedelta(days=70)).isoformat()
         code, _ = self.request("GET", f"/v1/board?day={expired_day}", token=tok1)
         self.assertEqual(code, 400)
 
@@ -286,6 +294,116 @@ class RankServerTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("Windows", win_html)
         self.assertIn("检测到 Windows 设备", win_html)
+
+    def test_v13_monthly_board_manual_status_scroll_challenge_bilingual_and_webhook(self):
+        _, g1 = self.request("POST", "/v1/groups", {"title": "v1.3测试组", "nickname": "阿攀"})
+        tok1, m1_id, inv1 = g1["token"], g1["membership"]["id"], g1["membership"]["invite"]
+        _, m2 = self.request("POST", "/v1/memberships", {"invite": inv1, "nickname": "小王"})
+        tok2, m2_id = m2["token"], m2["membership"]["id"]
+        _, m3 = self.request("POST", "/v1/memberships", {"invite": inv1, "nickname": "隐身员"})
+        tok3 = m3["token"]
+        self.request("PUT", "/v1/sharing", {"enabled": False}, tok3)
+
+        today_d = srv.today()
+        yesterday_d = today_d - timedelta(days=1)
+        today_str = today_d.isoformat()
+        month_str = today_str[:7]
+        scores_1 = [{"day": today_str, "presses": 4000, "distance": 12000.0}]
+        if yesterday_d.strftime("%Y-%m") == month_str:
+            scores_1.append({"day": yesterday_d.isoformat(), "presses": 2000, "distance": 6000.0})
+        self.assertEqual(self.request("PUT", "/v1/scores", {"scores": scores_1}, tok1)[0], 200)
+        self.assertEqual(self.request("PUT", "/v1/scores", {"scores": [
+            {"day": today_str, "presses": 3000, "distance": 9000.0}
+        ]}, tok2)[0], 200)
+
+        # Manual status validation & midnight expiration
+        self.assertEqual(self.request("PUT", "/v1/membership/status", {"status": "playing_games"}, tok1)[0], 400)
+        self.assertEqual(self.request("PUT", "/v1/membership/status", {"status": "coding"}, tok3)[0], 409)
+        st, st_res = self.request("PUT", "/v1/membership/status", {"status": "coding"}, tok1)
+        self.assertEqual(st, 200)
+        self.assertEqual(st_res["status"], "coding")
+        self.assertEqual(st_res["statusDay"], today_str)
+
+        _, day_board = self.request("GET", f"/v1/board?day={today_str}", token=tok1)
+        self.assertEqual(next(r for r in day_board if r["id"] == m1_id)["status"], "coding")
+
+        # Simulate yesterday's stale status -> must not appear today
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("UPDATE members SET status = 'grinding', status_day = ? WHERE id = ?",
+                       (yesterday_d.isoformat(), m2_id))
+            db.commit()
+        _, day_board2 = self.request("GET", f"/v1/board?day={today_str}", token=tok1)
+        self.assertIsNone(next(r for r in day_board2 if r["id"] == m2_id)["status"])
+
+        # Monthly board aggregation
+        st, mboard = self.request("GET", f"/v1/board?month={month_str}", token=tok1)
+        self.assertEqual(st, 200)
+        self.assertEqual(mboard["month"], month_str)
+        r1 = next(r for r in mboard["members"] if r["id"] == m1_id)
+        self.assertEqual(r1["presses"], sum(s["presses"] for s in scores_1))
+        self.assertEqual(r1["activeDays"], len(scores_1))
+        self.assertEqual(r1["status"], "coding")
+
+        # Weekly board aggregation & non-sharing isolation
+        st, wboard = self.request("GET", "/v1/board?period=week", token=tok1)
+        self.assertEqual(st, 200)
+        self.assertIn("weekStart", wboard)
+        self.assertIn("weekEnd", wboard)
+        wr1 = next(r for r in wboard["members"] if r["id"] == m1_id)
+        self.assertGreaterEqual(wr1["presses"], 4000)
+        self.assertEqual(wr1["status"], "coding")
+        self.assertFalse(any(r["id"] == m3["membership"]["id"] for r in wboard["members"]))
+
+        # Clearing sharing removes status
+        self.request("PUT", "/v1/membership/status", {"status": "focus"}, tok2)
+        self.request("PUT", "/v1/sharing", {"enabled": False}, tok2)
+        _, day_board3 = self.request("GET", f"/v1/board?day={today_str}", token=tok1)
+        self.assertFalse(any(r["id"] == m2_id for r in day_board3))
+        self.request("PUT", "/v1/sharing", {"enabled": True}, tok2)
+
+        # Scroll challenge ("滚轮冲浪手")
+        self.request("PUT", "/v1/challenge-sharing", {"enabled": True}, tok1)
+        self.request("PUT", "/v1/challenge-sharing", {"enabled": True}, tok2)
+        self.request("PUT", "/v1/challenge-scores", {"scores": [{
+            "day": today_str, "topKey": "空格", "keyCount": 200, "keyTotal": 500,
+            "meters": 200.0, "leftClicks": 10, "rightClicks": 2,
+            "scrollMeters": 70.0, "scrollNotches": 120,
+        }]}, tok1)
+        st, ch = self.request("PUT", "/v1/challenge-scores", {"scores": [{
+            "day": today_str, "topKey": "回车", "keyCount": 150, "keyTotal": 400,
+            "meters": 150.0, "leftClicks": 8, "rightClicks": 1,
+            "scrollMeters": 45.0, "scrollNotches": 80,
+        }]}, tok2)
+        self.assertEqual(st, 200)
+        self.assertTrue(ch["scrollComplete"])
+        self.assertAlmostEqual(ch["scrollMeters"], 115.0)
+        self.assertAlmostEqual(ch["ownScrollMeters"], 45.0)
+        self.assertTrue(any(a["kind"] == "scroll_surfer" for a in ch["awards"]))
+        self.assertTrue(any(f["title"] == "滚轮冲浪手" and f["nickname"] == "阿攀" for f in ch["recaps"][0]["funAwards"]))
+
+        # Bilingual landing page
+        st, en_html = self.request(
+            "GET", f"/join/{inv1}",
+            headers={"Accept-Language": "en-US,en;q=0.9"},
+        )
+        self.assertEqual(st, 200)
+        self.assertIn("You are invited to a group", en_html)
+        self.assertNotIn("v1.3测试组", en_html)
+
+        # Webhook summary & payload formatting (privacy: excludes sharing=0 member)
+        dispatcher = srv.WebhookDispatcher(self.db_path, Path(self.tmp.name) / "wh.json")
+        self.assertTrue(dispatcher.validate_url("https://open.feishu.cn/hook/1"))
+        self.assertTrue(dispatcher.validate_url("http://127.0.0.1:9000/wh"))
+        self.assertFalse(dispatcher.validate_url("http://evil.example.com/wh"))
+        with sqlite3.connect(self.db_path) as db:
+            db.row_factory = sqlite3.Row
+            heading, body = dispatcher.build_summary(db, g1["membership"]["id"] if False else db.execute("SELECT id FROM groups LIMIT 1").fetchone()[0], "daily", "zh-Hans")
+        self.assertIn("阿攀", body)
+        self.assertNotIn("隐身员", body)
+        self.assertIn("msg_type", dispatcher.format_payload("feishu", heading, body))
+        self.assertIn("markdown", dispatcher.format_payload("wecom", heading, body))
+        self.assertIn("embeds", dispatcher.format_payload("discord", heading, body))
+        self.assertIn("text", dispatcher.format_payload("slack", heading, body))
 
 
 if __name__ == "__main__":

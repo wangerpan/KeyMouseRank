@@ -8,6 +8,14 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    var displayName: String {
+        switch self {
+        case .system: return L10n.t("跟随系统", "System")
+        case .light: return L10n.t("浅色", "Light")
+        case .dark: return L10n.t("深色", "Dark")
+        }
+    }
+
     var colorScheme: ColorScheme? {
         switch self {
         case .system: return nil
@@ -25,6 +33,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
     case sakura = "樱花物语"
 
     var id: Self { self }
+
+    var displayName: String {
+        switch self {
+        case .ocean: return L10n.t("深海极客", "Ocean Tech")
+        case .cyber: return L10n.t("赛博霓虹", "Cyber Neon")
+        case .matcha: return L10n.t("森系抹茶", "Forest Matcha")
+        case .amber: return L10n.t("暖阳琥珀", "Warm Amber")
+        case .sakura: return L10n.t("樱花物语", "Sakura Whisper")
+        }
+    }
 
     var subtitle: String {
         switch self {

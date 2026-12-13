@@ -1,32 +1,49 @@
 import { useMemo, useRef, useState } from "react";
+import { displayKeyName, t, type ResolvedLang } from "../i18n";
 import type { DailyActivity, DashboardSnapshot } from "../types";
-import { computeFunSummary, cursorMeters, formatMeters, scrollMeters, topKeys } from "../utils/metrics";
+import { computeFunSummary, cursorMeters, formatMeters, recentBeijingDays, scrollMeters, topKeys } from "../utils/metrics";
 import { KeyboardHeatmap } from "./KeyboardHeatmap";
 
-export function AnnualReportView({ snapshot }: { snapshot: DashboardSnapshot }) {
+export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: DashboardSnapshot; lang?: ResolvedLang }) {
+  const [period, setPeriod] = useState<"week" | "month" | "year">("year");
+  const [mergeExternal, setMergeExternal] = useState(true);
   const currentYear = Number(snapshot.today.slice(0, 4));
+  const sourceDays = mergeExternal ? snapshot.days : snapshot.localDays;
   const availableYears = useMemo(() => {
     const yrs = new Set<number>([currentYear]);
-    for (const day of Object.keys(snapshot.days)) {
+    for (const day of Object.keys(sourceDays)) {
       const y = Number(day.slice(0, 4));
       if (y > 2000 && y <= currentYear) yrs.add(y);
     }
     return [...yrs].sort((a, b) => b - a);
-  }, [snapshot.days, currentYear]);
+  }, [sourceDays, currentYear]);
 
   const [year, setYear] = useState(currentYear);
   const [includePeakDates, setIncludePeakDates] = useState(false);
   const [includeChronotype, setIncludeChronotype] = useState(false);
   const [includeDeviceLabel, setIncludeDeviceLabel] = useState(false);
+  const [includeScroll, setIncludeScroll] = useState(false);
+  const [includeMiddleClicks, setIncludeMiddleClicks] = useState(false);
+  const [showMultiDeviceBadge, setShowMultiDeviceBadge] = useState(false);
   const [exportMsg, setExportMsg] = useState("");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const yearPrefix = `${year}-`;
+  const monthPrefix = snapshot.today.slice(0, 7);
+  const weekSet = useMemo(() => new Set(recentBeijingDays(7, snapshot.today)), [snapshot.today]);
   const yearEntries = useMemo(() => {
-    return Object.entries(snapshot.days)
-      .filter(([d, rec]) => d.startsWith(yearPrefix) && (rec.presses > 0 || cursorMeters(rec, snapshot.estimatedMetersPerPoint) > 0))
+    return Object.entries(sourceDays)
+      .filter(([d, rec]) => {
+        const matchesPeriod =
+          period === "week"
+            ? weekSet.has(d)
+            : period === "month"
+              ? d.startsWith(monthPrefix)
+              : d.startsWith(yearPrefix);
+        return matchesPeriod && (rec.presses > 0 || cursorMeters(rec, snapshot.estimatedMetersPerPoint) > 0);
+      })
       .sort(([a], [b]) => a.localeCompare(b));
-  }, [snapshot.days, yearPrefix, snapshot.estimatedMetersPerPoint]);
+  }, [sourceDays, period, weekSet, monthPrefix, yearPrefix, snapshot.estimatedMetersPerPoint]);
 
   const records = useMemo(() => yearEntries.map(([, r]) => r), [yearEntries]);
   const fun = useMemo(() => computeFunSummary(records, snapshot.estimatedMetersPerPoint), [records, snapshot.estimatedMetersPerPoint]);
@@ -34,6 +51,7 @@ export function AnnualReportView({ snapshot }: { snapshot: DashboardSnapshot }) 
   const totalPresses = records.reduce((s, r) => s + r.presses, 0);
   const totalMeters = records.reduce((s, r) => s + cursorMeters(r, snapshot.estimatedMetersPerPoint), 0);
   const totalScroll = records.reduce((s, r) => s + scrollMeters(r), 0);
+  const totalMiddleClicks = records.reduce((s, r) => s + (r.mouseClicks?.middle ?? 0), 0);
   const combinedKeys = useMemo(() => {
     const out: Record<string, number> = {};
     for (const r of records) {
@@ -46,7 +64,7 @@ export function AnnualReportView({ snapshot }: { snapshot: DashboardSnapshot }) 
 
   const top3 = useMemo(() => {
     const synthetic: DailyActivity = { presses: totalPresses, distance: 0, keys: combinedKeys, shortcuts: {} };
-    return topKeys(synthetic, 3);
+    return topKeys(synthetic, 5);
   }, [totalPresses, combinedKeys]);
 
   const hourly = useMemo(() => {
@@ -104,7 +122,45 @@ export function AnnualReportView({ snapshot }: { snapshot: DashboardSnapshot }) 
     const canvas = canvasRef.current ?? document.createElement("canvas");
     const scale = 3;
     const width = 460;
-    const height = 560;
+    const periodHeading =
+      period === "week"
+        ? t("近 7 日键鼠周报", "7-Day Weekly Report", lang)
+        : period === "month"
+          ? t(`${monthPrefix} 键鼠月报`, `${monthPrefix} Monthly Report`, lang)
+          : t(`${year} 年度键鼠报告`, `${year} Year in Review`, lang);
+    const periodBadge =
+      period === "week"
+        ? `KEYMOUSERANK · 7D WEEKLY REVIEW`
+        : period === "month"
+          ? `KEYMOUSERANK · ${monthPrefix} MONTHLY REVIEW`
+          : `KEYMOUSERANK · ${year} YEAR IN REVIEW`;
+
+    const rows: [string, string][] = [
+      [t("累计按键", "Total Keystrokes", lang), t(`${totalPresses.toLocaleString()} 次`, `${totalPresses.toLocaleString()} hits`, lang)],
+      [t("光标里程", "Cursor Distance", lang), formatMeters(totalMeters)],
+      [
+        t("常用按键", "Top Keys", lang),
+        top3.slice(0, 3).map((k) => `${displayKeyName(k.name, lang)}(${k.count})`).join("  ") || "—",
+      ],
+      [t("新解锁快捷键", "Unlocked Shortcuts", lang), `${unlockedInYear}`],
+    ];
+    if (includeScroll) rows.push([t("滚轮距离", "Scroll Distance", lang), formatMeters(totalScroll)]);
+    if (includeMiddleClicks) rows.push([t("中键点击", "Middle Clicks", lang), `${totalMiddleClicks.toLocaleString()}`]);
+    if (fun.fingerWeightText) rows.push([t("按压做功", "Finger Work", lang), fun.fingerWeightText]);
+    if (fun.trackLapsText) rows.push([t("操场换算", "Track Laps", lang), fun.trackLapsText]);
+    if (includeScroll && fun.scrollHeightText) rows.push([t("滚轮换算", "Scroll Eqv.", lang), fun.scrollHeightText]);
+    if (includePeakDates && busiest) {
+      rows.push([t("最拼的一天", "Busiest Day", lang), `${busiest[0]} (${busiest[1].presses.toLocaleString()})`]);
+    }
+    if (includeChronotype) {
+      const peakH = hourly.indexOf(Math.max(...hourly));
+      rows.push([
+        t("最高产时段", "Peak Hour", lang),
+        `${String(peakH).padStart(2, "0")}:00–${String((peakH + 1) % 24).padStart(2, "0")}:00`,
+      ]);
+    }
+
+    const height = Math.max(520, 175 + rows.length * 38 + 46);
     canvas.width = width * scale;
     canvas.height = height * scale;
     const ctx = canvas.getContext("2d");
@@ -119,40 +175,23 @@ export function AnnualReportView({ snapshot }: { snapshot: DashboardSnapshot }) 
 
     ctx.fillStyle = "#38bdf8";
     ctx.font = "bold 12px monospace";
-    ctx.fillText(`KEYMOUSERANK · ${year} YEAR IN REVIEW`, 28, 38);
+    ctx.fillText(periodBadge, 28, 38);
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 26px 'Segoe UI', sans-serif";
-    ctx.fillText(`${year} 年度键鼠报告`, 28, 72);
+    ctx.font = "bold 25px 'Segoe UI', sans-serif";
+    ctx.fillText(periodHeading, 28, 72);
 
     ctx.fillStyle = "#94a3b8";
     ctx.font = "13px 'Segoe UI', sans-serif";
-    const sub = [
-      `有效记录 ${yearEntries.length} 天`,
-      `年度画像：${persona}`,
+    const subParts = [
+      t(`有效记录 ${yearEntries.length} 天`, `${yearEntries.length} active days`, lang),
+      `${persona}`,
       includeDeviceLabel ? snapshot.settings.deviceLabel : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    ctx.fillText(sub, 28, 96);
-
-    const rows: [string, string][] = [
-      ["全年总按键", `${totalPresses.toLocaleString()} 次`],
-      ["全年光标里程", formatMeters(totalMeters)],
-      ["全年滚轮距离", formatMeters(totalScroll)],
-      ["年度 Top 3 按键", top3.map((k) => `${k.name}(${k.count})`).join("  ") || "—"],
-      ["新解锁快捷键", `${unlockedInYear} 个`],
-    ];
-    if (fun.fingerWeightText) rows.push(["按压做功", fun.fingerWeightText]);
-    if (fun.trackLapsText) rows.push(["操场换算", fun.trackLapsText]);
-    if (fun.scrollHeightText) rows.push(["滚轮换算", fun.scrollHeightText]);
-    if (includePeakDates && busiest) {
-      rows.push(["最拼的一天", `${busiest[0]} (${busiest[1].presses.toLocaleString()} 键)`]);
-    }
-    if (includeChronotype) {
-      const peakH = hourly.indexOf(Math.max(...hourly));
-      rows.push(["最高产时段", `${String(peakH).padStart(2, "0")}:00–${String((peakH + 1) % 24).padStart(2, "0")}:00`]);
-    }
+      showMultiDeviceBadge && mergeExternal && snapshot.externalDevices.length > 0
+        ? t(`已合并 ${snapshot.externalDevices.length + 1} 台设备`, `Merged ${snapshot.externalDevices.length + 1} devices`, lang)
+        : null,
+    ].filter(Boolean);
+    ctx.fillText(subParts.join(" · "), 28, 96);
 
     let y = 144;
     for (const [label, value] of rows) {
@@ -171,47 +210,82 @@ export function AnnualReportView({ snapshot }: { snapshot: DashboardSnapshot }) 
 
     ctx.fillStyle = "#64748b";
     ctx.font = "11px monospace";
-    ctx.fillText("零原始按键 · 纯本机汇总生成", 28, height - 24);
+    ctx.fillText(
+      t("零原始按键 · 纯本机汇总生成 · 3x PNG", "Zero raw keystrokes · Local aggregation · 3x PNG", lang),
+      28,
+      height - 22
+    );
 
+    const slug = period === "week" ? snapshot.today : period === "month" ? monthPrefix : String(year);
     canvas.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `KeyMouseRank-${year}-Annual.png`;
+      a.download = `keymouserank-report-${period}-${slug}.png`;
       a.click();
       URL.revokeObjectURL(url);
-      setExportMsg("已导出 3x 年度报告长图");
+      setExportMsg(t("已导出 3x 报告长图", "Exported 3x PNG report", lang));
     }, "image/png");
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div className="row-bar">
+      <div className="row-bar" style={{ flexWrap: "wrap", gap: 8 }}>
         <div>
-          <strong style={{ fontSize: 18 }}>{year} 年度键鼠报告</strong>
+          <strong style={{ fontSize: 18 }}>
+            {period === "week"
+              ? t("近 7 日键鼠周报", "7-Day Weekly Report", lang)
+              : period === "month"
+                ? t(`${monthPrefix} 键鼠月报`, `${monthPrefix} Monthly Report`, lang)
+                : t(`${year} 年度键鼠报告`, `${year} Year in Review`, lang)}
+          </strong>
           <span className="badge-platform mac" style={{ marginLeft: 8 }}>{persona}</span>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <select className="select" value={year} onChange={(e) => setYear(Number(e.target.value))}>
-            {availableYears.map((y) => (
-              <option key={y} value={y}>{y} 年</option>
-            ))}
-          </select>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="segmented">
+            <button className={`seg-btn ${period === "week" ? "active" : ""}`} onClick={() => setPeriod("week")}>
+              {t("周报", "Week", lang)}
+            </button>
+            <button className={`seg-btn ${period === "month" ? "active" : ""}`} onClick={() => setPeriod("month")}>
+              {t("月报", "Month", lang)}
+            </button>
+            <button className={`seg-btn ${period === "year" ? "active" : ""}`} onClick={() => setPeriod("year")}>
+              {t("年度", "Year", lang)}
+            </button>
+          </div>
+          {snapshot.externalDevices.length > 0 && (
+            <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 4 }}>
+              <input type="checkbox" checked={mergeExternal} onChange={(e) => setMergeExternal(e.target.checked)} />
+              {t("合并同步设备", "Include Synced Devices", lang)}
+            </label>
+          )}
+          {period === "year" && (
+            <select className="select" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+              {availableYears.map((y) => (
+                <option key={y} value={y}>{y} 年</option>
+              ))}
+            </select>
+          )}
           <button className="btn btn-primary" disabled={yearEntries.length === 0} onClick={exportLongPng}>
-            导出年度长图
+            {t("导出 3x 长图", "Export 3x PNG", lang)}
           </button>
         </div>
       </div>
 
       {exportMsg && <div style={{ fontSize: 12, color: "#15803d" }}>{exportMsg}</div>}
 
-      <div className="card row-bar" style={{ fontSize: 12.5 }}>
-        <span style={{ color: "var(--text-muted)" }}>导出长图隐私开关（默认全部关闭）：</span>
-        <div style={{ display: "flex", gap: 14 }}>
-          <label><input type="checkbox" checked={includePeakDates} onChange={(e) => setIncludePeakDates(e.target.checked)} /> 最拼/最轻松具体日期</label>
-          <label><input type="checkbox" checked={includeChronotype} onChange={(e) => setIncludeChronotype(e.target.checked)} /> 最高产具体小时</label>
-          <label><input type="checkbox" checked={includeDeviceLabel} onChange={(e) => setIncludeDeviceLabel(e.target.checked)} /> 设备名称</label>
+      <div className="card row-bar" style={{ fontSize: 12.5, flexWrap: "wrap", gap: 8 }}>
+        <span style={{ color: "var(--text-muted)" }}>{t("导出长图可选字段：", "Export options:", lang)}</span>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <label><input type="checkbox" checked={includeScroll} onChange={(e) => setIncludeScroll(e.target.checked)} /> {t("包含滚轮", "Include Scroll", lang)}</label>
+          <label><input type="checkbox" checked={includeMiddleClicks} onChange={(e) => setIncludeMiddleClicks(e.target.checked)} /> {t("包含中键", "Include Middle Click", lang)}</label>
+          {snapshot.externalDevices.length > 0 && (
+            <label><input type="checkbox" checked={showMultiDeviceBadge} onChange={(e) => setShowMultiDeviceBadge(e.target.checked)} /> {t("标注多设备合并", "Multi-Device Badge", lang)}</label>
+          )}
+          <label><input type="checkbox" checked={includePeakDates} onChange={(e) => setIncludePeakDates(e.target.checked)} /> {t("最拼具体日期", "Peak Date", lang)}</label>
+          <label><input type="checkbox" checked={includeChronotype} onChange={(e) => setIncludeChronotype(e.target.checked)} /> {t("最高产时段", "Peak Hour", lang)}</label>
+          <label><input type="checkbox" checked={includeDeviceLabel} onChange={(e) => setIncludeDeviceLabel(e.target.checked)} /> {t("设备名称", "Device Label", lang)}</label>
         </div>
       </div>
 

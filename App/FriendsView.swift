@@ -40,6 +40,20 @@ struct FriendsView: View {
         }
     }
 
+    private enum BoardPeriod: String, CaseIterable, Identifiable {
+        case daily
+        case weekly
+        case monthly
+        var id: Self { self }
+        var label: String {
+            switch self {
+            case .daily: return L10n.t("今日", "Today")
+            case .weekly: return L10n.t("本周", "Week")
+            case .monthly: return L10n.t("本月", "Month")
+            }
+        }
+    }
+
     private enum JoinMode: String, CaseIterable, Identifiable {
         case join = "加入小组"
         case create = "创建小组"
@@ -60,6 +74,7 @@ struct FriendsView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var day = RankDay.key()
+    @State private var boardPeriod = BoardPeriod.daily
     @State private var sort = Column.presses
     @State private var ascending = false
     @State private var joinMode = JoinMode.join
@@ -539,11 +554,29 @@ struct FriendsView: View {
                     Button("管理") { sheet = .management }.disabled(friends.pending == .leave)
                 }
 
-                Picker("日期", selection: $day) {
-                    ForEach(RankDay.recent(), id: \.self) { date in
-                        Text(date == activity.today ? "今天 · \(RankDay.label(date))" : RankDay.label(date)).tag(date)
+                Picker("", selection: $boardPeriod) {
+                    ForEach(BoardPeriod.allCases) { p in
+                        Text(p.label).tag(p)
                     }
-                }.labelsHidden().frame(width: 144)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 172)
+                .onChange(of: boardPeriod) { value in
+                    if value == .weekly {
+                        Task { await friends.fetchWeeklyBoard(day: activity.today) }
+                    } else if value == .monthly {
+                        let month = String(activity.today.prefix(7))
+                        Task { await friends.fetchMonthlyBoard(month: month) }
+                    }
+                }
+
+                if boardPeriod == .daily {
+                    Picker("日期", selection: $day) {
+                        ForEach(RankDay.recent(), id: \.self) { date in
+                            Text(date == activity.today ? L10n.t("今天 · \(RankDay.label(date))", "Today · \(RankDay.label(date))") : RankDay.label(date)).tag(date)
+                        }
+                    }.labelsHidden().frame(width: 144)
+                }
 
                 Button { sheet = .awards } label: { Label("小组奖章", systemImage: "medal") }
                     .disabled(friends.challenge == nil)
@@ -598,6 +631,9 @@ struct FriendsView: View {
                 Text("更新好友榜服务后可查看小组挑战。").font(.caption).foregroundStyle(.secondary)
             }
 
+            if friends.sharing && friends.pending == nil {
+                manualStatusBar
+            }
             if friends.challengeSharing { challengeSyncStatus(memberID: membership.id) }
             if friends.pending != nil || friends.offline || !friends.sharing {
                 let bannerText: String = {
@@ -616,21 +652,45 @@ struct FriendsView: View {
                     .padding(6)
                     .background(theme.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
             }
-            HStack(spacing: 8) {
-                ForEach(Column.allCases, id: \.self) { column in sortableHeader(column) }
-                Spacer()
-            }
-            .padding(.horizontal, 8)
-            Divider()
-            if friends.board(day) == nil {
-                Text(friends.busy ? "正在加载…" : "该日期暂无已同步的榜单")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if boardPeriod == .weekly {
+                periodBoardSection(
+                    membership: membership,
+                    pressesTitle: L10n.t("本周按键", "Week Presses"),
+                    distanceTitle: L10n.t("本周光标", "Week Distance"),
+                    kudosTitle: L10n.t("本周获赞", "Week Kudos"),
+                    emptyText: friends.busy
+                        ? L10n.t("正在加载本周榜单…", "Loading weekly board…")
+                        : L10n.t("点击刷新获取本周榜单", "Click Refresh to load weekly board"),
+                    members: friends.weeklyBoard?.members
+                )
+            } else if boardPeriod == .monthly {
+                periodBoardSection(
+                    membership: membership,
+                    pressesTitle: L10n.t("本月按键", "Month Presses"),
+                    distanceTitle: L10n.t("本月光标", "Month Distance"),
+                    kudosTitle: L10n.t("本月获赞", "Month Kudos"),
+                    emptyText: friends.busy
+                        ? L10n.t("正在加载本月榜单…", "Loading monthly board…")
+                        : L10n.t("点击刷新获取本月榜单", "Click Refresh to load monthly board"),
+                    members: friends.monthlyBoard?.members
+                )
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(sortedRows, id: \.row.id) { entry in
-                            row(entry.row, rank: entry.rank, own: entry.row.id == membership.id)
-                            Divider()
+                HStack(spacing: 8) {
+                    ForEach(Column.allCases, id: \.self) { column in sortableHeader(column) }
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                Divider()
+                if friends.board(day) == nil {
+                    Text(friends.busy ? L10n.t("正在加载…", "Loading…") : L10n.t("该日期暂无已同步的榜单", "No synced board for this date"))
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(sortedRows, id: \.row.id) { entry in
+                                row(entry.row, rank: entry.rank, own: entry.row.id == membership.id)
+                                Divider()
+                            }
                         }
                     }
                 }
@@ -643,8 +703,15 @@ struct FriendsView: View {
                 }
                 Spacer()
                 Button("每周回顾") { sheet = .recap }.disabled(friends.challenge?.recaps?.isEmpty != false)
-                Button(friends.offline && !friends.challengeSharing ? "重试" : "刷新") {
-                    Task { await friends.refresh(day: day) }
+                Button(friends.offline && !friends.challengeSharing ? L10n.t("重试", "Retry") : L10n.t("刷新", "Refresh")) {
+                    Task {
+                        await friends.refresh(day: day)
+                        if boardPeriod == .weekly {
+                            await friends.fetchWeeklyBoard(day: activity.today)
+                        } else if boardPeriod == .monthly {
+                            await friends.fetchMonthlyBoard(month: String(activity.today.prefix(7)))
+                        }
+                    }
                 }
                 .disabled(friends.busy)
                 Button("晒我的") { controller.open(.share) }
@@ -734,6 +801,111 @@ struct FriendsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private var manualStatusBar: some View {
+        HStack(spacing: 6) {
+            Text(L10n.t("状态", "Status"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(MemberStatusTag.allCases) { tag in
+                let active = friends.myStatus == tag.rawValue
+                Button {
+                    Task { await friends.setMemberStatus(active ? nil : tag.rawValue) }
+                } label: {
+                    Text(tag.badgeText)
+                        .font(.caption2.weight(active ? .semibold : .regular))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(active ? theme.tertiary.opacity(0.22) : Color.primary.opacity(0.06), in: Capsule())
+                        .overlay(Capsule().strokeBorder(active ? theme.tertiary : .clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(friends.busy)
+            }
+            if friends.myStatus != nil {
+                Button(L10n.t("清除", "Clear")) {
+                    Task { await friends.setMemberStatus(nil) }
+                }
+                .font(.caption2)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(L10n.t("手动设置 · 次日零点清空 · 不探测应用", "Manual · Clears at midnight · No app tracking"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    @ViewBuilder
+    private func periodBoardSection(
+        membership: FriendMembership,
+        pressesTitle: String,
+        distanceTitle: String,
+        kudosTitle: String,
+        emptyText: String,
+        members: [PeriodBoardMember]?
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(L10n.t("名次", "Rank")).frame(width: 50, alignment: .leading)
+            Text(L10n.t("昵称", "Member")).frame(width: 170, alignment: .leading)
+            Text(L10n.t("活跃天数", "Active Days")).frame(width: 84, alignment: .trailing)
+            Text(pressesTitle).frame(width: 100, alignment: .trailing)
+            Text(distanceTitle).frame(width: 110, alignment: .trailing)
+            Text(kudosTitle).frame(width: 72, alignment: .trailing)
+            Spacer()
+        }
+        .font(.callout.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        Divider()
+        if let members {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(members.enumerated()), id: \.element.id) { index, item in
+                        let own = item.id == membership.id
+                        HStack(spacing: 10) {
+                            Text("#\(index + 1)").frame(width: 50, alignment: .leading)
+                            HStack(spacing: 5) {
+                                Text(own ? L10n.t("我 · \(item.nickname)", "Me · \(item.nickname)") : item.nickname)
+                                    .lineLimit(1).truncationMode(.tail)
+                                if let badge = platformBadgeLabel(item.platform) {
+                                    Text(badge)
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(item.platform == "windows" ? theme.secondary : theme.primary)
+                                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                        .background((item.platform == "windows" ? theme.secondary : theme.primary).opacity(0.14), in: Capsule())
+                                }
+                                if let statusRaw = item.status, let statusTag = MemberStatusTag(rawValue: statusRaw) {
+                                    Text(statusTag.emoji).font(.system(size: 10)).help(statusTag.badgeText)
+                                }
+                            }
+                            .frame(width: 170, alignment: .leading)
+                            Text("\(item.activeDays)").frame(width: 84, alignment: .trailing)
+                            Text(item.presses?.formatted() ?? "—").frame(width: 100, alignment: .trailing)
+                            Text(item.distance.map { CursorDistance.formatted(meters: $0 * CursorDistance.referenceMetersPerPoint) } ?? "—")
+                                .frame(width: 110, alignment: .trailing)
+                            Text("♥ \(item.periodKudos)").frame(width: 72, alignment: .trailing)
+                            Spacer()
+                        }
+                        .fontWeight(own ? .semibold : .regular)
+                        .monospacedDigit()
+                        .padding(.horizontal, 8).padding(.vertical, 9)
+                        .background(own ? theme.primary.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        Divider()
+                    }
+                }
+            }
+        } else {
+            Text(emptyText)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
     private func platformSummaryText(for members: [FriendRow]?) -> String? {
         guard let members else { return nil }
         let macCount = members.filter { $0.platform == "macos" }.count
@@ -769,18 +941,24 @@ struct FriendsView: View {
                                     in: Capsule())
                         .fixedSize()
                 }
+                if let statusRaw = member.status, let statusTag = MemberStatusTag(rawValue: statusRaw) {
+                    Text(statusTag.emoji)
+                        .font(.system(size: 10))
+                        .help(statusTag.badgeText)
+                }
             }
             .frame(width: Column.nickname.width, alignment: .leading)
             Group {
                 if let key = member.topKey, let count = member.topKeyCount {
+                    let displayKey = LocalizedKeyName.display(key)
                     HStack(spacing: 5) {
-                        Text(key)
+                        Text(displayKey)
                             .lineLimit(1).truncationMode(.tail)
                             .padding(.horizontal, 6).padding(.vertical, 3)
                             .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
-                        Text("\(count.formatted()) 次").foregroundStyle(.secondary).fixedSize()
+                        Text(L10n.t("\(count.formatted()) 次", "\(count.formatted())")).foregroundStyle(.secondary).fixedSize()
                     }
-                    .help("\(key) · \(count.formatted()) 次")
+                    .help("\(displayKey) · \(count.formatted())")
                 } else {
                     Text("—").foregroundStyle(.secondary)
                 }

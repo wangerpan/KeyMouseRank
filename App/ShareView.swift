@@ -8,6 +8,13 @@ struct ShareView: View {
         case receipt = "收工小票"
         case heatmap = "键盘热力图"
         var id: Self { self }
+        var displayName: String {
+            switch self {
+            case .classic: return L10n.t("经典海报", "Classic Poster")
+            case .receipt: return L10n.t("收工小票", "Daily Receipt")
+            case .heatmap: return L10n.t("键盘热力图", "Key Heatmap")
+            }
+        }
     }
 
     let day: String
@@ -91,17 +98,17 @@ struct ShareView: View {
     private var details: [String] {
         var items: [String] = []
         if showNickname, let nickname { items.append(nickname) }
-        if showPresses { items.append("总按键 \(stats.presses.formatted()) 次") }
-        if showDistance { items.append("光标移动 \(CursorDistance.formatted(meters: distanceMeters))") }
+        if showPresses { items.append(L10n.t("总按键 \(stats.presses.formatted()) 次", "\(stats.presses.formatted()) keys")) }
+        if showDistance { items.append(L10n.t("光标移动 \(CursorDistance.formatted(meters: distanceMeters))", "Cursor \(CursorDistance.formatted(meters: distanceMeters))")) }
         if let scroll = stats.scroll, includesScroll {
-            items.append("滚轮 \(CursorDistance.formatted(meters: scroll.totalMeters))")
+            items.append(L10n.t("滚轮 \(CursorDistance.formatted(meters: scroll.totalMeters))", "Scroll \(CursorDistance.formatted(meters: scroll.totalMeters))"))
         }
         if let clicks = stats.mouseClicks {
-            if showLeftClicks { items.append("左键 \(clicks.left.formatted()) 次") }
-            if showRightClicks { items.append("右键 \(clicks.right.formatted()) 次") }
-            if showMiddleClicks, clicks.middleCount > 0 { items.append("中键 \(clicks.middleCount.formatted()) 次") }
+            if showLeftClicks { items.append(L10n.t("左键 \(clicks.left.formatted()) 次", "Left \(clicks.left.formatted())")) }
+            if showRightClicks { items.append(L10n.t("右键 \(clicks.right.formatted()) 次", "Right \(clicks.right.formatted())")) }
+            if showMiddleClicks, clicks.middleCount > 0 { items.append(L10n.t("中键 \(clicks.middleCount.formatted()) 次", "Middle \(clicks.middleCount.formatted())")) }
         }
-        if showRank, let rank { items.append("按键榜第 \(rank) 名") }
+        if showRank, let rank { items.append(L10n.t("按键榜第 \(rank) 名", "Rank #\(rank)")) }
         return items
     }
 
@@ -109,8 +116,8 @@ struct ShareView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    Picker("卡片风格", selection: $style) {
-                        ForEach(Style.allCases) { Text($0.rawValue).tag($0) }
+                    Picker(L10n.t("卡片风格", "Card Style"), selection: $style) {
+                        ForEach(Style.allCases) { Text($0.displayName).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -121,22 +128,22 @@ struct ShareView: View {
                                 selectedTheme = item
                             } label: {
                                 if selectedTheme == item {
-                                    Label(item.rawValue, systemImage: "checkmark")
+                                    Label(item.displayName, systemImage: "checkmark")
                                 } else {
-                                    Text(item.rawValue)
+                                    Text(item.displayName)
                                 }
                             }
                         }
                     } label: {
-                        Label(selectedTheme.rawValue, systemImage: "paintpalette.fill")
+                        Label(selectedTheme.displayName, systemImage: "paintpalette.fill")
                             .font(.caption)
                     }
                     .fixedSize()
                 }
 
                 if style == .classic, includesKey, stats.favoriteKeys.count > 1 {
-                    Picker("选择并列按键", selection: Binding(get: { key }, set: { selectedKey = $0 })) {
-                        ForEach(stats.favoriteKeys, id: \.self) { Text($0).tag($0) }
+                    Picker(L10n.t("选择并列按键", "Tied Top Key"), selection: Binding(get: { key }, set: { selectedKey = $0 })) {
+                        ForEach(stats.favoriteKeys, id: \.self) { Text(LocalizedKeyName.display($0)).tag($0) }
                     }
                 }
 
@@ -148,13 +155,13 @@ struct ShareView: View {
                 Divider()
                 HStack {
                     if let onClose {
-                        Button("关闭", action: onClose).keyboardShortcut(.cancelAction)
+                        Button(L10n.t("关闭", "Close"), action: onClose).keyboardShortcut(.cancelAction)
                     }
                     Text(feedback).font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("保存图片", action: save)
+                    Button(L10n.t("保存图片", "Save PNG"), action: save)
                         .disabled(!includesHero)
-                    Button("复制图片", action: copy).buttonStyle(.borderedProminent)
+                    Button(L10n.t("复制图片", "Copy Image"), action: copy).buttonStyle(.borderedProminent)
                         .disabled(!includesHero)
                 }
             }
@@ -178,48 +185,48 @@ struct ShareView: View {
         VStack(alignment: .leading, spacing: 10) {
             if style == .heatmap {
                 HStack(spacing: 16) {
-                    Toggle("显示总量汇总", isOn: $showHeatmapTotals)
-                    Toggle("黑马键（除退格/空格）", isOn: $showDarkHorse).disabled(fun.darkHorseKey == nil)
-                    Toggle("昵称", isOn: $showNickname).disabled(nickname == nil)
+                    Toggle(L10n.t("显示总量汇总", "Show Totals"), isOn: $showHeatmapTotals)
+                    Toggle(L10n.t("黑马键（除退格/空格）", "Dark Horse Key"), isOn: $showDarkHorse).disabled(fun.darkHorseKey == nil)
+                    Toggle(L10n.t("昵称", "Nickname"), isOn: $showNickname).disabled(nickname == nil)
                 }
                 .toggleStyle(.checkbox)
             } else {
                 HStack(spacing: 16) {
-                    Toggle("单键与次数", isOn: $showKey).disabled(key.isEmpty)
-                    Toggle("黑马键", isOn: $showDarkHorse).disabled(fun.darkHorseKey == nil)
-                    Toggle("快捷键与次数", isOn: $showShortcut).disabled(report.uses.isEmpty)
+                    Toggle(L10n.t("单键与次数", "Top Key & Count"), isOn: $showKey).disabled(key.isEmpty)
+                    Toggle(L10n.t("黑马键", "Dark Horse Key"), isOn: $showDarkHorse).disabled(fun.darkHorseKey == nil)
+                    Toggle(L10n.t("快捷键与次数", "Top Shortcut"), isOn: $showShortcut).disabled(report.uses.isEmpty)
                 }
                 .toggleStyle(.checkbox)
 
                 HStack(spacing: 16) {
-                    Toggle("退格悔改率", isOn: $showBackspaceRate).disabled(fun.backspaceSummary == nil)
-                    Toggle("复制粘贴比", isOn: $showCopyPaste).disabled(fun.copyPasteSummary == nil)
-                    Toggle("最忙 15 分钟", isOn: $showPeakBurst).disabled(fun.peakBurst == nil)
+                    Toggle(L10n.t("退格悔改率", "Backspace Rate"), isOn: $showBackspaceRate).disabled(fun.backspaceSummary == nil)
+                    Toggle(L10n.t("复制粘贴比", "Copy/Paste Ratio"), isOn: $showCopyPaste).disabled(fun.copyPasteSummary == nil)
+                    Toggle(L10n.t("最忙 15 分钟", "Peak 15m Burst"), isOn: $showPeakBurst).disabled(fun.peakBurst == nil)
                 }
                 .toggleStyle(.checkbox)
 
                 if !tags.isEmpty { tagOptions }
                 if style == .classic, rhythmInsight != nil {
                     HStack(spacing: 16) {
-                        Toggle("节奏发现", isOn: $showRhythm)
-                        Toggle("附上具体时段与说明", isOn: $showRhythmDetail).disabled(!showRhythm)
+                        Toggle(L10n.t("节奏发现", "Rhythm Insight"), isOn: $showRhythm)
+                        Toggle(L10n.t("附上具体时段与说明", "Include Details"), isOn: $showRhythmDetail).disabled(!showRhythm)
                     }
                     .toggleStyle(.checkbox)
                 }
                 HStack(spacing: 16) {
-                    Toggle("昵称", isOn: $showNickname).disabled(nickname == nil)
+                    Toggle(L10n.t("昵称", "Nickname"), isOn: $showNickname).disabled(nickname == nil)
                     if style == .classic {
-                        Toggle("按键总次数", isOn: $showPresses)
-                        Toggle("光标移动", isOn: $showDistance)
+                        Toggle(L10n.t("按键总次数", "Total Presses"), isOn: $showPresses)
+                        Toggle(L10n.t("光标移动", "Cursor Distance"), isOn: $showDistance)
                     }
-                    Toggle("群排名", isOn: $showRank).disabled(rank == nil)
+                    Toggle(L10n.t("群排名", "Group Rank"), isOn: $showRank).disabled(rank == nil)
                 }
                 .toggleStyle(.checkbox)
                 HStack(spacing: 16) {
-                    Toggle("左键次数", isOn: $showLeftClicks).disabled(stats.mouseClicks == nil)
-                    Toggle("右键次数", isOn: $showRightClicks).disabled(stats.mouseClicks == nil)
-                    Toggle("中键次数", isOn: $showMiddleClicks).disabled((stats.mouseClicks?.middleCount ?? 0) == 0)
-                    Toggle("滚轮距离", isOn: $showScroll).disabled(stats.scroll?.hasScroll != true)
+                    Toggle(L10n.t("左键次数", "Left Clicks"), isOn: $showLeftClicks).disabled(stats.mouseClicks == nil)
+                    Toggle(L10n.t("右键次数", "Right Clicks"), isOn: $showRightClicks).disabled(stats.mouseClicks == nil)
+                    Toggle(L10n.t("中键次数", "Middle Clicks"), isOn: $showMiddleClicks).disabled((stats.mouseClicks?.middleCount ?? 0) == 0)
+                    Toggle(L10n.t("滚轮距离", "Scroll Distance"), isOn: $showScroll).disabled(stats.scroll?.hasScroll != true)
                 }
                 .toggleStyle(.checkbox)
             }
@@ -229,10 +236,10 @@ struct ShareView: View {
     private var tagOptions: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("今日标签").font(.subheadline.weight(.semibold))
+                Text(L10n.t("今日标签", "Today's Tags")).font(.subheadline.weight(.semibold))
                 Spacer()
                 if style == .classic {
-                    Toggle("附上触发原因", isOn: $showTagReasons).disabled(selectedTagIDs.isEmpty)
+                    Toggle(L10n.t("附上触发原因", "Include Reason"), isOn: $showTagReasons).disabled(selectedTagIDs.isEmpty)
                 }
             }
             HStack(spacing: 12) {
@@ -253,17 +260,22 @@ struct ShareView: View {
     private var classicCard: some View {
         VStack(spacing: 10) {
             if includesHero {
+                let displayTopKey = LocalizedKeyName.display(key)
                 Text(cardTitle).font(.title2.weight(.bold))
                 if includesKey {
-                    keyHighlight(key)
-                    Text("\(stats.keys[key, default: 0].formatted()) 次").font(.largeTitle.bold()).monospacedDigit()
+                    keyHighlight(displayTopKey)
+                    Text(L10n.t("\(stats.keys[key, default: 0].formatted()) 次", "\(stats.keys[key, default: 0].formatted()) hits"))
+                        .font(.largeTitle.bold()).monospacedDigit()
                 }
                 if includesDarkHorse, let horse = fun.darkHorseKey {
+                    let horseName = LocalizedKeyName.display(horse.name)
                     if !includesKey {
-                        keyHighlight(horse.name)
-                        Text("\(horse.count.formatted()) 次").font(.largeTitle.bold()).monospacedDigit()
+                        keyHighlight(horseName)
+                        Text(L10n.t("\(horse.count.formatted()) 次", "\(horse.count.formatted()) hits"))
+                            .font(.largeTitle.bold()).monospacedDigit()
                     } else {
-                        Label("今日黑马键：\(horse.name)（\(horse.count.formatted()) 次）", systemImage: "sparkles")
+                        Label(L10n.t("今日黑马键：\(horseName)（\(horse.count.formatted()) 次）",
+                                     "Dark Horse: \(horseName) (\(horse.count.formatted()))"), systemImage: "sparkles")
                             .font(.callout.weight(.semibold))
                             .padding(.horizontal, 12).padding(.vertical, 5)
                             .background(selectedTheme.primary.opacity(0.14), in: Capsule())
@@ -280,7 +292,8 @@ struct ShareView: View {
                     }
                 }
                 if showShortcut, let first = report.uses.first {
-                    Text("\(first.shortcut.keys)  \(first.shortcut.title) · \(first.count.formatted()) 次")
+                    Text(L10n.t("\(first.shortcut.keys)  \(first.shortcut.title) · \(first.count.formatted()) 次",
+                                "\(first.shortcut.keys)  \(first.shortcut.title) · \(first.count.formatted())×"))
                         .font(includesKey || !selectedTags.isEmpty ? .callout.weight(.medium) : .title2.bold())
                         .multilineTextAlignment(.center)
                 }
@@ -291,7 +304,7 @@ struct ShareView: View {
                     Text(text).font(.caption.weight(.medium))
                 }
                 if showPeakBurst, let burst = fun.peakBurst {
-                    Text("最忙 15 分钟 · \(burst.summary)").font(.caption.weight(.medium)).monospacedDigit()
+                    Text(L10n.t("最忙 15 分钟 · \(burst.summary)", "Peak 15m · \(burst.summary)")).font(.caption.weight(.medium)).monospacedDigit()
                 }
                 if includesRhythm, let insight = rhythmInsight {
                     VStack(spacing: 4) {
@@ -311,7 +324,7 @@ struct ShareView: View {
                     Text(details.joined(separator: "  ·  ")).font(.caption).multilineTextAlignment(.center)
                 }
             } else {
-                Text("请选择要放进卡片的内容。").font(.subheadline)
+                Text(L10n.t("请选择要放进卡片的内容。", "Select items to include on the card.")).font(.subheadline)
             }
         }
         .foregroundStyle(Color(red: 0.08, green: 0.16, blue: 0.3))
@@ -339,7 +352,7 @@ struct ShareView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9).padding(.vertical, 3)
                     .background(selectedTheme.primary, in: RoundedRectangle(cornerRadius: 4))
-                Text("今日收工小票")
+                Text(L10n.t("今日收工小票", "DAILY RECEIPT"))
                     .font(.title3.bold())
                 Text(RankDay.label(day) + (showNickname && nickname != nil ? " · \(nickname!)" : ""))
                     .font(.caption.monospaced())
@@ -349,51 +362,51 @@ struct ShareView: View {
 
             receiptDivider
 
-            receiptLine("总按键次数", "\(stats.presses.formatted()) 次")
-            receiptLine("光标移动里程", CursorDistance.formatted(meters: distanceMeters))
+            receiptLine(L10n.t("总按键次数", "TOTAL KEYS"), L10n.t("\(stats.presses.formatted()) 次", "\(stats.presses.formatted())"))
+            receiptLine(L10n.t("光标移动里程", "CURSOR DIST"), CursorDistance.formatted(meters: distanceMeters))
             if let laps = fun.trackLapsText {
-                receiptLine("操场换算", laps)
+                receiptLine(L10n.t("操场换算", "TRACK LAPS"), laps)
             }
             if let weight = fun.fingerWeightText {
-                receiptLine("按压做功", weight)
+                receiptLine(L10n.t("按压做功", "FINGER WORK"), weight)
             }
             if let scroll = stats.scroll, includesScroll {
-                receiptLine("滚轮刷屏", CursorDistance.formatted(meters: scroll.totalMeters))
+                receiptLine(L10n.t("滚轮刷屏", "SCROLL DIST"), CursorDistance.formatted(meters: scroll.totalMeters))
             }
             if let clicks = stats.mouseClicks, includesClicks {
-                if showLeftClicks { receiptLine("左键点击", "\(clicks.left.formatted()) 次") }
-                if showRightClicks { receiptLine("右键点击", "\(clicks.right.formatted()) 次") }
-                if showMiddleClicks, clicks.middleCount > 0 { receiptLine("中键点击", "\(clicks.middleCount.formatted()) 次") }
+                if showLeftClicks { receiptLine(L10n.t("左键点击", "LEFT CLICKS"), L10n.t("\(clicks.left.formatted()) 次", "\(clicks.left.formatted())")) }
+                if showRightClicks { receiptLine(L10n.t("右键点击", "RIGHT CLICKS"), L10n.t("\(clicks.right.formatted()) 次", "\(clicks.right.formatted())")) }
+                if showMiddleClicks, clicks.middleCount > 0 { receiptLine(L10n.t("中键点击", "MID CLICKS"), L10n.t("\(clicks.middleCount.formatted()) 次", "\(clicks.middleCount.formatted())")) }
             }
 
             if includesKey || includesDarkHorse || (showShortcut && !report.uses.isEmpty) || includesFunExtra || !selectedTags.isEmpty {
                 receiptDivider
                 if includesKey {
-                    receiptLine("最忙单键", "\(key) × \(stats.keys[key, default: 0].formatted())")
+                    receiptLine(L10n.t("最忙单键", "TOP KEY"), "\(LocalizedKeyName.display(key)) × \(stats.keys[key, default: 0].formatted())")
                 }
                 if includesDarkHorse, let horse = fun.darkHorseKey {
-                    receiptLine("今日黑马键", "\(horse.name) × \(horse.count.formatted())")
+                    receiptLine(L10n.t("今日黑马键", "DARK HORSE"), "\(LocalizedKeyName.display(horse.name)) × \(horse.count.formatted())")
                 }
                 if showShortcut, let first = report.uses.first {
-                    receiptLine("最常用快捷键", "\(first.shortcut.keys) × \(first.count.formatted())")
+                    receiptLine(L10n.t("最常用快捷键", "TOP SHORTCUT"), "\(first.shortcut.keys) × \(first.count.formatted())")
                 }
                 if showBackspaceRate, let text = fun.backspaceSummary {
-                    receiptLine("反悔指数", text)
+                    receiptLine(L10n.t("反悔指数", "UNDO INDEX"), text)
                 }
                 if showCopyPaste, let text = fun.copyPasteSummary {
-                    receiptLine("剪贴板", text)
+                    receiptLine(L10n.t("剪贴板", "CLIPBOARD"), text)
                 }
                 if showPeakBurst, let burst = fun.peakBurst {
-                    receiptLine("最忙 15 分钟", burst.summary)
+                    receiptLine(L10n.t("最忙 15 分钟", "PEAK 15M"), burst.summary)
                 }
                 if !selectedTags.isEmpty {
-                    receiptLine("今日标签", selectedTags.map(\.title).joined(separator: " / "))
+                    receiptLine(L10n.t("今日标签", "TAGS"), selectedTags.map(\.title).joined(separator: " / "))
                 }
             }
 
             if showRank, let rank {
                 receiptDivider
-                receiptLine("好友榜排名", "第 \(rank) 名")
+                receiptLine(L10n.t("好友榜排名", "GROUP RANK"), L10n.t("第 \(rank) 名", "#\(rank)"))
             }
 
             receiptDivider
@@ -442,14 +455,14 @@ struct ShareView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("今日键盘热力图").font(.title3.bold())
+                    Text(L10n.t("今日键盘热力图", "Today's Keyboard Heatmap")).font(.title3.bold())
                     Text(RankDay.label(day) + (showNickname && nickname != nil ? " · \(nickname!)" : ""))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if showHeatmapTotals {
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("\(stats.presses.formatted()) 键").font(.headline.monospacedDigit())
+                        Text(L10n.t("\(stats.presses.formatted()) 键", "\(stats.presses.formatted()) keys")).font(.headline.monospacedDigit())
                         Text(CursorDistance.formatted(meters: distanceMeters))
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
@@ -457,7 +470,8 @@ struct ShareView: View {
             }
             KeyboardHeatmapView(keys: stats.keys, compact: true, showCounts: false, theme: selectedTheme)
             if includesDarkHorse, let horse = fun.darkHorseKey {
-                Label("黑马键（除退格/空格）：\(horse.name) · \(horse.count.formatted()) 次", systemImage: "sparkles")
+                Label(L10n.t("黑马键（除退格/空格）：\(LocalizedKeyName.display(horse.name)) · \(horse.count.formatted()) 次",
+                             "Dark Horse: \(LocalizedKeyName.display(horse.name)) · \(horse.count.formatted())"), systemImage: "sparkles")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -469,21 +483,21 @@ struct ShareView: View {
     }
 
     private var cardTitle: String {
-        if includesKey { return "今日最忙的键" }
-        if includesDarkHorse { return "今日黑马键" }
-        if !selectedTags.isEmpty { return "今日标签" }
-        if showShortcut && !report.uses.isEmpty { return "今日快捷键" }
-        return includesRhythm ? "今日节奏" : "今日键鼠亮点"
+        if includesKey { return L10n.t("今日最忙的键", "Busiest Key Today") }
+        if includesDarkHorse { return L10n.t("今日黑马键", "Dark Horse Key") }
+        if !selectedTags.isEmpty { return L10n.t("今日标签", "Today's Tag") }
+        if showShortcut && !report.uses.isEmpty { return L10n.t("今日快捷键", "Top Shortcut Today") }
+        return includesRhythm ? L10n.t("今日节奏", "Today's Rhythm") : L10n.t("今日键鼠亮点", "Daily Highlights")
     }
 
     private var cardPrompt: String {
-        if !includesKey && includesDarkHorse { return "除了退格和空格，这颗键今天最拼。" }
-        if !includesKey && !selectedTags.isEmpty { return "你今天是什么标签？" }
+        if !includesKey && includesDarkHorse { return L10n.t("除了退格和空格，这颗键今天最拼。", "Outside Delete & Space, this key worked hardest.") }
+        if !includesKey && !selectedTags.isEmpty { return L10n.t("你今天是什么标签？", "What is your workstyle tag today?") }
         if !includesKey {
-            if showShortcut && !report.uses.isEmpty { return "你今天最常用哪个快捷键？" }
-            return includesRhythm ? "你的活动高峰在什么时候？" : "你今天敲了多少次？"
+            if showShortcut && !report.uses.isEmpty { return L10n.t("你今天最常用哪个快捷键？", "Which shortcut saved you the most time?") }
+            return includesRhythm ? L10n.t("你的活动高峰在什么时候？", "When did your focus peak today?") : L10n.t("你今天敲了多少次？", "How many keys did you press today?")
         }
-        return key == "退格" ? "今天改了又改。你的呢？" : "你今天最常按的是哪颗键？"
+        return key == "退格" ? L10n.t("今天改了又改。你的呢？", "Lots of revisions today. What about you?") : L10n.t("你今天最常按的是哪颗键？", "What was your most pressed key today?")
     }
 
     private func keyHighlight(_ text: String) -> some View {
@@ -511,13 +525,13 @@ struct ShareView: View {
     }
 
     private func copy() {
-        guard let png = png() else { feedback = "无法生成图片"; return }
+        guard let png = png() else { feedback = L10n.t("无法生成图片", "Failed to render image"); return }
         feedback = CardImage.copy(png)
     }
 
     private func save() {
-        guard let png = png() else { feedback = "无法生成图片"; return }
-        let prefix = style == .receipt ? "收工小票" : style == .heatmap ? "键盘热力图" : cardTitle
+        guard let png = png() else { feedback = L10n.t("无法生成图片", "Failed to render image"); return }
+        let prefix = style == .receipt ? L10n.t("收工小票", "Receipt") : style == .heatmap ? L10n.t("键盘热力图", "Heatmap") : cardTitle
         if let result = CardImage.save(png, filename: "\(prefix)-\(day).png") { feedback = result }
     }
 }
@@ -536,7 +550,7 @@ enum CardImage {
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         pasteboard.clearContents()
-        return pasteboard.writeObjects([item]) ? "已复制图片" : "复制失败，请重试"
+        return pasteboard.writeObjects([item]) ? L10n.t("已复制图片", "Image copied") : L10n.t("复制失败，请重试", "Copy failed, please retry")
     }
 
     static func save(_ png: Data, filename: String) -> String? {
@@ -546,9 +560,9 @@ enum CardImage {
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         do {
             try png.write(to: url, options: .atomic)
-            return "已保存图片"
+            return L10n.t("已保存图片", "Image saved")
         } catch {
-            return "无法保存，请换一个位置重试"
+            return L10n.t("无法保存，请换一个位置重试", "Could not save, try another folder")
         }
     }
 }

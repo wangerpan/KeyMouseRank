@@ -62,6 +62,18 @@ enum MainTab: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    var localizedTitle: String {
+        switch self {
+        case .today: return L10n.t("今日概览", "Today")
+        case .rhythm: return L10n.t("使用节奏", "Rhythm")
+        case .history: return L10n.t("历史趋势", "History")
+        case .report: return L10n.t("个人报告", "Reports")
+        case .atlas: return L10n.t("图鉴成就", "Atlas")
+        case .friends: return L10n.t("好友榜", "Friends")
+        case .settings: return L10n.t("设置", "Settings")
+        }
+    }
+
     var symbol: String {
         switch self {
         case .today: return "keyboard"
@@ -108,6 +120,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     lazy var friends = FriendsStore(activity: activity)
     let workspace = MainWorkspaceModel()
     let theme = ThemeStore()
+    let language = LanguageStore()
     @Published var menuBarDisplayMode = MenuBarDisplayMode(
         rawValue: UserDefaults.standard.string(forKey: "menuBarDisplayMode") ?? ""
     ) ?? .iconOnly {
@@ -216,17 +229,17 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         menu.addItem(toggleItem)
         menu.addItem(.separator())
 
-        let openItem = NSMenuItem(title: "打开主窗口", action: #selector(openTodayFromMenu), keyEquivalent: "")
+        let openItem = NSMenuItem(title: L10n.t("打开主窗口", "Open Window"), action: #selector(openTodayFromMenu), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
 
-        let shareItem = NSMenuItem(title: "分享今日…", action: #selector(openShareFromMenu), keyEquivalent: "")
+        let shareItem = NSMenuItem(title: L10n.t("分享今日…", "Share Today…"), action: #selector(openShareFromMenu), keyEquivalent: "")
         shareItem.target = self
         shareItem.isEnabled = activity.canShareToday
         menu.addItem(shareItem)
 
         menu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "退出键鼠趣味榜", action: #selector(quitAppFromMenu), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: L10n.t("退出键鼠趣味榜", "Quit KeyMouseRank"), action: #selector(quitAppFromMenu), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -276,7 +289,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                 popoverContent = content
                 popover.contentViewController = content
             }
-            popover.contentSize = NSSize(width: MenuBarPopoverView.width, height: 368)
+            popover.contentSize = NSSize(width: MenuBarPopoverView.width, height: 404)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -318,9 +331,9 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func makeMainWindow() -> NSWindow {
         let root = MainWorkspaceView(activity: activity, friends: friends, workspace: workspace,
-                                     theme: theme, controller: self)
+                                     theme: theme, language: language, controller: self)
         let window = NSWindow(contentViewController: NSHostingController(rootView: root))
-        window.title = "键鼠趣味榜"
+        window.title = L10n.t("键鼠趣味榜", "KeyMouseRank")
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.contentMinSize = NSSize(width: 880, height: 600)
         let visible = (statusItem?.button?.window?.screen ?? NSScreen.main)?.visibleFrame.size
@@ -410,6 +423,28 @@ struct MenuBarPopoverView: View {
             MouseClickCountsRow(counts: stats.mouseClicks)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+
+            if activity.goals.dailyPressGoal > 0 {
+                let capReached = activity.handCareCapReachedToday
+                let goal = activity.goals.dailyPressGoal
+                let ratio = min(1.0, Double(stats.presses) / Double(max(1, goal)))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(capReached
+                             ? L10n.t("已达护手上限，建议休息", "Hand-care cap reached")
+                             : L10n.t("今日轻目标", "Daily Goal"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(capReached ? .orange : .secondary)
+                        Spacer()
+                        Text("\(stats.presses.formatted()) / \(goal.formatted())")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: ratio)
+                        .tint(capReached ? .orange : theme.current.primary)
+                        .controlSize(.small)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -510,6 +545,7 @@ struct MainWorkspaceView: View {
     @ObservedObject var friends: FriendsStore
     @ObservedObject var workspace: MainWorkspaceModel
     @ObservedObject var theme: ThemeStore
+    @ObservedObject var language: LanguageStore
     let controller: AppController
 
     var body: some View {
@@ -551,9 +587,9 @@ struct MainWorkspaceView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    sidebarGroup("个人统计", tabs: [.today, .rhythm, .history, .report, .atlas])
-                    sidebarGroup("社交挑战", tabs: [.friends])
-                    sidebarGroup("系统", tabs: [.settings])
+                    sidebarGroup(language.t("个人统计", "Personal"), tabs: [.today, .rhythm, .history, .report, .atlas])
+                    sidebarGroup(language.t("社交挑战", "Social"), tabs: [.friends])
+                    sidebarGroup(language.t("系统", "System"), tabs: [.settings])
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
@@ -621,7 +657,7 @@ struct MainWorkspaceView: View {
     private var topBar: some View {
         let statusColor: Color = activity.status == .active ? .green : .orange
         return HStack(spacing: 12) {
-            Text(workspace.selectedTab.rawValue)
+            Text(workspace.selectedTab.localizedTitle)
                 .font(.title3.bold())
             Text(RankDay.label(activity.today))
                 .font(.callout)
@@ -637,7 +673,7 @@ struct MainWorkspaceView: View {
             themeMenu
 
             Button { workspace.showsShareSheet = true } label: {
-                Label("生成分享卡", systemImage: "square.and.arrow.up")
+                Label(language.t("生成分享卡", "Share Card"), systemImage: "square.and.arrow.up")
                     .font(.callout.weight(.medium))
             }
             .buttonStyle(.borderedProminent)
@@ -698,7 +734,7 @@ struct MainWorkspaceView: View {
             FriendsView(activity: activity, friends: friends, controller: controller, theme: theme.current, appearance: theme.appearance)
         case .settings:
             SettingsView(activity: activity, friends: friends, health: activity.health,
-                         theme: theme, controller: controller) {
+                         theme: theme, languageStore: language, controller: controller) {
                 workspace.selectedTab = .friends
             }
         }
@@ -770,7 +806,7 @@ private struct SidebarTabButton: View {
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .white : accent)
                     .frame(width: 18)
-                Text(tab.rawValue)
+                Text(tab.localizedTitle)
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .white : .primary)
                 Spacer(minLength: 0)
@@ -900,7 +936,7 @@ struct TodayDashboardView: View {
     @ObservedObject var theme: ThemeStore
     let controller: AppController
     var example = false
-    @AppStorage("dismissedWeeklyReportWeek") private var dismissedWeeklyReportWeek = ""
+    @AppStorage("dismissedRecapKey") private var dismissedRecapKey = ""
     @Environment(\.colorScheme) private var colorScheme
 
     private var stats: DailyActivity {
@@ -919,10 +955,31 @@ struct TodayDashboardView: View {
         RhythmDay.week(containing: RankDay.date(activity.today) ?? .now).first ?? activity.today
     }
 
-    private var shouldShowMondayReportBanner: Bool {
-        guard let date = RankDay.date(activity.today) else { return false }
-        let weekday = RankDay.calendar.component(.weekday, from: date)
-        return weekday == 2 && activity.hasLastWeekReport && dismissedWeeklyReportWeek != currentWeekKey
+    private var activeRecapBanner: (key: String, text: String)? {
+        guard let date = RankDay.date(activity.today) else { return nil }
+        let cal = RankDay.calendar
+        let comps = cal.dateComponents([.year, .month, .day, .weekday], from: date)
+        if comps.day == 1, activity.hasLastMonthReport,
+           let prevMonth = cal.date(byAdding: .month, value: -1, to: date) {
+            let pComps = cal.dateComponents([.year, .month], from: prevMonth)
+            let key = String(format: "M:%04d-%02d", pComps.year ?? 2026, pComps.month ?? 1)
+            if dismissedRecapKey != key {
+                return (key, L10n.t("上月个人键鼠月报已生成，包含数字生物钟与键盘热力图。",
+                                    "Last month's review is ready with your chronotype and keyboard heatmap."))
+            }
+        }
+        let hour = cal.component(.hour, from: .now)
+        let key = "W:\(currentWeekKey)"
+        guard dismissedRecapKey != key else { return nil }
+        if comps.weekday == 6 && hour >= 18 && activity.hasCurrentWeekReport {
+            return (key, L10n.t("本周个人键鼠周报已就绪，周末前不妨回顾一下本周节奏。",
+                                "This week's review is ready — inspect your weekly rhythm and heatmap."))
+        }
+        if comps.weekday == 2 && activity.hasLastWeekReport {
+            return (key, L10n.t("上周个人键鼠周报已生成，包含数字生物钟与键盘热力图。",
+                                "Last week's review is ready with your biological clock and keyboard heatmap."))
+        }
+        return nil
     }
 
     var body: some View {
@@ -951,24 +1008,24 @@ struct TodayDashboardView: View {
                         Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
                         Text(healthNotice).font(.callout)
                         Spacer()
-                        Button("知道了") { activity.health.dismissBanner() }.buttonStyle(.link)
+                        Button(L10n.t("知道了", "Dismiss")) { activity.health.dismissBanner() }.buttonStyle(.link)
                     }
                     .padding(10)
                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
                 }
 
-                if !example, shouldShowMondayReportBanner {
+                if !example, let recap = activeRecapBanner {
                     HStack(spacing: 10) {
                         Image(systemName: "doc.text.image").foregroundStyle(activeTheme.primary)
-                        Text("上周个人键鼠周报已生成，包含数字生物钟与键盘热力图。").font(.callout)
+                        Text(recap.text).font(.callout)
                         Spacer()
-                        Button("立即查看") {
-                            dismissedWeeklyReportWeek = currentWeekKey
+                        Button(L10n.t("立即查看", "View")) {
+                            dismissedRecapKey = recap.key
                             controller.open(.report)
                         }
                         .buttonStyle(.borderedProminent)
                         Button {
-                            dismissedWeeklyReportWeek = currentWeekKey
+                            dismissedRecapKey = recap.key
                         } label: {
                             Image(systemName: "xmark")
                         }
@@ -977,6 +1034,35 @@ struct TodayDashboardView: View {
                     }
                     .padding(10)
                     .background(activeTheme.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                }
+
+                if !example && activity.goals.dailyPressGoal > 0 {
+                    let capReached = activity.handCareCapReachedToday
+                    let goal = activity.goals.dailyPressGoal
+                    let ratio = min(1.0, Double(stats.presses) / Double(max(1, goal)))
+                    HStack(spacing: 12) {
+                        Image(systemName: capReached ? "hand.raised.fill" : "target")
+                            .foregroundStyle(capReached ? .orange : activeTheme.primary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(capReached
+                                     ? L10n.t("今日已达护手上限（\(activity.goals.handCarePressCap.formatted()) 键），注意让手指休息",
+                                              "Hand-care cap reached (\(activity.goals.handCarePressCap.formatted()) keys) — take a gentle break")
+                                     : L10n.t("今日轻目标进度 · 护手上限 \(activity.goals.handCarePressCap.formatted()) 键",
+                                              "Daily Goal · Hand-care cap \(activity.goals.handCarePressCap.formatted()) keys"))
+                                    .font(.caption.weight(.semibold))
+                                Spacer()
+                                Text("\(stats.presses.formatted()) / \(goal.formatted())")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            ProgressView(value: ratio)
+                                .tint(capReached ? .orange : activeTheme.primary)
+                        }
+                    }
+                    .padding(10)
+                    .background((capReached ? Color.orange : activeTheme.primary).opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 9))
                 }
 
                 // Row 1: 4 Gradient Glass KPI Cards
@@ -1011,9 +1097,9 @@ struct TodayDashboardView: View {
                         accent: activeTheme.tertiary, theme: activeTheme
                     )
                     DashboardKPICard(
-                        title: "今日黑马键",
-                        value: fun.darkHorseKey.map { "\($0.name) · \($0.count.formatted())" } ?? "—",
-                        subtitle: fun.backspaceSummary ?? "排除退格与空格后的高频键",
+                        title: L10n.t("今日黑马键", "Dark Horse Key"),
+                        value: fun.darkHorseKey.map { "\(LocalizedKeyName.display($0.name)) · \($0.count.formatted())" } ?? "—",
+                        subtitle: fun.backspaceSummary ?? L10n.t("排除退格与空格后的高频键", "Top key excluding Space & Backspace"),
                         symbol: "sparkles", watermark: "sparkles",
                         accent: activeTheme.highlight, theme: activeTheme
                     )
@@ -1497,7 +1583,7 @@ struct DayTagPanel: View {
             HStack {
                 Text(title).font(.subheadline.weight(.semibold))
                 Spacer(minLength: 8)
-                Text(theme.rawValue).font(.caption).foregroundStyle(.secondary)
+                Text(theme.displayName).font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Color.primary.opacity(0.065), in: Capsule())
             }
@@ -1511,7 +1597,7 @@ struct DayTagPanel: View {
                             Label(tag.title, systemImage: tag.confirmed ? "tag.fill" : "clock")
                                 .font(.callout.weight(.semibold))
                             if !tag.confirmed {
-                                Text("观察中").font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.t("观察中", "Observing")).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         Text(tag.reason)
@@ -1532,7 +1618,7 @@ struct DayTagPanel: View {
                 }
                 if !showAll, report.matches.count > 1 {
                     Button { expanded.toggle() } label: {
-                        Text(expanded ? "收起标签" : "查看其他标签")
+                        Text(expanded ? L10n.t("收起标签", "Collapse") : L10n.t("查看其他标签", "More Tags"))
                             .font(.caption)
                             .padding(.horizontal, 8).frame(minHeight: 24)
                     }
@@ -1550,7 +1636,8 @@ struct DayTagPanel: View {
                         .padding(.top, 5)
                     }
                 } label: {
-                    Text("长期习惯 · \(report.habits.map(\.title).joined(separator: "、"))")
+                    let sep = L10n.isEnglish ? ", " : "、"
+                    Text(L10n.t("长期习惯 · ", "Long-term Habits · ") + report.habits.map(\.title).joined(separator: sep))
                         .font(.caption)
                         .lineLimit(2)
                 }
@@ -1578,7 +1665,7 @@ struct KeyFrequencyRows: View {
                 let value = "\(key.count.formatted()) 次" + (share.map { " · \($0)" } ?? "")
                 HStack(spacing: 8) {
                     rankBadge(index)
-                    Text(key.name)
+                    Text(LocalizedKeyName.display(key.name))
                         .fontWeight(index == 0 ? .semibold : .regular)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -1667,6 +1754,7 @@ struct SettingsView: View {
     @ObservedObject var friends: FriendsStore
     @ObservedObject var health: HealthReminderController
     @ObservedObject var theme: ThemeStore
+    @ObservedObject var languageStore: LanguageStore
     @ObservedObject var controller: AppController
     var onOpenFriends: (() -> Void)? = nil
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
@@ -1791,10 +1879,11 @@ struct SettingsView: View {
             Toggle("统计快捷键", isOn: $activity.countsShortcuts)
             Text("已收录 \(ShortcutCatalog.count) 个组合。每天的快捷键次数仅保存在本机。")
                 .font(.caption).foregroundStyle(.secondary)
-            Picker("标签工种主题", selection: $activity.tagTheme) {
-                ForEach(TagTheme.allCases) { Text($0.rawValue).tag($0) }
+            Picker(L10n.t("标签工种主题", "Tag Role Theme"), selection: $activity.tagTheme) {
+                ForEach(TagTheme.allCases) { Text($0.displayName).tag($0) }
             }
-            Text("标签参考全部本机历史，最近 30 天权重更高。")
+            Text(L10n.t("标签参考全部本机历史，最近 30 天权重更高。",
+                        "Tags use all local history, weighing the last 30 days higher."))
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
             HStack(spacing: 8) {
@@ -1808,6 +1897,46 @@ struct SettingsView: View {
                 Button("导出 JSON 备份…") { exportJSONBackup() }
                 Button("导入 JSON 备份…") { selectJSONBackup() }
                 Button("导出 CSV 表格…") { exportCSVTable() }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label(L10n.t("多设备同步目录（M2 自动合账）", "Multi-Device Sync Folder (Auto-Merge)"),
+                          systemImage: "folder.badge.gearshape")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    if activity.archivedYearsCount > 0 {
+                        Text(L10n.t("冷归档 \(activity.archivedYearsCount) 年 / \(activity.archivedDayCount) 天",
+                                    "Archived \(activity.archivedYearsCount)y / \(activity.archivedDayCount)d"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let path = activity.syncFolderPath {
+                    Text(path)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    HStack(spacing: 8) {
+                        Button(L10n.t("立即同步", "Sync Now")) { activity.syncFolderNow() }
+                        Button(L10n.t("更换目录…", "Change…")) { selectSyncFolder() }
+                        Button(L10n.t("停止同步", "Stop"), role: .destructive) { activity.clearSyncFolder() }
+                    }
+                    if let syncedAt = activity.lastSyncAt {
+                        Text(L10n.t("最近同步：\(syncedAt.formatted(.dateTime.hour().minute().second())) · 仅写入本机汇总，绝不混入好友榜",
+                                    "Last sync: \(syncedAt.formatted(.dateTime.hour().minute().second())) · Isolated from Friends"))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(L10n.t("指向 iCloud Drive / OneDrive / NAS 文件夹，自动写入 device-<id>.json 并合并其他设备快照。",
+                                "Point to iCloud Drive / OneDrive / NAS to auto-sync device-<id>.json across devices."))
+                        .font(.caption2).foregroundStyle(.secondary)
+                    Button(L10n.t("选择同步目录…", "Choose Sync Folder…")) { selectSyncFolder() }
+                }
+                if let notice = activity.syncFolderNotice {
+                    Text(notice).font(.caption2).foregroundStyle(.orange)
+                }
             }
             if !activity.externalDevices.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1933,7 +2062,22 @@ struct SettingsView: View {
 
     private var healthSettingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("健康提醒（可选，默认关闭）", systemImage: "hand.raised.fill").font(.headline)
+            Label(L10n.t("健康与护手轻目标", "Health & Daily Goals"), systemImage: "hand.raised.fill").font(.headline)
+            HStack {
+                Text(L10n.t("每日按键轻目标", "Daily Press Goal")).font(.callout)
+                Spacer()
+                Stepper(value: $activity.goals.dailyPressGoal, in: 1_000...50_000, step: 1_000) {
+                    Text("\(activity.goals.dailyPressGoal.formatted())").monospacedDigit()
+                }
+            }
+            HStack {
+                Text(L10n.t("每日护手上限（温和提醒，不阻断输入）", "Hand-Care Cap (Gentle Nudge)")).font(.callout)
+                Spacer()
+                Stepper(value: $activity.goals.handCarePressCap, in: 5_000...100_000, step: 1_000) {
+                    Text("\(activity.goals.handCarePressCap.formatted())").monospacedDigit()
+                }
+            }
+            Divider()
             HStack {
                 Toggle("连续输入护手提醒", isOn: $health.restReminderEnabled)
                 Spacer()
@@ -2097,8 +2241,13 @@ struct SettingsView: View {
     private var appearanceCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("外观与主题", systemImage: "paintpalette.fill").font(.headline)
+                Label(languageStore.t("外观、主题与语言", "Appearance, Theme & Language"), systemImage: "paintpalette.fill").font(.headline)
                 Spacer()
+                Picker(languageStore.t("界面语言", "Language"), selection: $languageStore.language) {
+                    ForEach(AppLanguage.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 120)
                 Picker("外观模式", selection: $theme.appearance) {
                     ForEach(AppAppearance.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -2147,6 +2296,16 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 11))
         .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+    }
+
+    private func selectSyncFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        activity.configureSyncFolder(url: url, saveBookmark: true)
     }
 
     private func exportJSONBackup() {
@@ -2243,8 +2402,8 @@ struct SettingsView: View {
             let release = try JSONDecoder().decode(ReleaseMetadata.self, from: data)
             if Self.isVersionNewer(release.tag_name, than: currentVersion) {
                 guard let releaseURL = URL(string: release.html_url), releaseURL.scheme == url.scheme,
-                      releaseURL.host == url.host, releaseURL.port == url.port, releaseURL.user == nil,
-                      releaseURL.password == nil else {
+                      (releaseURL.host == url.host || releaseURL.host == "github.com"),
+                      releaseURL.user == nil, releaseURL.password == nil else {
                     updateMessage = "发布页地址无效。"
                     return
                 }

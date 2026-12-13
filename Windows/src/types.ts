@@ -45,6 +45,14 @@ export interface WorkdayStreakStats {
   bestDistanceDay: [string, number] | null;
 }
 
+export interface DailyGoalsConfig {
+  dailyPressGoal: number;
+  dailyCursorGoalMeters: number;
+  handCarePressCap: number;
+  sedentaryMinutesCap: number;
+  remindersEnabled: boolean;
+}
+
 export interface AppSettings {
   deviceId: string;
   deviceLabel: string;
@@ -55,6 +63,10 @@ export interface AppSettings {
   appearance: "system" | "light" | "dark" | string;
   serviceMode: string;
   customEndpoint: string;
+  language?: "system" | "zh-Hans" | "en" | string;
+  syncFolder?: string | null;
+  keyboardLayout?: "compact60" | "macbook" | "ansi75" | "tkl87" | "full104" | string;
+  goals?: DailyGoalsConfig;
 }
 
 export interface ExternalDeviceSummary {
@@ -77,6 +89,10 @@ export interface DashboardSnapshot {
   unlockedShortcuts: Record<string, string>;
   estimatedMetersPerPoint: number;
   settings: AppSettings;
+  archivedYearsCount?: number;
+  archivedDayCount?: number;
+  sedentaryBannerActive?: boolean;
+  continuousActiveMinutes?: number;
   storageWarning?: string | null;
   inputError?: string | null;
 }
@@ -100,9 +116,33 @@ export interface FriendRow {
   leftClicks?: number | null;
   rightClicks?: number | null;
   platform?: "macos" | "windows" | string | null;
+  status?: string | null;
   kudosToday?: number | null;
   kudosWeek?: number | null;
   likedByMe?: boolean | null;
+}
+
+export interface MonthlyBoardMember {
+  id: string;
+  nickname: string;
+  presses?: number | null;
+  distance?: number | null;
+  activeDays: number;
+  kudosMonth?: number;
+  kudosWeek?: number;
+  platform?: string | null;
+  status?: string | null;
+}
+
+export interface WeeklyBoardResponse {
+  weekStart: string;
+  weekEnd: string;
+  members: MonthlyBoardMember[];
+}
+
+export interface MonthlyBoardResponse {
+  month: string;
+  members: MonthlyBoardMember[];
 }
 
 export interface FriendBoard {
@@ -166,6 +206,10 @@ export interface GroupChallenge {
   todayMatch?: GroupKeyMatch | null;
   recaps?: GroupWeeklyRecap[] | null;
   ownMeters?: number | null;
+  scrollMeters?: number | null;
+  ownScrollMeters?: number | null;
+  scrollGoal?: number | null;
+  scrollComplete?: boolean | null;
   personalAwards?: PersonalMarathonAward[] | null;
   membership?: FriendMembership | null;
 }
@@ -194,9 +238,17 @@ export interface FriendsStateSnapshot {
   };
   activeGroupId?: string | null;
   challengesByGroup: Record<string, GroupChallenge>;
+  monthlyBoardsByGroup?: Record<string, MonthlyBoardResponse>;
+  weeklyBoardsByGroup?: Record<string, WeeklyBoardResponse>;
+  myStatusByGroup?: Record<string, string>;
   offlineByGroup: Record<string, boolean>;
   managedMembersByGroup: Record<string, FriendRow[]>;
   notice?: string | null;
+}
+
+export interface ReleaseCheckReply {
+  tag_name: string;
+  html_url: string;
 }
 
 export interface ConnectionDiagnostic {

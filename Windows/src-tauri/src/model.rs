@@ -354,6 +354,10 @@ pub struct ChallengeScore {
     pub meters: f64,
     pub left_clicks: u64,
     pub right_clicks: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_meters: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_notches: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -365,11 +369,19 @@ pub struct ChallengeActivity {
     pub meters: f64,
     #[serde(default)]
     pub clicks: MouseClicks,
+    #[serde(default)]
+    pub scroll_meters: f64,
+    #[serde(default)]
+    pub scroll_notches: u64,
 }
 
 impl ChallengeActivity {
     pub fn has_activity(&self) -> bool {
-        !self.keys.is_empty() || self.meters > 0.0 || self.clicks.has_clicks()
+        !self.keys.is_empty()
+            || self.meters > 0.0
+            || self.clicks.has_clicks()
+            || self.scroll_meters > 0.0
+            || self.scroll_notches > 0
     }
 
     pub fn to_score(&self, day: &str) -> ChallengeScore {
@@ -394,6 +406,8 @@ impl ChallengeActivity {
             meters: self.meters,
             left_clicks: self.clicks.left,
             right_clicks: self.clicks.right,
+            scroll_meters: Some(self.scroll_meters),
+            scroll_notches: Some(self.scroll_notches),
         }
     }
 }
@@ -466,6 +480,62 @@ fn default_appearance() -> String {
     "system".to_string()
 }
 
+fn default_language() -> String {
+    "system".to_string()
+}
+
+fn default_keyboard_layout() -> String {
+    "macbook".to_string()
+}
+
+pub fn normalize_language_name(raw: &str) -> String {
+    match raw.trim() {
+        "zh-Hans" | "zh" => "zh-Hans".to_string(),
+        "en" => "en".to_string(),
+        _ => "system".to_string(),
+    }
+}
+
+pub fn normalize_keyboard_layout(raw: &str) -> String {
+    match raw.trim() {
+        "compact60" | "macbook" | "ansi75" | "tkl87" | "full104" => raw.trim().to_string(),
+        _ => "macbook".to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyGoalsConfig {
+    #[serde(default = "default_press_goal")]
+    pub daily_press_goal: u64,
+    #[serde(default = "default_cursor_goal")]
+    pub daily_cursor_goal_meters: f64,
+    #[serde(default = "default_hand_care_cap")]
+    pub hand_care_press_cap: u64,
+    #[serde(default = "default_sedentary_cap")]
+    pub sedentary_minutes_cap: u64,
+    #[serde(default = "default_true")]
+    pub reminders_enabled: bool,
+}
+
+fn default_press_goal() -> u64 { 12_000 }
+fn default_cursor_goal() -> f64 { 150.0 }
+fn default_hand_care_cap() -> u64 { 25_000 }
+fn default_sedentary_cap() -> u64 { 50 }
+fn default_true() -> bool { true }
+
+impl Default for DailyGoalsConfig {
+    fn default() -> Self {
+        Self {
+            daily_press_goal: default_press_goal(),
+            daily_cursor_goal_meters: default_cursor_goal(),
+            hand_care_press_cap: default_hand_care_cap(),
+            sedentary_minutes_cap: default_sedentary_cap(),
+            reminders_enabled: true,
+        }
+    }
+}
+
 pub fn normalize_theme_name(raw: &str) -> String {
     match raw.trim() {
         "ocean" => "ocean".to_string(),
@@ -500,6 +570,14 @@ pub struct AppSettings {
     pub appearance: String,
     pub service_mode: String,
     pub custom_endpoint: String,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_folder: Option<String>,
+    #[serde(default = "default_keyboard_layout")]
+    pub keyboard_layout: String,
+    #[serde(default)]
+    pub goals: DailyGoalsConfig,
 }
 
 impl Default for AppSettings {
@@ -514,6 +592,10 @@ impl Default for AppSettings {
             appearance: "system".to_string(),
             service_mode: "official".to_string(),
             custom_endpoint: OFFICIAL_FRIENDS_ENDPOINT.to_string(),
+            language: "system".to_string(),
+            sync_folder: None,
+            keyboard_layout: "macbook".to_string(),
+            goals: DailyGoalsConfig::default(),
         }
     }
 }
@@ -539,6 +621,10 @@ pub struct DashboardSnapshot {
     pub unlocked_shortcuts: BTreeMap<String, String>,
     pub estimated_meters_per_point: f64,
     pub settings: AppSettings,
+    pub archived_years_count: usize,
+    pub archived_day_count: usize,
+    pub sedentary_banner_active: bool,
+    pub continuous_active_minutes: u32,
     pub storage_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_error: Option<String>,

@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.2.0/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.2.1-success)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v1.3.0-success)](CHANGELOG.md)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -105,6 +105,7 @@ python3 -m unittest discover -s Server -v
 ## 文档导航
 
 - **版本变更记录**：[CHANGELOG.md](CHANGELOG.md)（[English](CHANGELOG.en.md)）
+- **V1.3 需求规范与 UI 原型**：[docs/v1.3.0/roadmap_and_spec.md](docs/v1.3.0/roadmap_and_spec.md)（[交互 UI 原型](docs/v1.3.0/ui_design.html)）
 - **V1.2 统一规范与双端架构**：[docs/v1.2.0/roadmap_and_spec.md](docs/v1.2.0/roadmap_and_spec.md)（[English](docs/v1.2.0/roadmap_and_spec.en.md)）
 - **V1.2 本地 / Docker / Caddy 部署指南**：[docs/v1.2.0/local_deployment_guide.md](docs/v1.2.0/local_deployment_guide.md)（[English](docs/v1.2.0/local_deployment_guide.en.md)）
 - **参与贡献指南**：[CONTRIBUTING.md](CONTRIBUTING.md)（[English](CONTRIBUTING.en.md)）

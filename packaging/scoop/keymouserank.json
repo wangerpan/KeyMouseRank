@@ -1,0 +1,19 @@
+{
+  "version": "1.3.0",
+  "description": "Privacy-first cross-platform keyboard & mouse activity insights and friends leaderboard",
+  "homepage": "https://github.com/wangerpan/KeyMouseRank",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/wangerpan/KeyMouseRank/releases/download/v1.3.0/KeyMouseRank_1.3.0_x64-setup.exe",
+      "hash": "REPLACE_WITH_SHA256"
+    }
+  },
+  "installer": {
+    "args": ["/S"]
+  },
+  "uninstaller": {
+    "file": "uninstall.exe",
+    "args": ["/S"]
+  }
+}

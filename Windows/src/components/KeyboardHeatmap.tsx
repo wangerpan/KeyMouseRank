@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { displayKeyName, t, type ResolvedLang } from "../i18n";
+
+export type KeyboardLayoutMode = "compact60" | "macbook" | "ansi75" | "tkl87" | "full104";
 
 interface KeySpec {
   id: string;
@@ -130,23 +133,61 @@ const WIN_NUMPAD_ROWS: KeySpec[][] = [
   ],
 ];
 
-function wearLabel(count: number): string {
-  if (count >= 10_000) return "彻底包浆";
-  if (count >= 5_000) return "明显打油";
-  if (count >= 1_000) return "初现光泽";
-  return "全新哑光";
+const WIN_75_NAV_COL: KeySpec[] = [
+  { id: "n75_del", label: "Del", keyName: "向前删除", width: 1 },
+  { id: "n75_hm", label: "Hm", keyName: "Home", width: 1 },
+  { id: "n75_pu", label: "PU", keyName: "Page Up", width: 1 },
+  { id: "n75_pd", label: "PD", keyName: "Page Down", width: 1 },
+  { id: "n75_end", label: "End", keyName: "End", width: 1 },
+  { id: "n75_r", label: "→", keyName: "→ 右", width: 1 },
+];
+
+const WIN_TKL_NAV_ROWS: (KeySpec | null)[][] = [
+  [
+    { id: "tkl_prt", label: "Prt", keyName: "F13", width: 1 },
+    { id: "tkl_scr", label: "Scr", keyName: "F14", width: 1 },
+    { id: "tkl_pau", label: "Pau", keyName: "F15", width: 1 },
+  ],
+  [
+    { id: "tkl_ins", label: "Ins", keyName: "Clear", width: 1 },
+    { id: "tkl_hm", label: "Hm", keyName: "Home", width: 1 },
+    { id: "tkl_pu", label: "PU", keyName: "Page Up", width: 1 },
+  ],
+  [
+    { id: "tkl_del", label: "Del", keyName: "向前删除", width: 1 },
+    { id: "tkl_end", label: "End", keyName: "End", width: 1 },
+    { id: "tkl_pd", label: "PD", keyName: "Page Down", width: 1 },
+  ],
+  [null, null, null],
+  [null, { id: "tkl_up", label: "↑", keyName: "↑ 上", width: 1 }, null],
+  [
+    { id: "tkl_left", label: "←", keyName: "← 左", width: 1 },
+    { id: "tkl_down", label: "↓", keyName: "↓ 下", width: 1 },
+    { id: "tkl_right", label: "→", keyName: "→ 右", width: 1 },
+  ],
+];
+
+function wearLabel(count: number, lang: ResolvedLang): string {
+  if (count >= 10_000) return t("彻底包浆", "Mirror Shine", lang);
+  if (count >= 5_000) return t("明显打油", "Heavy Wear", lang);
+  if (count >= 1_000) return t("初现光泽", "Light Gloss", lang);
+  return t("全新哑光", "Matte Fresh", lang);
 }
 
 export function KeyboardHeatmap({
   keys,
   compact = false,
   showControls = true,
+  initialLayout = "macbook",
+  lang = "zh",
 }: {
   keys: Record<string, number>;
   compact?: boolean;
   showControls?: boolean;
+  initialLayout?: KeyboardLayoutMode;
+  lang?: ResolvedLang;
 }) {
-  const [fullSize, setFullSize] = useState(false);
+  const [layout, setLayout] = useState<KeyboardLayoutMode>(initialLayout);
   const [hovered, setHovered] = useState<KeySpec | null>(null);
 
   const totalPresses = Object.values(keys).reduce((a, b) => a + b, 0);
@@ -201,26 +242,72 @@ export function KeyboardHeatmap({
     </div>
   );
 
+  const activeLayout: KeyboardLayoutMode = compact ? "macbook" : layout;
+  const mainRows = activeLayout === "compact60" ? WIN_MAIN_ROWS.slice(1) : WIN_MAIN_ROWS;
+  const layouts: { id: KeyboardLayoutMode; label: string }[] = [
+    { id: "compact60", label: "60%" },
+    { id: "macbook", label: "MacBook" },
+    { id: "ansi75", label: "75%" },
+    { id: "tkl87", label: "TKL 87" },
+    { id: "full104", label: t("全尺寸", "Full 104", lang) },
+  ];
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {showControls && (
-        <div className="row-bar">
+        <div className="row-bar" style={{ flexWrap: "wrap", gap: 8 }}>
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
             {hovered
-              ? `${hovered.keyName} · ${(keys[hovered.keyName] ?? 0).toLocaleString()} 次（${
+              ? `${displayKeyName(hovered.keyName, lang)} · ${(keys[hovered.keyName] ?? 0).toLocaleString()} ${t("次", "presses", lang)}（${
                   totalPresses > 0 ? (((keys[hovered.keyName] ?? 0) / totalPresses) * 100).toFixed(1) : "0.0"
-                }% · ${wearLabel(keys[hovered.keyName] ?? 0)}）`
-              : "悬停键帽查看次数、占比与磨损等级"}
+                }% · ${wearLabel(keys[hovered.keyName] ?? 0, lang)}）`
+              : t("悬停键帽查看次数、占比与磨损等级", "Hover any keycap to inspect count & wear", lang)}
           </span>
-          <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
-            <input type="checkbox" checked={fullSize} onChange={(e) => setFullSize(e.target.checked)} />
-            含小键盘区
-          </label>
+          <div className="segmented">
+            {layouts.map((item) => (
+              <button
+                key={item.id}
+                className={`seg-btn ${activeLayout === item.id ? "active" : ""}`}
+                onClick={() => setLayout(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
-      <div style={{ display: "flex", gap: 12, alignItems: "flex-start", overflowX: "auto", paddingBottom: 4 }}>
-        {renderGrid(WIN_MAIN_ROWS)}
-        {fullSize && (
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-start", overflowX: "auto", paddingBottom: 4 }}>
+        {renderGrid(mainRows)}
+        {activeLayout === "ansi75" && renderGrid(WIN_75_NAV_COL.map((k) => [k]))}
+        {(activeLayout === "tkl87" || activeLayout === "full104") && (
+          <div className="heatmap-grid">
+            {WIN_TKL_NAV_ROWS.map((row, idx) => (
+              <div className="heatmap-row" key={idx}>
+                {row.map((spec, colIdx) =>
+                  spec ? (
+                    <div
+                      key={spec.id}
+                      className="keycap"
+                      onMouseEnter={() => setHovered(spec)}
+                      onMouseLeave={() => setHovered(null)}
+                      style={{
+                        width: `${unit}px`,
+                        height: compact ? "24px" : "31px",
+                        background: heatColor(intensity(keys[spec.keyName] ?? 0), keys[spec.keyName] ?? 0),
+                        color: intensity(keys[spec.keyName] ?? 0) > 0.45 ? "#fff" : "var(--text)",
+                      }}
+                    >
+                      <span>{spec.label}</span>
+                    </div>
+                  ) : (
+                    <div key={`sp-${idx}-${colIdx}`} style={{ width: `${unit}px`, height: compact ? "24px" : "31px" }} />
+                  )
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {activeLayout === "full104" && (
           <div style={{ paddingTop: compact ? 29 : 36 }}>{renderGrid(WIN_NUMPAD_ROWS)}</div>
         )}
       </div>

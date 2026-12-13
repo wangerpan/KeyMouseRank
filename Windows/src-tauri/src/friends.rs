@@ -29,9 +29,42 @@ pub struct FriendRow {
     pub left_clicks: Option<u64>,
     pub right_clicks: Option<u64>,
     pub platform: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
     pub kudos_today: Option<u64>,
     pub kudos_week: Option<u64>,
     pub liked_by_me: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyBoardMember {
+    pub id: String,
+    pub nickname: String,
+    pub presses: Option<u64>,
+    pub distance: Option<f64>,
+    pub active_days: u64,
+    #[serde(default)]
+    pub kudos_month: u64,
+    #[serde(default)]
+    pub kudos_week: u64,
+    pub platform: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeeklyBoardResponse {
+    pub week_start: String,
+    pub week_end: String,
+    pub members: Vec<MonthlyBoardMember>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyBoardResponse {
+    pub month: String,
+    pub members: Vec<MonthlyBoardMember>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +145,14 @@ pub struct GroupChallenge {
     pub today_match: Option<GroupKeyMatch>,
     pub recaps: Option<Vec<GroupWeeklyRecap>>,
     pub own_meters: Option<f64>,
+    #[serde(default)]
+    pub scroll_meters: Option<f64>,
+    #[serde(default)]
+    pub own_scroll_meters: Option<f64>,
+    #[serde(default)]
+    pub scroll_goal: Option<f64>,
+    #[serde(default)]
+    pub scroll_complete: Option<bool>,
     pub personal_awards: Option<Vec<PersonalMarathonAward>>,
     pub membership: Option<FriendMembership>,
 }
@@ -294,12 +335,32 @@ struct PlatformPayload {
     platform: Option<&'static str>,
 }
 
+#[derive(Serialize)]
+struct StatusPayload {
+    status: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusReply {
+    status: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseCheckReply {
+    pub tag_name: String,
+    pub html_url: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendsStateSnapshot {
     pub workspace: FriendsWorkspace,
     pub active_group_id: Option<String>,
     pub challenges_by_group: HashMap<String, GroupChallenge>,
+    pub monthly_boards_by_group: HashMap<String, MonthlyBoardResponse>,
+    pub weekly_boards_by_group: HashMap<String, WeeklyBoardResponse>,
+    pub my_status_by_group: HashMap<String, String>,
     pub offline_by_group: HashMap<String, bool>,
     pub managed_members_by_group: HashMap<String, Vec<FriendRow>>,
     pub notice: Option<String>,
@@ -309,6 +370,9 @@ pub struct FriendsClient {
     state_path: PathBuf,
     pub workspace: FriendsWorkspace,
     pub challenges_by_group: HashMap<String, GroupChallenge>,
+    pub monthly_boards_by_group: HashMap<String, MonthlyBoardResponse>,
+    pub weekly_boards_by_group: HashMap<String, WeeklyBoardResponse>,
+    pub my_status_by_group: HashMap<String, String>,
     pub offline_by_group: HashMap<String, bool>,
     pub managed_members_by_group: HashMap<String, Vec<FriendRow>>,
     pub notice: Option<String>,
@@ -333,6 +397,9 @@ impl FriendsClient {
             state_path,
             workspace,
             challenges_by_group: HashMap::new(),
+            monthly_boards_by_group: HashMap::new(),
+            weekly_boards_by_group: HashMap::new(),
+            my_status_by_group: HashMap::new(),
             offline_by_group: HashMap::new(),
             managed_members_by_group: HashMap::new(),
             notice: None,
@@ -372,6 +439,9 @@ impl FriendsClient {
             workspace: self.workspace.clone(),
             active_group_id: self.active_group_id(),
             challenges_by_group: self.challenges_by_group.clone(),
+            monthly_boards_by_group: self.monthly_boards_by_group.clone(),
+            weekly_boards_by_group: self.weekly_boards_by_group.clone(),
+            my_status_by_group: self.my_status_by_group.clone(),
             offline_by_group: self.offline_by_group.clone(),
             managed_members_by_group: self.managed_members_by_group.clone(),
             notice: self.notice.clone(),
@@ -719,6 +789,13 @@ impl FriendsClient {
             .await
         {
             Ok(members) => {
+                if let Some(self_row) = members.iter().find(|m| m.id == group_id) {
+                    if let Some(st) = &self_row.status {
+                        self.my_status_by_group.insert(group_id.to_string(), st.clone());
+                    } else {
+                        self.my_status_by_group.remove(group_id);
+                    }
+                }
                 if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
                     g.cache.insert(
                         day.to_string(),
@@ -748,6 +825,9 @@ impl FriendsClient {
             g.challenge_receipt = None;
             g.pending = Some(PendingOp::Disable);
             g.cache.clear();
+            self.my_status_by_group.remove(group_id);
+            self.monthly_boards_by_group.remove(group_id);
+            self.weekly_boards_by_group.remove(group_id);
             self.persist();
             return Ok(());
         }
@@ -767,6 +847,82 @@ impl FriendsClient {
         }
         self.persist();
         Ok(())
+    }
+
+    pub async fn set_member_status(&mut self, group_id: &str, status: Option<String>) -> Result<Option<String>, String> {
+        let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
+            return Err("未找到小组".to_string());
+        };
+        if !g.sharing {
+            return Err("请先开启榜单共享。".to_string());
+        }
+        let url = g.url.clone();
+        let token = win_system::read_token(group_id)?;
+        let body = serde_json::to_value(StatusPayload { status }).unwrap();
+        let reply: StatusReply = self
+            .fetch_json(&url, "v1/membership/status", reqwest::Method::PUT, Some(&token), Some(body))
+            .await
+            .map_err(|e| match e {
+                ApiErr::NotFound(_) => "当前好友榜服务暂不支持手动状态标签（需将服务端升级至 v1.3）。".to_string(),
+                other => other.into_message(),
+            })?;
+        if let Some(st) = &reply.status {
+            self.my_status_by_group.insert(group_id.to_string(), st.clone());
+        } else {
+            self.my_status_by_group.remove(group_id);
+        }
+        Ok(reply.status)
+    }
+
+    pub async fn fetch_weekly_board(&mut self, group_id: &str) -> Result<WeeklyBoardResponse, String> {
+        let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
+            return Err("未找到小组".to_string());
+        };
+        let url = g.url.clone();
+        let token = win_system::read_token(group_id)?;
+        let reply: WeeklyBoardResponse = self
+            .fetch_json(&url, "v1/board?period=week", reqwest::Method::GET, Some(&token), None)
+            .await
+            .map_err(|e| match e {
+                ApiErr::NotFound(_) => "当前好友榜服务暂不支持周度榜单（需将服务端升级至 v1.3）。".to_string(),
+                other => other.into_message(),
+            })?;
+        self.weekly_boards_by_group.insert(group_id.to_string(), reply.clone());
+        Ok(reply)
+    }
+
+    pub async fn fetch_monthly_board(&mut self, group_id: &str, month: &str) -> Result<MonthlyBoardResponse, String> {
+        let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
+            return Err("未找到小组".to_string());
+        };
+        let url = g.url.clone();
+        let token = win_system::read_token(group_id)?;
+        let reply: MonthlyBoardResponse = self
+            .fetch_json(&url, &format!("v1/board?month={month}"), reqwest::Method::GET, Some(&token), None)
+            .await
+            .map_err(|e| match e {
+                ApiErr::NotFound(_) => "当前好友榜服务暂不支持月度榜单（需将服务端升级至 v1.3）。".to_string(),
+                other => other.into_message(),
+            })?;
+        self.monthly_boards_by_group.insert(group_id.to_string(), reply.clone());
+        Ok(reply)
+    }
+
+    pub async fn check_latest_release(&self, metadata_url: &str) -> Result<ReleaseCheckReply, String> {
+        let resp = self
+            .http
+            .get(metadata_url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "KeyMouseRank-Windows")
+            .send()
+            .await
+            .map_err(|e| format!("检查更新失败: {e}"))?;
+        if !resp.status().is_success() {
+            return Err("暂时无法获取最新版本信息。".to_string());
+        }
+        resp.json::<ReleaseCheckReply>()
+            .await
+            .map_err(|_| "发布信息格式无效。".to_string())
     }
 
     pub async fn set_challenge_sharing(&mut self, group_id: &str, enabled: bool) -> Result<(), String> {

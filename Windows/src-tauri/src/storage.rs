@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::keymap::{is_non_primary_key, match_shortcut, vk_to_key_name};
 use crate::model::{
-    normalize_appearance_name, normalize_theme_name, ActivityFile, AppSettings, BackupImportMode,
-    ChallengeScore, CursorDistance, DailyActivity, DashboardSnapshot, DisplaySpec,
-    ExternalDeviceSnapshot, ExternalDeviceSummary, LocalHistoryBackup, MouseButton, MouseClicks,
-    MouseScroll, SharedScore, TrackingStatus, REFERENCE_METERS_PER_POINT,
+    normalize_appearance_name, normalize_keyboard_layout, normalize_language_name, normalize_theme_name,
+    ActivityFile, AppSettings, BackupImportMode, ChallengeScore, CursorDistance, DailyActivity,
+    DashboardSnapshot, DisplaySpec, ExternalDeviceSnapshot, ExternalDeviceSummary, LocalHistoryBackup,
+    MouseButton, MouseClicks, MouseScroll, SharedScore, TrackingStatus, REFERENCE_METERS_PER_POINT,
     WINDOWS_TO_REFERENCE_POINT_SCALE,
 };
 use crate::time_util::{
@@ -42,9 +42,11 @@ struct PendingScroll {
 }
 
 pub struct ActivityEngine {
+    data_dir: PathBuf,
     activity_path: PathBuf,
     settings_path: PathBuf,
     pub data: ActivityFile,
+    pub archived_days: BTreeMap<String, DailyActivity>,
     pub settings: AppSettings,
     pub status: TrackingStatus,
     pub is_suspended: bool,
@@ -65,6 +67,10 @@ pub struct ActivityEngine {
     observed_at: Option<DateTime<FixedOffset>>,
     pending_move: Option<PendingMove>,
     pending_scroll: Option<PendingScroll>,
+    last_active_minute_stamp: Option<i64>,
+    pub continuous_minutes: u32,
+    last_rest_notified_sec: Option<i64>,
+    pub sedentary_banner_active: bool,
 }
 
 impl ActivityEngine {
@@ -79,6 +85,8 @@ impl ActivityEngine {
         };
         settings.theme = normalize_theme_name(&settings.theme);
         settings.appearance = normalize_appearance_name(&settings.appearance);
+        settings.language = normalize_language_name(&settings.language);
+        settings.keyboard_layout = normalize_keyboard_layout(&settings.keyboard_layout);
 
         let mut data = match fs::read(&activity_path) {
             Ok(bytes) => match serde_json::from_slice::<ActivityFile>(&bytes) {
@@ -91,7 +99,13 @@ impl ActivityEngine {
             Err(_) => ActivityFile::default(),
         };
 
-        Self::backfill_unlocked_shortcuts(&mut data);
+        let mut archived_days = Self::load_annual_archives(data_dir);
+        let mut rolled_dirty = false;
+        let current_year = today_key().get(..4).and_then(|s| s.parse::<i32>().ok()).unwrap_or(2026);
+        if Self::roll_past_years_to_archives(data_dir, &mut data.days, &mut archived_days, current_year) {
+            rolled_dirty = true;
+        }
+        Self::backfill_unlocked_shortcuts(&mut data, &archived_days);
 
         let status = if !settings.collect_activity {
             TrackingStatus::Paused
@@ -99,10 +113,12 @@ impl ActivityEngine {
             TrackingStatus::Active
         };
 
-        let engine = Self {
+        let mut engine = Self {
+            data_dir: data_dir.to_path_buf(),
             activity_path,
             settings_path,
             data,
+            archived_days,
             settings,
             status,
             is_suspended: false,
@@ -114,7 +130,7 @@ impl ActivityEngine {
             estimated_meters_per_point: REFERENCE_METERS_PER_POINT,
             active_shared_member_ids: HashSet::new(),
             active_challenge_member_ids: HashSet::new(),
-            dirty: false,
+            dirty: rolled_dirty,
             ui_dirty: false,
             last_point: None,
             last_point_day: None,
@@ -123,9 +139,106 @@ impl ActivityEngine {
             observed_at: None,
             pending_move: None,
             pending_scroll: None,
+            last_active_minute_stamp: None,
+            continuous_minutes: 0,
+            last_rest_notified_sec: None,
+            sedentary_banner_active: false,
         };
         engine.save_settings();
+        if rolled_dirty {
+            engine.save();
+        }
         engine
+    }
+
+    fn load_annual_archives(data_dir: &Path) -> BTreeMap<String, DailyActivity> {
+        let mut out = BTreeMap::new();
+        let Ok(entries) = fs::read_dir(data_dir) else {
+            return out;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with("archive-") && name.ends_with(".json") {
+                if let Ok(bytes) = fs::read(&path) {
+                    if let Ok(map) = serde_json::from_slice::<BTreeMap<String, DailyActivity>>(&bytes) {
+                        for (day, rec) in map {
+                            Self::merge_max_record(&mut out, &day, rec);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn merge_max_record(map: &mut BTreeMap<String, DailyActivity>, day: &str, incoming: DailyActivity) {
+        match map.get(day) {
+            Some(existing)
+                if incoming.presses < existing.presses
+                    || (incoming.presses == existing.presses && incoming.distance <= existing.distance) => {}
+            _ => {
+                map.insert(day.to_string(), incoming);
+            }
+        }
+    }
+
+    fn roll_past_years_to_archives(
+        data_dir: &Path,
+        hot_days: &mut BTreeMap<String, DailyActivity>,
+        archived_days: &mut BTreeMap<String, DailyActivity>,
+        current_year: i32,
+    ) -> bool {
+        let mut by_year: BTreeMap<i32, BTreeMap<String, DailyActivity>> = BTreeMap::new();
+        let past_keys: Vec<String> = hot_days
+            .keys()
+            .filter(|k| k.get(..4).and_then(|y| y.parse::<i32>().ok()).map(|y| y < current_year).unwrap_or(false))
+            .cloned()
+            .collect();
+        if past_keys.is_empty() {
+            return false;
+        }
+        for key in past_keys {
+            if let Some(rec) = hot_days.remove(&key) {
+                if let Ok(year) = key[..4].parse::<i32>() {
+                    by_year.entry(year).or_default().insert(key, rec);
+                }
+            }
+        }
+        let _ = fs::create_dir_all(data_dir);
+        for (year, entries) in by_year {
+            let archive_path = data_dir.join(format!("archive-{year}.json"));
+            let mut merged: BTreeMap<String, DailyActivity> = fs::read(&archive_path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            for (day, rec) in entries {
+                Self::merge_max_record(&mut merged, &day, rec.clone());
+                Self::merge_max_record(archived_days, &day, rec);
+            }
+            if let Ok(bytes) = serde_json::to_vec(&merged) {
+                let tmp = data_dir.join(format!("archive-{year}.json.tmp"));
+                if fs::write(&tmp, &bytes).is_ok() {
+                    let _ = fs::rename(&tmp, &archive_path);
+                }
+            }
+        }
+        true
+    }
+
+    fn remove_all_archive_files(&self) {
+        if let Ok(entries) = fs::read_dir(&self.data_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.starts_with("archive-") && name.ends_with(".json") {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        }
     }
 
     pub fn set_displays(&mut self, displays: Vec<DisplaySpec>) {
@@ -200,6 +313,58 @@ impl ActivityEngine {
         self.flush_pending();
         self.last_point = None;
         self.last_point_day = None;
+        self.last_active_minute_stamp = None;
+        self.continuous_minutes = 0;
+    }
+
+    pub fn dismiss_sedentary_banner(&mut self) {
+        self.sedentary_banner_active = false;
+        self.ui_dirty = true;
+    }
+
+    pub fn evaluate_sedentary(&mut self, now_sec: i64, had_input: bool) -> bool {
+        if self.status != TrackingStatus::Active {
+            return false;
+        }
+        let stamp = now_sec.div_euclid(60);
+        if !had_input {
+            if let Some(last) = self.last_active_minute_stamp {
+                if stamp - last > 2 {
+                    self.continuous_minutes = 0;
+                    self.last_active_minute_stamp = None;
+                }
+            }
+            return false;
+        }
+        if let Some(last) = self.last_active_minute_stamp {
+            if stamp == last {
+                return false;
+            }
+            if stamp - last <= 2 {
+                self.continuous_minutes += (stamp - last) as u32;
+            } else {
+                self.continuous_minutes = 1;
+            }
+        } else {
+            self.continuous_minutes = 1;
+        }
+        self.last_active_minute_stamp = Some(stamp);
+
+        let cap = self.settings.goals.sedentary_minutes_cap;
+        if self.settings.goals.reminders_enabled && cap > 0 && u64::from(self.continuous_minutes) >= cap {
+            let cooldown_passed = self
+                .last_rest_notified_sec
+                .map(|t| now_sec - t >= (cap as i64) * 60)
+                .unwrap_or(true);
+            if cooldown_passed {
+                self.last_rest_notified_sec = Some(now_sec);
+                self.continuous_minutes = 0;
+                self.sedentary_banner_active = true;
+                self.ui_dirty = true;
+                return true;
+            }
+        }
+        false
     }
 
     pub fn set_active_groups(&mut self, shared: HashSet<String>, challenge: HashSet<String>) {
@@ -427,6 +592,7 @@ impl ActivityEngine {
             }
         }
         self.observed_at = Some(now);
+        let _ = self.evaluate_sedentary(now.timestamp(), false);
         self.prune_shared_older_than_30_days(now);
     }
 
@@ -496,6 +662,23 @@ impl ActivityEngine {
             .scroll
             .get_or_insert_with(MouseScroll::default)
             .record(sc.vertical_points, sc.horizontal_points, sc.notches);
+        let delta_meters = (sc.vertical_points + sc.horizontal_points) * REFERENCE_METERS_PER_POINT;
+        if delta_meters > 0.0 || sc.notches > 0 {
+            let challenge_ids: Vec<String> = self
+                .active_shared_member_ids
+                .intersection(&self.active_challenge_member_ids)
+                .cloned()
+                .collect();
+            if !challenge_ids.is_empty() {
+                let group_challenge = self.data.group_challenge.get_or_insert_with(BTreeMap::new);
+                for mid in challenge_ids {
+                    let entries = group_challenge.entry(mid).or_default();
+                    let item = entries.entry(sc.day.clone()).or_default();
+                    item.scroll_meters += delta_meters;
+                    item.scroll_notches += sc.notches;
+                }
+            }
+        }
         self.record_rhythm(sc.last_at, &sc.day, 0, 0.0, None);
         self.dirty = true;
         self.ui_dirty = true;
@@ -519,6 +702,7 @@ impl ActivityEngine {
         let record = self.data.days.entry(day.to_string()).or_default();
         let rhythm = record.rhythm.get_or_insert_with(BTreeMap::new);
         rhythm.entry(slot).or_default().add(presses, meters, click, first_in_minute);
+        let _ = self.evaluate_sedentary(dt.timestamp(), true);
     }
 
     fn prune_shared_older_than_30_days(&mut self, now: DateTime<FixedOffset>) {
@@ -626,6 +810,8 @@ impl ActivityEngine {
         self.pending_move = None;
         self.pending_scroll = None;
         self.data.days.clear();
+        self.archived_days.clear();
+        self.remove_all_archive_files();
         self.data.unlocked_shortcuts = None;
         self.data.external_devices = None;
         self.rhythm_day = None;
@@ -637,8 +823,16 @@ impl ActivityEngine {
         self.save();
     }
 
+    pub fn local_personal_days(&self) -> BTreeMap<String, DailyActivity> {
+        let mut out = self.archived_days.clone();
+        for (day, rec) in &self.data.days {
+            out.insert(day.clone(), rec.clone());
+        }
+        out
+    }
+
     pub fn combined_days(&self) -> BTreeMap<String, DailyActivity> {
-        let mut merged = self.data.days.clone();
+        let mut merged = self.local_personal_days();
         if let Some(externals) = &self.data.external_devices {
             for snapshot in externals.values() {
                 for (day, ext_record) in &snapshot.days {
@@ -660,18 +854,13 @@ impl ActivityEngine {
             device_id: Some(self.settings.device_id.clone()),
             device_label: Some(self.settings.device_label.clone()),
             platform: Some("windows".to_string()),
-            days: self.data.days.clone(),
+            days: self.local_personal_days(),
             unlocked_shortcuts: self.data.unlocked_shortcuts.clone(),
         };
         serde_json::to_string_pretty(&backup).map_err(|e| format!("序列化失败: {e}"))
     }
 
-    pub fn import_backup_json(
-        &mut self,
-        raw_json: &str,
-        mode: BackupImportMode,
-        custom_label: Option<String>,
-    ) -> Result<usize, String> {
+    fn validate_backup(raw_json: &str) -> Result<LocalHistoryBackup, String> {
         let backup: LocalHistoryBackup = serde_json::from_str(raw_json)
             .map_err(|_| "备份文件格式无效，无法解析为键鼠汇总记录。".to_string())?;
         if backup.version != 1 && backup.version != 2 {
@@ -701,14 +890,28 @@ impl ActivityEngine {
                 }
             }
         }
+        Ok(backup)
+    }
+
+    pub fn import_backup_json(
+        &mut self,
+        raw_json: &str,
+        mode: BackupImportMode,
+        custom_label: Option<String>,
+    ) -> Result<usize, String> {
+        let backup = Self::validate_backup(raw_json)?;
+        let current_year = today_key().get(..4).and_then(|s| s.parse::<i32>().ok()).unwrap_or(2026);
 
         self.flush_pending();
         match mode {
             BackupImportMode::Replace => {
                 self.pending_move = None;
                 self.pending_scroll = None;
+                self.archived_days.clear();
+                self.remove_all_archive_files();
                 self.data.days = backup.days.clone();
                 self.data.unlocked_shortcuts = backup.unlocked_shortcuts.clone();
+                Self::roll_past_years_to_archives(&self.data_dir, &mut self.data.days, &mut self.archived_days, current_year);
             }
             BackupImportMode::Merge => {
                 for (day, incoming) in &backup.days {
@@ -721,6 +924,7 @@ impl ActivityEngine {
                         }
                     }
                 }
+                Self::roll_past_years_to_archives(&self.data_dir, &mut self.data.days, &mut self.archived_days, current_year);
                 if let Some(unlocked) = &backup.unlocked_shortcuts {
                     let target = self.data.unlocked_shortcuts.get_or_insert_with(BTreeMap::new);
                     for (id, d) in unlocked {
@@ -766,11 +970,82 @@ impl ActivityEngine {
             }
         }
 
-        Self::backfill_unlocked_shortcuts(&mut self.data);
+        Self::backfill_unlocked_shortcuts(&mut self.data, &self.archived_days);
         self.storage_warning = None;
         self.dirty = true;
         self.save();
         Ok(backup.days.len())
+    }
+
+    pub fn sync_folder_now(&mut self) -> Result<usize, String> {
+        let Some(folder_str) = self.settings.sync_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Err("尚未配置本地同步目录。".to_string());
+        };
+        let sync_dir = PathBuf::from(folder_str);
+        fs::create_dir_all(&sync_dir).map_err(|e| format!("无法访问同步目录: {e}"))?;
+        let own_json = self.export_backup_json()?;
+        let own_name = format!("device-{}.json", self.settings.device_id);
+        let own_path = sync_dir.join(&own_name);
+        let tmp_path = sync_dir.join(format!(".{own_name}.tmp"));
+        fs::write(&tmp_path, own_json.as_bytes()).map_err(|e| format!("写入同步文件失败: {e}"))?;
+        fs::rename(&tmp_path, &own_path).map_err(|e| format!("保存同步文件失败: {e}"))?;
+
+        let mut merged_peers = 0usize;
+        let entries = fs::read_dir(&sync_dir).map_err(|e| format!("读取同步目录失败: {e}"))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with("device-") || !name.ends_with(".json") || name == own_name {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(backup) = Self::validate_backup(&raw) else {
+                continue;
+            };
+            let ext_id = backup
+                .device_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| name.trim_end_matches(".json"))
+                .to_string();
+            if ext_id == self.settings.device_id {
+                continue;
+            }
+            let fallback_label = match backup.platform.as_deref() {
+                Some("macos") => "同步的 Mac",
+                Some("windows") => "同步的 Windows",
+                _ => "其他设备",
+            };
+            let label = backup
+                .device_label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback_label)
+                .to_string();
+            let snapshot = ExternalDeviceSnapshot {
+                device_id: ext_id.clone(),
+                label,
+                platform: backup.platform.clone(),
+                imported_at: backup.exported_at.clone(),
+                days: backup.days.clone(),
+            };
+            let map = self.data.external_devices.get_or_insert_with(BTreeMap::new);
+            if map.get(&ext_id) != Some(&snapshot) {
+                map.insert(ext_id, snapshot);
+                self.dirty = true;
+            }
+            merged_peers += 1;
+        }
+        if self.dirty {
+            self.save();
+        }
+        Ok(merged_peers)
     }
 
     pub fn remove_external_device(&mut self, device_id: &str) -> bool {
@@ -839,17 +1114,26 @@ impl ActivityEngine {
             })
             .unwrap_or_default();
 
+        let archived_years: HashSet<&str> = self.archived_days.keys().filter_map(|k| k.get(..4)).collect();
+        let archived_years_count = archived_years.len();
+        let archived_day_count = self.archived_days.len();
+        let local_days = self.local_personal_days();
+
         DashboardSnapshot {
             status: self.status,
             today,
             current,
             days,
-            local_days: self.data.days.clone(),
+            local_days,
             external_devices,
             streak,
             unlocked_shortcuts: self.data.unlocked_shortcuts.clone().unwrap_or_default(),
             estimated_meters_per_point: self.estimated_meters_per_point,
             settings: self.settings.clone(),
+            archived_years_count,
+            archived_day_count,
+            sedentary_banner_active: self.sedentary_banner_active,
+            continuous_active_minutes: self.continuous_minutes,
             storage_warning: self.storage_warning.clone(),
             input_error: self.input_error.clone(),
         }
@@ -889,10 +1173,10 @@ impl ActivityEngine {
         }
     }
 
-    fn backfill_unlocked_shortcuts(data: &mut ActivityFile) {
+    fn backfill_unlocked_shortcuts(data: &mut ActivityFile, archived: &BTreeMap<String, DailyActivity>) {
         let mut unlocked = data.unlocked_shortcuts.clone().unwrap_or_default();
         let mut changed = false;
-        for (day, record) in &data.days {
+        for (day, record) in archived.iter().chain(data.days.iter()) {
             for (id, count) in &record.shortcuts {
                 if *count > 0 && !unlocked.contains_key(id) {
                     unlocked.insert(id.clone(), day.clone());

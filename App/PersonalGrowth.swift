@@ -100,18 +100,20 @@ struct ContributionCalendarView: View {
         let streak = WorkdayStreakStats.compute(days: days, today: today, estimatedMetersPerPoint: estimatedMetersPerPoint)
         let weeks = gridWeeks
         let maxPresses = max(1, weeks.flatMap { $0 }.compactMap { days[$0]?.presses }.max() ?? 1)
-        let weekdayLabels = ["一", "", "三", "", "五", "", "日"]
+        let weekdayLabels = L10n.isEnglish
+            ? ["M", "", "W", "", "F", "", "S"]
+            : ["一", "", "三", "", "五", "", "日"]
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("活跃贡献图 · 近 \(weeksCount) 周").font(.subheadline.weight(.semibold))
+                Text(L10n.t("活跃贡献图 · 近 \(weeksCount) 周", "Activity Calendar · Last \(weeksCount) Weeks")).font(.subheadline.weight(.semibold))
                 Spacer()
                 HStack(spacing: 12) {
-                    Label("工作日连胜 \(streak.currentStreak) 天", systemImage: "flame.fill")
+                    Label(L10n.t("工作日连胜 \(streak.currentStreak) 天", "Workday Streak \(streak.currentStreak)d"), systemImage: "flame.fill")
                         .foregroundStyle(streak.currentStreak > 0 ? theme.highlight : Color.secondary)
-                    Text("最长 \(streak.longestStreak) 天")
+                    Text(L10n.t("最长 \(streak.longestStreak) 天", "Best \(streak.longestStreak)d"))
                         .foregroundStyle(.secondary)
                     if streak.weekendBonusDays > 0 {
-                        Text("周末加练 \(streak.weekendBonusDays) 天")
+                        Text(L10n.t("周末加练 \(streak.weekendBonusDays) 天", "Weekend Bonus \(streak.weekendBonusDays)d"))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -138,14 +140,16 @@ struct ContributionCalendarView: View {
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("个人纪录").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(L10n.t("个人纪录", "Personal Bests")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     if let best = streak.bestPressDay {
-                        Text("最高按键：\(best.presses.formatted()) 次（\(RankDay.label(best.day))）")
+                        Text(L10n.t("最高按键：\(best.presses.formatted()) 次（\(RankDay.label(best.day))）",
+                                    "Peak Keys: \(best.presses.formatted()) (\(RankDay.label(best.day)))"))
                     }
                     if let dist = streak.bestDistanceDay {
-                        Text("最远光标：\(CursorDistance.formatted(meters: dist.meters))（\(RankDay.label(dist.day))）")
+                        Text(L10n.t("最远光标：\(CursorDistance.formatted(meters: dist.meters))（\(RankDay.label(dist.day))）",
+                                    "Peak Cursor: \(CursorDistance.formatted(meters: dist.meters)) (\(RankDay.label(dist.day)))"))
                     }
-                    Text("周六日未记录不中断连胜。")
+                    Text(L10n.t("周六日未记录不中断连胜。", "Weekends do not break workday streaks."))
                         .foregroundStyle(.secondary)
                 }
                 .font(.caption.monospacedDigit())
@@ -191,11 +195,11 @@ enum KeycapMilestoneTier: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .none: return "未达标"
-        case .copper: return "铜质键帽"
-        case .silver: return "银质键帽"
-        case .gold: return "黄金键帽"
-        case .diamond: return "钻石键帽"
+        case .none: return L10n.t("未达标", "Unranked")
+        case .copper: return L10n.t("铜质键帽", "Bronze Keycap")
+        case .silver: return L10n.t("银质键帽", "Silver Keycap")
+        case .gold: return L10n.t("黄金键帽", "Gold Keycap")
+        case .diamond: return L10n.t("钻石键帽", "Diamond Keycap")
         }
     }
 
@@ -233,6 +237,12 @@ struct AtlasView: View {
         case shortcuts = "快捷键图鉴"
         case keycaps = "个人键帽馆"
         var id: Self { self }
+        var displayName: String {
+            switch self {
+            case .shortcuts: return L10n.t("快捷键图鉴", "Shortcut Atlas")
+            case .keycaps: return L10n.t("个人键帽馆", "Keycap Gallery")
+            }
+        }
     }
 
     private enum StatusFilter: String, CaseIterable, Identifiable {
@@ -240,6 +250,13 @@ struct AtlasView: View {
         case locked = "未点亮 · 学新技能"
         case unlocked = "已点亮"
         var id: Self { self }
+        var displayName: String {
+            switch self {
+            case .all: return L10n.t("全部", "All")
+            case .locked: return L10n.t("未点亮 · 学新技能", "Unlit · Learn")
+            case .unlocked: return L10n.t("已点亮", "Unlocked")
+            }
+        }
     }
 
     @ObservedObject var activity: ActivityStore
@@ -271,8 +288,8 @@ struct AtlasView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("图鉴分类", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            Picker(L10n.t("图鉴分类", "Atlas Category"), selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -340,10 +357,11 @@ struct AtlasView: View {
                     .frame(width: 52, height: 52)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Apple 官方快捷键探索度").font(.subheadline.weight(.semibold))
-                        Text("已点亮 \(unlockedSet.count) / \(ShortcutCatalog.count) 个组合")
+                        Text(L10n.t("Apple 官方快捷键探索度", "macOS Shortcuts Discovery")).font(.subheadline.weight(.semibold))
+                        Text(L10n.t("已点亮 \(unlockedSet.count) / \(ShortcutCatalog.count) 个组合",
+                                    "Unlocked \(unlockedSet.count) / \(ShortcutCatalog.count)"))
                             .font(.caption.monospacedDigit())
-                        Text("点选组合看指法，点键盘反查未知组合")
+                        Text(L10n.t("点选组合看指法，点键盘反查未知组合", "Click a shortcut or filter by pressing a key"))
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -363,7 +381,8 @@ struct AtlasView: View {
                                 .frame(width: 38, height: 38)
                                 .background(theme.highlight.opacity(0.16), in: RoundedRectangle(cornerRadius: 9))
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("本周推荐学习的新快捷键（点击高亮指法）")
+                                Text(L10n.t("本周推荐学习的新快捷键（点击高亮指法）",
+                                            "Suggested Shortcut This Week (Click to Highlight)"))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(theme.highlight)
                                 HStack(spacing: 8) {
@@ -376,7 +395,7 @@ struct AtlasView: View {
                                 }
                             }
                             Spacer()
-                            Text("按下即点亮")
+                            Text(L10n.t("按下即点亮", "Press to Unlock"))
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(theme.highlight.opacity(0.16), in: Capsule())
@@ -397,8 +416,9 @@ struct AtlasView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "crown.fill").font(.title2).foregroundStyle(theme.primary)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("全图鉴解锁达成！").font(.headline)
-                            Text("你已点亮全部 \(ShortcutCatalog.count) 个收录的 Apple 官方快捷键。")
+                            Text(L10n.t("全图鉴解锁达成！", "All Shortcuts Unlocked!")).font(.headline)
+                            Text(L10n.t("你已点亮全部 \(ShortcutCatalog.count) 个收录的 Apple 官方快捷键。",
+                                        "You have unlocked all \(ShortcutCatalog.count) cataloged macOS shortcuts."))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -423,8 +443,8 @@ struct AtlasView: View {
                     statusPill(.unlocked, count: unlockedInPool)
                 }
 
-                Picker("分类", selection: $selectedCategoryID) {
-                    Text("全部分类").tag("all")
+                Picker(L10n.t("分类", "Category"), selection: $selectedCategoryID) {
+                    Text(L10n.t("全部分类", "All Categories")).tag("all")
                     ForEach(categories) { cat in
                         Text(cat.title).tag(cat.id)
                     }
@@ -434,17 +454,17 @@ struct AtlasView: View {
 
                 Spacer()
 
-                TextField("搜索用途或按键…", text: $searchText)
+                TextField(L10n.t("搜索用途或按键…", "Search action or key…"), text: $searchText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
 
             if filtered.isEmpty {
                 VStack(spacing: 6) {
-                    Text("当前筛选条件下暂无匹配的快捷键")
+                    Text(L10n.t("当前筛选条件下暂无匹配的快捷键", "No matching shortcuts for this filter"))
                         .font(.callout).foregroundStyle(.secondary)
                     if filterKey != nil || !searchText.isEmpty || statusFilter != .all || selectedCategoryID != "all" {
-                        Button("重置筛选条件") {
+                        Button(L10n.t("重置筛选条件", "Reset Filters")) {
                             filterKey = nil
                             searchText = ""
                             statusFilter = .all
@@ -480,11 +500,11 @@ struct AtlasView: View {
                                         .foregroundStyle(unlocked ? Color.primary : Color.secondary)
                                         .lineLimit(1)
                                     if unlocked {
-                                        Text(count > 0 ? "累计 \(count.formatted()) 次" + (firstDay.map { " · \($0)" } ?? "")
-                                             : (firstDay.map { "\($0) 点亮" } ?? "已点亮"))
+                                        Text(count > 0 ? L10n.t("累计 \(count.formatted()) 次", "\(count.formatted()) hits") + (firstDay.map { " · \($0)" } ?? "")
+                                             : (firstDay.map { L10n.t("\($0) 点亮", "Unlocked \($0)") } ?? L10n.t("已点亮", "Unlocked")))
                                             .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                                     } else {
-                                        Text("\(entry.categoryTitle) · 未点亮")
+                                        Text(L10n.t("\(entry.categoryTitle) · 未点亮", "\(entry.categoryTitle) · Locked"))
                                             .font(.caption2).foregroundStyle(.tertiary)
                                     }
                                 }
@@ -518,7 +538,7 @@ struct AtlasView: View {
         return Button {
             statusFilter = filter
         } label: {
-            Text("\(filter.rawValue) (\(count))")
+            Text("\(filter.displayName) (\(count))")
                 .font(.caption.weight(active ? .semibold : .regular))
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(active ? theme.primary.opacity(0.16) : cardSurface, in: RoundedRectangle(cornerRadius: 7))
@@ -546,16 +566,17 @@ struct AtlasView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("个人键帽材质图鉴键盘（历史累计）").font(.headline)
-                            Text("26 字母已点亮 \(litLetters) / 26 · 已获 \(unlockedCaps.count) 枚材质键帽 · 点击键帽看详情")
+                            Text(L10n.t("个人键帽材质图鉴键盘（历史累计）", "Lifetime Keycap Material Keyboard")).font(.headline)
+                            Text(L10n.t("26 字母已点亮 \(litLetters) / 26 · 已获 \(unlockedCaps.count) 枚材质键帽 · 点击键帽看详情",
+                                        "\(litLetters) / 26 letters lit · \(unlockedCaps.count) tier badges · Click any keycap"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         HStack(spacing: 8) {
-                            tierLegend(.copper, "铜 1k")
-                            tierLegend(.silver, "银 5k")
-                            tierLegend(.gold, "金 20k")
-                            tierLegend(.diamond, "钻 50k")
+                            tierLegend(.copper, L10n.t("铜 1k", "Bronze 1k"))
+                            tierLegend(.silver, L10n.t("银 5k", "Silver 5k"))
+                            tierLegend(.gold, L10n.t("金 20k", "Gold 20k"))
+                            tierLegend(.diamond, L10n.t("钻 50k", "Diamond 50k"))
                         }
                     }
 
@@ -576,13 +597,13 @@ struct AtlasView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("键帽陈列柜").font(.headline)
+                    Text(L10n.t("键帽陈列柜", "Keycap Showcase")).font(.headline)
                     Spacer()
-                    Text("点击任意卡片可在键盘定位 · 展示累计前 16 颗键")
+                    Text(L10n.t("点击任意卡片可在键盘定位 · 展示累计前 16 颗键", "Click a card to locate · Top 16 lifetime keys"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if ranked.isEmpty {
-                    Text("开始敲击键盘后，这里会自动累计你的专属键帽等级。")
+                    Text(L10n.t("开始敲击键盘后，这里会自动累计你的专属键帽等级。", "Start typing to level up your lifetime keycap badges."))
                         .font(.callout).foregroundStyle(.secondary)
                         .padding(.vertical, 12)
                 } else {
@@ -596,25 +617,27 @@ struct AtlasView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack {
-                                        Text(key)
+                                        Text(LocalizedKeyName.display(key))
                                             .font(.callout.bold())
                                             .padding(.horizontal, 7).padding(.vertical, 3)
                                             .background(accent.opacity(0.22), in: RoundedRectangle(cornerRadius: 5))
                                         Spacer()
-                                        Text(tier == .none ? "未达铜阶" : tier.title)
+                                        Text(tier == .none ? L10n.t("未达铜阶", "Unranked") : tier.title)
                                             .font(.caption2.weight(.semibold))
                                             .foregroundStyle(accent)
                                     }
-                                    Text("\(count.formatted()) 次 · \(KeycapWearTier.forCount(count).rawValue)")
+                                    Text(L10n.t("\(count.formatted()) 次 · \(KeycapWearTier.forCount(count).rawValue)",
+                                                "\(count.formatted()) hits · \(KeycapWearTier.forCount(count).rawValue)"))
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.primary)
                                     if let next = tier.nextThreshold {
                                         ProgressView(value: Double(count), total: Double(next))
                                             .tint(accent)
-                                        Text("距下一级还差 \(max(0, next - count).formatted()) 次")
+                                        Text(L10n.t("距下一级还差 \(max(0, next - count).formatted()) 次",
+                                                    "\(max(0, next - count).formatted()) more to next tier"))
                                             .font(.caption2).foregroundStyle(.secondary)
                                     } else {
-                                        Text("已达最高钻石等级").font(.caption2).foregroundStyle(accent)
+                                        Text(L10n.t("已达最高钻石等级", "Max Diamond Tier")).font(.caption2).foregroundStyle(accent)
                                     }
                                 }
                                 .padding(10)
@@ -661,15 +684,17 @@ private struct ShortcutAtlasKeyboardView: View {
         let litKeys = activeShortcut?.keyParts ?? []
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Label("交互式指法演示键盘", systemImage: "keyboard").font(.headline)
+                Label(L10n.t("交互式指法演示键盘", "Interactive Finger Guide"), systemImage: "keyboard").font(.headline)
                 if let filterKey {
-                    Text("已按键盘筛选：包含「\(filterKey)」的组合")
+                    Text(L10n.t("已按键盘筛选：包含「\(LocalizedKeyName.display(filterKey))」的组合",
+                                "Filtered by key: \(LocalizedKeyName.display(filterKey))"))
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(theme.secondary.opacity(0.18), in: Capsule())
                         .foregroundStyle(theme.secondary)
                 } else if let activeShortcut {
-                    Text("当前演示：\(activeShortcut.keys) · \(activeShortcut.title)")
+                    Text(L10n.t("当前演示：\(activeShortcut.keys) · \(activeShortcut.title)",
+                                "Preview: \(activeShortcut.keys) · \(activeShortcut.title)"))
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(theme.primary.opacity(0.14), in: Capsule())
@@ -677,7 +702,7 @@ private struct ShortcutAtlasKeyboardView: View {
                 }
                 Spacer()
                 if filterKey != nil {
-                    Button("清除键盘筛选 ×") { filterKey = nil }
+                    Button(L10n.t("清除键盘筛选 ×", "Clear Key Filter ×")) { filterKey = nil }
                         .font(.caption)
                 }
             }
@@ -716,7 +741,8 @@ private struct ShortcutAtlasKeyboardView: View {
                                         .shadow(color: isLit ? theme.primary.opacity(0.45) : .clear, radius: 5, x: 0, y: 1)
                                 }
                                 .buttonStyle(.plain)
-                                .help("点击筛选包含「\(spec.keyName)」的快捷键")
+                                .help(L10n.t("点击筛选包含「\(LocalizedKeyName.display(spec.keyName))」的快捷键",
+                                         "Filter shortcuts with \(LocalizedKeyName.display(spec.keyName))"))
                             }
                         }
                     }
@@ -778,7 +804,7 @@ private struct KeycapMilestoneKeyboardView: View {
                                     }
                             }
                             .buttonStyle(.plain)
-                            .help("\(spec.keyName)：\(count.formatted()) 次（\(tier.title)）")
+                            .help("\(LocalizedKeyName.display(spec.keyName))：\(count.formatted()) (\(tier.title))")
                         }
                     }
                 }
@@ -802,9 +828,9 @@ private struct KeycapSpotlightCard: View {
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("选中键帽勋章").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.t("选中键帽勋章", "Selected Keycap")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Text(tier == .none ? "未达铜阶" : tier.title)
+                Text(tier == .none ? L10n.t("未达铜阶", "Unranked") : tier.title)
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(accent.opacity(0.20), in: Capsule())
@@ -812,7 +838,7 @@ private struct KeycapSpotlightCard: View {
             }
 
             HStack(spacing: 12) {
-                Text(keyName)
+                Text(LocalizedKeyName.display(keyName))
                     .font(.title3.bold())
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
@@ -825,16 +851,17 @@ private struct KeycapSpotlightCard: View {
                     }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(count.formatted()) 次")
+                    Text(L10n.t("\(count.formatted()) 次", "\(count.formatted()) hits"))
                         .font(.title2.bold().monospacedDigit())
-                    Text("键帽磨损：\(KeycapWearTier.forCount(count).rawValue)")
+                    Text(L10n.t("键帽磨损：\(KeycapWearTier.forCount(count).rawValue)",
+                                "Wear: \(KeycapWearTier.forCount(count).rawValue)"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(next.map { "距下一级（\($0 / 1_000)k）" } ?? "已达最高阶")
+                    Text(next.map { L10n.t("距下一级（\($0 / 1_000)k）", "Next tier (\($0 / 1_000)k)") } ?? L10n.t("已达最高阶", "Max Tier"))
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Text(progress.formatted(.percent.precision(.fractionLength(0))))
@@ -843,17 +870,19 @@ private struct KeycapSpotlightCard: View {
                 ProgressView(value: progress)
                     .tint(accent)
                 if let next {
-                    Text("还差 \(max(0, next - count).formatted()) 次即可升级")
+                    Text(L10n.t("还差 \(max(0, next - count).formatted()) 次即可升级",
+                                "\(max(0, next - count).formatted()) more to level up"))
                         .font(.caption2).foregroundStyle(.secondary)
                 } else {
-                    Text("这颗键已炼成最高钻石级键帽！")
+                    Text(L10n.t("这颗键已炼成最高钻石级键帽！", "Forged to top Diamond keycap tier!"))
                         .font(.caption2).foregroundStyle(accent)
                 }
             }
 
             Spacer(minLength: 0)
             Divider()
-            Text("点击左侧键盘任意按键即可查看该键帽历史累计次数与升级进度。")
+            Text(L10n.t("点击左侧键盘任意按键即可查看该键帽历史累计次数与升级进度。",
+                        "Click any key on the left to inspect its lifetime hits and badge tier."))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -897,24 +926,25 @@ struct BiologicalClockProfile {
         var tags: [String] = []
         if totalPresses > 0 {
             if lunchActive <= max(5, days.count * 2) && active.reduce(0, +) >= 60 {
-                tags.append("规律午休派")
+                tags.append(L10n.t("规律午休派", "Steady Lunch Break"))
             }
             if Double(morningPresses) / Double(totalPresses) >= 0.35 {
-                tags.append("上午火力全开")
+                tags.append(L10n.t("上午火力全开", "Morning Sprinter"))
             }
             if Double(eveningPresses) / Double(totalPresses) >= 0.14 {
-                tags.append("晚间返场战士")
+                tags.append(L10n.t("晚间返场战士", "Evening Encore"))
             }
             if Double(nightPresses) / Double(totalPresses) >= 0.08 {
-                tags.append("深夜灵感党")
+                tags.append(L10n.t("深夜灵感党", "Night Owl"))
             }
             if tags.isEmpty {
-                tags.append(peakHour < 12 ? "晨型节奏" : "午后发力型")
+                tags.append(peakHour < 12 ? L10n.t("晨型节奏", "Early Bird") : L10n.t("午后发力型", "Afternoon Pacer"))
             }
         }
+        let peakStr = String(format: "%02d:00–%02d:00", peakHour, (peakHour + 1) % 24)
         let summary = totalPresses > 0
-            ? "全天最密集输出时段在 \(String(format: "%02d:00–%02d:00", peakHour, (peakHour + 1) % 24))。"
-            : "暂无足够分时记录生成生物钟画像。"
+            ? L10n.t("全天最密集输出时段在 \(peakStr)。", "Peak output window: \(peakStr).")
+            : L10n.t("暂无足够分时记录生成生物钟画像。", "Not enough hourly data for a chronotype yet.")
         return BiologicalClockProfile(hourlyPresses: presses, hourlyActive: active, personaTags: tags, summary: summary)
     }
 }
@@ -965,6 +995,13 @@ struct PersonalReportView: View {
         case month = "月报"
         case year = "年度报告"
         var id: Self { self }
+        var displayName: String {
+            switch self {
+            case .week: return L10n.t("周报", "Weekly")
+            case .month: return L10n.t("月报", "Monthly")
+            case .year: return L10n.t("年度报告", "Annual")
+            }
+        }
     }
 
     private struct SummaryData {
@@ -1013,13 +1050,14 @@ struct PersonalReportView: View {
             let current = monthKeys(for: anchor)
             let prev = monthKeys(for: prevAnchor)
             let comps = cal.dateComponents([.year, .month], from: anchor)
-            let title = "\(comps.year ?? 2026)年\(comps.month ?? 1)月"
+            let title = L10n.t("\(comps.year ?? 2026)年\(comps.month ?? 1)月",
+                               String(format: "%04d-%02d", comps.year ?? 2026, comps.month ?? 1))
             return (title, current, prev)
         case .year:
             let currentYear = cal.component(.year, from: todayDate) + offset
             let current = yearKeys(for: currentYear)
             let prev = yearKeys(for: currentYear - 1)
-            return ("\(currentYear)年", current, prev)
+            return (L10n.t("\(currentYear)年", "\(currentYear)"), current, prev)
         }
     }
 
@@ -1067,12 +1105,14 @@ struct PersonalReportView: View {
             }
             dailyEntries = (1...12).map { m in
                 SummaryData.DailyEntry(day: String(format: "%@-%02d-01", yearPrefix, m),
-                                       label: "\(m)月",
+                                       label: L10n.t("\(m)月", "M\(m)"),
                                        presses: monthly[m - 1])
             }
         } else {
             let pressesByDay = Dictionary(records.map { ($0.0, $0.1.presses) }, uniquingKeysWith: +)
-            let weekdaySymbols = ["日", "一", "二", "三", "四", "五", "六"]
+            let weekdaySymbols = L10n.isEnglish
+                ? ["S", "M", "T", "W", "T", "F", "S"]
+                : ["日", "一", "二", "三", "四", "五", "六"]
             dailyEntries = rangeKeys.map { day in
                 let label: String
                 if let date = RankDay.date(day) {
@@ -1108,8 +1148,8 @@ struct PersonalReportView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Picker("周期", selection: $period) {
-                    ForEach(Period.allCases) { Text($0.rawValue).tag($0) }
+                Picker(L10n.t("周期", "Period"), selection: $period) {
+                    ForEach(Period.allCases) { Text($0.displayName).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -1118,34 +1158,34 @@ struct PersonalReportView: View {
 
                 HStack(spacing: 6) {
                     Button { offset -= 1; feedback = "" } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel("上一期")
+                        .accessibilityLabel(L10n.t("上一期", "Previous Period"))
                     Text(range.title).font(.headline.monospacedDigit()).frame(minWidth: 110)
                     Button { offset += 1; feedback = "" } label: { Image(systemName: "chevron.right") }
                         .disabled(offset >= 0)
-                        .accessibilityLabel("下一期")
+                        .accessibilityLabel(L10n.t("下一期", "Next Period"))
                 }
 
                 Spacer()
 
-                Toggle("长图附生物钟", isOn: $includeClock).toggleStyle(.checkbox)
-                Toggle("长图附具体日期", isOn: $includePeakDates).toggleStyle(.checkbox)
+                Toggle(L10n.t("长图附生物钟", "Include Clock"), isOn: $includeClock).toggleStyle(.checkbox)
+                Toggle(L10n.t("长图附具体日期", "Include Dates"), isOn: $includePeakDates).toggleStyle(.checkbox)
                 if !feedback.isEmpty {
                     Text(feedback).font(.caption).foregroundStyle(.secondary)
                 }
-                Button("保存长图") {
+                Button(L10n.t("保存长图", "Save PNG")) {
                     let card = exportCard(summary)
                     guard let png = CardImage.png(card.environment(\.colorScheme, .dark)) else {
-                        feedback = "无法生成图片"; return
+                        feedback = L10n.t("无法生成图片", "Failed to render image"); return
                     }
-                    if let result = CardImage.save(png, filename: "个人\(period.rawValue)-\(range.keys.first ?? activity.today).png") {
+                    if let result = CardImage.save(png, filename: "KeyMouseRank-\(period.displayName)-\(range.keys.first ?? activity.today).png") {
                         feedback = result
                     }
                 }
                 .disabled(records.isEmpty)
-                Button("复制长图") {
+                Button(L10n.t("复制长图", "Copy Image")) {
                     let card = exportCard(summary)
                     guard let png = CardImage.png(card.environment(\.colorScheme, .dark)) else {
-                        feedback = "无法生成图片"; return
+                        feedback = L10n.t("无法生成图片", "Failed to render image"); return
                     }
                     feedback = CardImage.copy(png)
                 }
@@ -1157,8 +1197,9 @@ struct PersonalReportView: View {
                 if records.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "doc.text.magnifyingglass").font(.largeTitle).foregroundStyle(.secondary)
-                        Text("该周期暂无本机统计记录").font(.headline)
-                        Text("切换上一期或持续记录几天后即可生成个人周报与月报。")
+                        Text(L10n.t("该周期暂无本机统计记录", "No local stats for this period")).font(.headline)
+                        Text(L10n.t("切换上一期或持续记录几天后即可生成个人周报与月报。",
+                                    "Switch to a previous period or record a few days to build reports."))
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 320)
@@ -1176,20 +1217,27 @@ struct PersonalReportView: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
-                    workspaceKPI("总按键", value: "\(summary.fun.presses.formatted()) 次",
-                                 sub: deltaText(current: summary.fun.presses, previous: summary.prevPresses) ?? "\(summary.recordCount) 天有记录",
+                    workspaceKPI(L10n.t("总按键", "Total Keys"),
+                                 value: L10n.t("\(summary.fun.presses.formatted()) 次", "\(summary.fun.presses.formatted())"),
+                                 sub: deltaText(current: summary.fun.presses, previous: summary.prevPresses) ?? L10n.t("\(summary.recordCount) 天有记录", "\(summary.recordCount) active days"),
                                  accent: theme.primary)
-                    workspaceKPI("光标里程", value: CursorDistance.formatted(meters: summary.fun.meters),
-                                 sub: summary.fun.trackLapsText ?? "物理尺寸换算",
+                    workspaceKPI(L10n.t("光标里程", "Cursor Distance"),
+                                 value: CursorDistance.formatted(meters: summary.fun.meters),
+                                 sub: summary.fun.trackLapsText ?? L10n.t("物理尺寸换算", "Display scaled"),
                                  accent: theme.secondary)
-                    workspaceKPI("活跃时长", value: "\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) 小时",
-                                 sub: summary.activeRatio.map { "有效活跃率 \($0.formatted(.percent.precision(.fractionLength(0))))" } ?? "每分钟有输入计入",
+                    workspaceKPI(L10n.t("活跃时长", "Active Time"),
+                                 value: L10n.t("\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) 小时",
+                                               "\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) h"),
+                                 sub: summary.activeRatio.map {
+                                     L10n.t("有效活跃率 \($0.formatted(.percent.precision(.fractionLength(0))))",
+                                            "Active rate \($0.formatted(.percent.precision(.fractionLength(0))))")
+                                 } ?? L10n.t("每分钟有输入计入", "Active minutes"),
                                  accent: theme.tertiary)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Label("数字生物钟画像", systemImage: "clock.badge.checkmark").font(.headline)
+                        Label(L10n.t("数字生物钟画像", "Digital Chronotype"), systemImage: "clock.badge.checkmark").font(.headline)
                         Spacer()
                         HStack(spacing: 6) {
                             ForEach(summary.clock.personaTags, id: \.self) { tag in
@@ -1209,9 +1257,11 @@ struct PersonalReportView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Label("周期键盘热力图汇总", systemImage: "keyboard").font(.headline)
+                        Label(L10n.t("周期键盘热力图汇总", "Period Key Heatmap"), systemImage: "keyboard").font(.headline)
                         Spacer()
-                        Text("累计 \(summary.fun.presses.formatted()) 键").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(L10n.t("累计 \(summary.fun.presses.formatted()) 键",
+                                    "\(summary.fun.presses.formatted()) total keys"))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     KeyboardHeatmapView(keys: summary.combinedKeys, compact: true, showCounts: false, theme: theme)
                 }
@@ -1237,27 +1287,33 @@ struct PersonalReportView: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("本期高光与趣味洞察", systemImage: "sparkles").font(.headline)
+                    Label(L10n.t("本期高光与趣味洞察", "Highlights & Fun Insights"), systemImage: "sparkles").font(.headline)
                     if let busiest = summary.busiest {
-                        highlightRow("最拼的一天", value: "\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 键", icon: "flame.fill", color: theme.highlight)
+                        highlightRow(L10n.t("最拼的一天", "Busiest Day"),
+                                     value: L10n.t("\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 键",
+                                                   "\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) keys"),
+                                     icon: "flame.fill", color: theme.highlight)
                     }
                     if let lightest = summary.lightest, lightest.0 != summary.busiest?.0 {
-                        highlightRow("最轻松的一天", value: "\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 键", icon: "leaf.fill", color: theme.secondary)
+                        highlightRow(L10n.t("最轻松的一天", "Lightest Day"),
+                                     value: L10n.t("\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 键",
+                                                   "\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) keys"),
+                                     icon: "leaf.fill", color: theme.secondary)
                     }
                     if let weight = summary.fun.fingerWeightText {
-                        highlightRow("累计按压做功", value: weight, icon: "hand.tap.fill", color: theme.primary)
+                        highlightRow(L10n.t("累计按压做功", "Finger Work"), value: weight, icon: "hand.tap.fill", color: theme.primary)
                     }
                     if let scroll = summary.fun.scrollHeightText {
-                        highlightRow("滚轮累计换算", value: scroll, icon: "arrow.up.and.down", color: theme.secondary)
+                        highlightRow(L10n.t("滚轮累计换算", "Scroll Equivalent"), value: scroll, icon: "arrow.up.and.down", color: theme.secondary)
                     }
                     if let backspace = summary.fun.backspaceSummary {
-                        highlightRow("反悔指数", value: backspace, icon: "arrow.uturn.backward.circle.fill", color: theme.highlight)
+                        highlightRow(L10n.t("反悔指数", "Backspace Rate"), value: backspace, icon: "arrow.uturn.backward.circle.fill", color: theme.highlight)
                     }
                     if let cp = summary.fun.copyPasteSummary {
-                        highlightRow("剪贴板比例", value: cp, icon: "doc.on.doc.fill", color: theme.primary)
+                        highlightRow(L10n.t("剪贴板比例", "Copy/Paste Ratio"), value: cp, icon: "doc.on.doc.fill", color: theme.primary)
                     }
                     if let clicks = summary.fun.clickRatioSummary {
-                        highlightRow("鼠标点击比", value: clicks, icon: "computermouse.fill", color: theme.tertiary)
+                        highlightRow(L10n.t("鼠标点击比", "Mouse Click Split"), value: clicks, icon: "computermouse.fill", color: theme.tertiary)
                     }
                 }
                 .padding(14)
@@ -1266,9 +1322,10 @@ struct PersonalReportView: View {
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("本期新点亮快捷键", systemImage: "command").font(.headline)
+                    Label(L10n.t("本期新点亮快捷键", "Newly Unlocked Shortcuts"), systemImage: "command").font(.headline)
                     if summary.newlyUnlocked.isEmpty {
-                        Text("本期暂无新解锁的快捷键组合，可在「图鉴成就」探索未点亮组合。")
+                        Text(L10n.t("本期暂无新解锁的快捷键组合，可在「图鉴成就」探索未点亮组合。",
+                                    "No new shortcuts unlocked in this period. Explore more in the Atlas tab."))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6)], spacing: 6) {
@@ -1306,17 +1363,20 @@ struct PersonalReportView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Label(period == .year ? "年度月度趋势" : "本期每日趋势", systemImage: "chart.bar.fill").font(.headline)
+                Label(period == .year ? L10n.t("年度月度趋势", "Monthly Trend") : L10n.t("本期每日趋势", "Daily Trend"),
+                      systemImage: "chart.bar.fill").font(.headline)
                 Spacer()
                 if let peak = peakEntry {
-                    Text(period == .year ? "峰值 \(peak.label)" : "峰值 \(RankDay.label(peak.day))")
+                    Text(period == .year
+                         ? L10n.t("峰值 \(peak.label)", "Peak \(peak.label)")
+                         : L10n.t("峰值 \(RankDay.label(peak.day))", "Peak \(RankDay.label(peak.day))"))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(theme.primary)
                 }
             }
 
             if entries.isEmpty || summary.fun.presses == 0 {
-                Text("暂无每日按键分布记录")
+                Text(L10n.t("暂无每日按键分布记录", "No daily trend data yet"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 10)
@@ -1361,18 +1421,19 @@ struct PersonalReportView: View {
                         }
                     } else {
                         HStack {
-                            Text("1日")
+                            Text(L10n.t("1日", "1"))
                             Spacer()
-                            Text("15日")
+                            Text(L10n.t("15日", "15"))
                             Spacer()
-                            Text("\(entries.count)日")
+                            Text(L10n.t("\(entries.count)日", "\(entries.count)"))
                         }
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                     }
                 }
 
-                Text("记录 \(summary.recordCount) 天 · 日均 \(dailyAverage.formatted()) 键")
+                Text(L10n.t("记录 \(summary.recordCount) 天 · 日均 \(dailyAverage.formatted()) 键",
+                            "\(summary.recordCount) days · Avg \(dailyAverage.formatted()) keys/d"))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -1396,17 +1457,17 @@ struct PersonalReportView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Label("本期常用键 Top 5", systemImage: "keyboard").font(.headline)
+                Label(L10n.t("本期常用键 Top 5", "Top 5 Keys"), systemImage: "keyboard").font(.headline)
                 Spacer()
                 if summary.fun.presses > 0 {
-                    Text("\(summary.fun.presses.formatted()) 键")
+                    Text(L10n.t("\(summary.fun.presses.formatted()) 键", "\(summary.fun.presses.formatted()) keys"))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
 
             if topKeys.isEmpty {
-                Text("本期暂无按键分布统计")
+                Text(L10n.t("本期暂无按键分布统计", "No key distribution data"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -1421,7 +1482,7 @@ struct PersonalReportView: View {
                                 .frame(width: 18, height: 18)
                                 .background(index == 0 ? theme.primary : Color.primary.opacity(0.08), in: Circle())
 
-                            Text(item.key)
+                            Text(LocalizedKeyName.display(item.key))
                                 .font(.caption.weight(index == 0 ? .semibold : .regular))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
@@ -1490,21 +1551,30 @@ struct PersonalReportView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("键鼠趣味榜 · 个人\(period.rawValue)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(L10n.t("键鼠趣味榜 · 个人\(period.displayName)", "KeyMouseRank · \(period.displayName) Report"))
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Text(summary.title).font(.title2.bold())
                 }
                 Spacer()
-                Text("\(summary.recordCount) 天有记录").font(.caption).padding(.horizontal, 9).padding(.vertical, 4)
+                Text(L10n.t("\(summary.recordCount) 天有记录", "\(summary.recordCount) Active Days"))
+                    .font(.caption).padding(.horizontal, 9).padding(.vertical, 4)
                     .background(.white.opacity(0.12), in: Capsule())
             }
 
             HStack(spacing: 10) {
-                statBox("总按键", value: "\(summary.fun.presses.formatted()) 次",
+                statBox(L10n.t("总按键", "Total Keys"),
+                        value: L10n.t("\(summary.fun.presses.formatted()) 次", "\(summary.fun.presses.formatted())"),
                         delta: deltaText(current: summary.fun.presses, previous: summary.prevPresses))
-                statBox("光标里程", value: CursorDistance.formatted(meters: summary.fun.meters),
+                statBox(L10n.t("光标里程", "Cursor"),
+                        value: CursorDistance.formatted(meters: summary.fun.meters),
                         delta: summary.fun.trackLapsText)
-                statBox("活跃时长", value: "\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) 小时",
-                        delta: summary.activeRatio.map { "有效活跃 \($0.formatted(.percent.precision(.fractionLength(0))))" })
+                statBox(L10n.t("活跃时长", "Active Time"),
+                        value: L10n.t("\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) 小时",
+                                      "\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) h"),
+                        delta: summary.activeRatio.map {
+                            L10n.t("有效活跃 \($0.formatted(.percent.precision(.fractionLength(0))))",
+                                   "Active \($0.formatted(.percent.precision(.fractionLength(0))))")
+                        })
             }
 
             if let weight = summary.fun.fingerWeightText {
@@ -1517,7 +1587,7 @@ struct PersonalReportView: View {
             if includeClock {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("数字生物钟", systemImage: "clock.badge.checkmark").font(.subheadline.weight(.semibold))
+                        Label(L10n.t("数字生物钟", "Digital Chronotype"), systemImage: "clock.badge.checkmark").font(.subheadline.weight(.semibold))
                         Spacer()
                         HStack(spacing: 5) {
                             ForEach(summary.clock.personaTags, id: \.self) { tag in
@@ -1535,7 +1605,7 @@ struct PersonalReportView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("周期键盘热力图").font(.subheadline.weight(.semibold))
+                Text(L10n.t("周期键盘热力图", "Period Key Heatmap")).font(.subheadline.weight(.semibold))
                 KeyboardHeatmapView(keys: summary.combinedKeys, compact: true, showCounts: false, theme: theme)
             }
             .padding(11)
@@ -1543,15 +1613,18 @@ struct PersonalReportView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 if includePeakDates, let busiest = summary.busiest {
-                    Text("最拼的一天：\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 次按键")
+                    Text(L10n.t("最拼的一天：\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 次按键",
+                                "Busiest Day: \(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) keys"))
                 }
                 if includePeakDates, let lightest = summary.lightest, lightest.0 != summary.busiest?.0 {
-                    Text("最轻松的一天：\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 次按键")
+                    Text(L10n.t("最轻松的一天：\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 次按键",
+                                "Lightest Day: \(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) keys"))
                 }
                 if let backspace = summary.fun.backspaceSummary { Text(backspace) }
                 if let cp = summary.fun.copyPasteSummary { Text(cp) }
                 if !summary.newlyUnlocked.isEmpty {
-                    Text("本期新点亮快捷键：\(summary.newlyUnlocked.prefix(4).map(\.keys).joined(separator: "、"))")
+                    let sep = L10n.isEnglish ? ", " : "、"
+                    Text(L10n.t("本期新点亮快捷键：", "Unlocked Shortcuts: ") + summary.newlyUnlocked.prefix(4).map(\.keys).joined(separator: sep))
                 }
             }
             .font(.caption.monospacedDigit())
@@ -1578,7 +1651,8 @@ struct PersonalReportView: View {
         guard previous > 0 else { return nil }
         let ratio = Double(current - previous) / Double(previous)
         let sign = ratio >= 0 ? "+" : ""
-        return "环比 \(sign)\(ratio.formatted(.percent.precision(.fractionLength(0))))"
+        return L10n.t("环比 \(sign)\(ratio.formatted(.percent.precision(.fractionLength(0))))",
+                      "WoW/MoM \(sign)\(ratio.formatted(.percent.precision(.fractionLength(0))))")
     }
 
     private func clockBars(_ hourly: [Int], emptyColor: Color) -> some View {
@@ -1635,6 +1709,8 @@ final class HealthReminderController: ObservableObject {
     private var lastRestNotifiedAt: Date?
     private var lastLateNightDay: String?
 
+    var currentContinuousMinutes: Int { continuousMinutes }
+
     func resetStreak() {
         continuousMinutes = 0
         lastActiveMinuteStamp = nil
@@ -1663,9 +1739,10 @@ final class HealthReminderController: ObservableObject {
             if cooldownPassed {
                 lastRestNotifiedAt = now
                 continuousMinutes = 0
-                let message = "已连续输入约 \(restThresholdMinutes) 分钟，建议起身活动下手腕。"
+                let message = L10n.t("已连续输入约 \(restThresholdMinutes) 分钟，建议起身活动下手腕。",
+                                     "Continuous input for ~\(restThresholdMinutes) min. Take a brief wrist break!")
                 activeBanner = message
-                sendNotification(title: "护手轻提醒", body: message)
+                sendNotification(title: L10n.t("护手轻提醒", "Hand-Care Break"), body: message)
             }
         }
 
@@ -1673,18 +1750,22 @@ final class HealthReminderController: ObservableObject {
             let hour = RankDay.calendar.component(.hour, from: now)
             if hour >= lateNightHour || hour < 5 {
                 lastLateNightDay = day
-                let message = "夜深了，记得早点收工休息。"
+                let message = L10n.t("夜深了，记得早点收工休息。", "It's late — remember to wrap up and get some rest.")
                 activeBanner = message
-                sendNotification(title: "晚间收工提醒", body: message)
+                sendNotification(title: L10n.t("晚间收工提醒", "Late-Night Wrap-Up"), body: message)
             }
         }
     }
 
     private func requestNotificationPermission() {
+        guard Bundle.main.bundleIdentifier != nil,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     private func sendNotification(title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

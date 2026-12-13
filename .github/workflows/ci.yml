@@ -93,3 +93,53 @@ jobs:
               sys.exit(1)
           print('All Markdown links and path checks passed.')
           PY
+      - name: Verify cross-platform versions & packaging manifests
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import plistlib
+          import re
+          import sys
+
+          root = pathlib.Path('.').resolve()
+          with (root / 'App/Info.plist').open('rb') as f:
+              app_ver = plistlib.load(f)['CFBundleShortVersionString']
+          with (root / 'Widget/Info.plist').open('rb') as f:
+              widget_ver = plistlib.load(f)['CFBundleShortVersionString']
+          pkg_ver = json.loads((root / 'Windows/package.json').read_text(encoding='utf-8'))['version']
+          tauri_ver = json.loads((root / 'Windows/src-tauri/tauri.conf.json').read_text(encoding='utf-8'))['version']
+          cargo_text = (root / 'Windows/src-tauri/Cargo.toml').read_text(encoding='utf-8')
+          cargo_ver = re.search(r'^version\s*=\s*"([^"]+)"', cargo_text, re.MULTILINE).group(1)
+
+          rb_text = (root / 'packaging/homebrew/keymouserank.rb').read_text(encoding='utf-8')
+          rb_ver = re.search(r'^\s*version\s+"([^"]+)"', rb_text, re.MULTILINE).group(1)
+          if 'KeyMouseRank-#{version}-universal.dmg' not in rb_text:
+              raise SystemExit('Homebrew cask URL must use KeyMouseRank-#{version}-universal.dmg')
+
+          scoop = json.loads((root / 'packaging/scoop/keymouserank.json').read_text(encoding='utf-8'))
+          scoop_ver = scoop['version']
+          if f"v{scoop_ver}/KeyMouseRank_{scoop_ver}_x64-setup.exe" not in scoop['architecture']['64bit']['url']:
+              raise SystemExit('Scoop URL version mismatch')
+
+          yaml_text = (root / 'packaging/winget/KeyMouseRank.yaml').read_text(encoding='utf-8')
+          yaml_ver = re.search(r'^PackageVersion:\s*([^\s]+)', yaml_text, re.MULTILINE).group(1)
+          if f"v{yaml_ver}/KeyMouseRank_{yaml_ver}_x64-setup.exe" not in yaml_text:
+              raise SystemExit('WinGet URL version mismatch')
+
+          versions = {
+              'App/Info.plist': app_ver,
+              'Widget/Info.plist': widget_ver,
+              'Windows/package.json': pkg_ver,
+              'Windows/src-tauri/tauri.conf.json': tauri_ver,
+              'Windows/src-tauri/Cargo.toml': cargo_ver,
+              'packaging/homebrew/keymouserank.rb': rb_ver,
+              'packaging/scoop/keymouserank.json': scoop_ver,
+              'packaging/winget/KeyMouseRank.yaml': yaml_ver,
+          }
+          if len(set(versions.values())) != 1:
+              for k, v in versions.items():
+                  print(f'{k}: {v}', file=sys.stderr)
+              sys.exit(1)
+          print(f'Version & packaging manifest parity verified: {app_ver}')
+          PY
