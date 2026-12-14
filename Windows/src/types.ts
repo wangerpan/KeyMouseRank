@@ -78,7 +78,25 @@ export interface ExternalDeviceSummary {
   totalPresses: number;
 }
 
+export interface RestoreSummary {
+  source?: string;
+  version: number;
+  first?: string;
+  last?: string;
+  counts: number[];
+}
+export interface InsightSource {
+  deviceId: string;
+  label: string;
+  platform?: string;
+  importedAt?: string;
+  days: Record<string, DailyActivity>;
+}
 export interface DashboardSnapshot {
+  historyRevision?: number;
+  syncWarning?: string;
+  lastSyncAt?: string;
+  hasRollback?: boolean;
   status: TrackingStatus;
   today: string;
   current: DailyActivity;
@@ -220,7 +238,23 @@ export interface ChallengeSyncReceipt {
   syncedAt: string;
 }
 
+export interface GroupEvent {
+  id: string;
+  kind: string;
+  startDay: string;
+  endDay: string;
+  status: string;
+  target?: number;
+  progress?: number;
+  participants?: number;
+  contributors?: number;
+  completedDay?: string;
+  joined: boolean;
+  canJoin: boolean;
+  canCancel: boolean;
+}
 export interface GroupSession {
+  events?: {list?:{serverDay:string;items:GroupEvent[]}; legacyVersion?:string; stale:boolean; removals:Record<string,boolean>};
   membership: FriendMembership;
   url: string;
   sharing: boolean;

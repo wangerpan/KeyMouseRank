@@ -52,6 +52,25 @@ CREATE TABLE IF NOT EXISTS challenge_scores (
     scroll_meters REAL NOT NULL DEFAULT 0, scroll_notches INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(member_id, day)
 );
+CREATE TABLE IF NOT EXISTS custom_challenges (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('key_set','cursor_relay','scroll_climb','everyone','matching')),
+  target INTEGER, start_day TEXT NOT NULL, end_day TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('scheduled','active','settling','completed','expired','cancelled')),
+  completed_day TEXT, UNIQUE(group_id, request_id),
+  CHECK(start_day <= end_day)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_custom_challenge
+  ON custom_challenges(group_id) WHERE status IN ('scheduled','active','settling');
+CREATE TABLE IF NOT EXISTS custom_participants (
+  challenge_id TEXT NOT NULL REFERENCES custom_challenges(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  consent_version INTEGER NOT NULL, joined_day TEXT NOT NULL,
+  PRIMARY KEY(challenge_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS custom_by_member ON custom_participants(member_id);
 CREATE TABLE IF NOT EXISTS awards (
     id TEXT PRIMARY KEY, group_id TEXT REFERENCES groups ON DELETE CASCADE,
     kind TEXT NOT NULL, week TEXT NOT NULL, completed TEXT NOT NULL,
@@ -98,6 +117,136 @@ def week_start(day):
 
 def eligible_key(key, count, total):
     return key is not None and total >= 80 and count >= 10 and count * 100 >= total * 8
+
+
+CUSTOM_TARGETS = {
+    "key_set": (6, 10, 15), "cursor_relay": (1000, 5000, 10000),
+    "scroll_climb": (100, 500, 1000), "matching": (2, 3, 5), "everyone": (None,),
+}
+OPEN_EVENTS = ("scheduled", "active", "settling")
+
+
+def custom_progress(db, event, current, viewer=None):
+    """Derive a group result from the existing member/day rows. No personal ledger."""
+    rows = db.execute("""
+        SELECT p.member_id AS participant, s.* FROM custom_participants p
+        JOIN members m ON m.id=p.member_id AND m.sharing=1 AND m.group_id=?
+        JOIN challenge_members cm ON cm.member_id=m.id
+        LEFT JOIN challenge_scores s ON s.member_id=m.id AND s.day>=cm.starts
+             AND s.day BETWEEN ? AND ? AND s.day<=?
+        WHERE p.challenge_id=? AND p.consent_version=1 AND p.joined_day<?
+        ORDER BY s.day, p.member_id
+    """, (event["group_id"], event["start_day"], event["end_day"], current.isoformat(),
+          event["id"], event["start_day"])).fetchall()
+    members = {r["participant"] for r in rows}
+    contributors, found, matches, pairs = set(), set(), set(), {}
+    kind = event["kind"]
+    target = len(members) if kind == "everyone" else event["target"]
+    progress, completed = 0, None
+    for r in rows:
+        day, mid = r["day"], r["participant"]
+        if day is None:
+            continue
+        if kind == "key_set":
+            for key, count in ((r["top_key"], r["key_count"]), (r["alt_key"], r["alt_key_count"])):
+                if key not in found and eligible_key(key, count, r["key_total"]):
+                    found.add(key)
+                    contributors.add(mid)
+                    break
+            progress = len(found)
+        elif kind == "matching":
+            if eligible_key(r["top_key"], r["key_count"], r["key_total"]):
+                pair = pairs.setdefault((day, r["top_key"]), set())
+                pair.add(mid)
+                if len(pair) >= 2:
+                    matches.add(day)
+                    contributors.update(pair)
+            progress = len(matches)
+        elif kind == "everyone":
+            if any(r[k] > 0 for k in ("key_total", "meters", "left_clicks", "right_clicks", "scroll_meters")):
+                contributors.add(mid)
+            progress = len(contributors)
+        else:
+            value = r["meters" if kind == "cursor_relay" else "scroll_meters"]
+            if value > 0:
+                progress += value
+                contributors.add(mid)
+        if completed is None and len(contributors) >= 2 and progress >= target:
+            completed = day
+    return dict(target=target, progress=progress, participants=len(members),
+                contributors=len(contributors), joined=viewer in members, completedDay=completed)
+
+
+def advance_custom(db, current):
+    """Caller holds BEGIN IMMEDIATE. Finalize before cleanup, withdrawals or late uploads."""
+    for event in db.execute("""
+        SELECT * FROM custom_challenges WHERE status IN ('scheduled','active','settling')
+        AND start_day<=?
+    """, (current.isoformat(),)).fetchall():
+        end = date.fromisoformat(event["end_day"])
+        completed = None
+        if current <= end:
+            status = "active"
+        elif current == end + timedelta(days=1):
+            status = "settling"
+        else:
+            if date.fromisoformat(event["start_day"]) >= current - timedelta(days=RETENTION_DAYS):
+                completed = custom_progress(db, event, current)["completedDay"]
+            status = "completed" if completed else "expired"
+            db.execute("DELETE FROM custom_participants WHERE challenge_id=?", (event["id"],))
+        if status != event["status"]:
+            db.execute("UPDATE custom_challenges SET status=?,completed_day=? WHERE id=? AND status=?",
+                       (status, completed, event["id"], event["status"]))
+
+
+def custom_item(db, event, member, current):
+    status = event["status"]
+    item = dict(id=event["id"], kind=event["kind"], status=status, startDay=event["start_day"],
+                endDay=event["end_day"], target=event["target"], completedDay=event["completed_day"],
+                joined=False, canJoin=False, canCancel=False)
+    if status in OPEN_EVENTS:
+        item.update(custom_progress(db, event, current, member["id"]))
+        item["canCancel"] = bool(member["owner"] and status != "settling")
+        item["canJoin"] = bool(status == "scheduled" and not item["joined"] and member["sharing"] and
+                               db.execute("SELECT 1 FROM challenge_members WHERE member_id=?",
+                                          (member["id"],)).fetchone())
+    return item
+
+
+def create_custom(db, group, payload, current):
+    if set(payload) != {"requestId", "kind", "target", "startDay", "durationDays"}:
+        raise Problem(400, "活动参数不完整或多余。")
+    key, kind, target = payload["requestId"], payload["kind"], payload["target"]
+    length, start = payload["durationDays"], payload["startDay"]
+    if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", key)
+            or not isinstance(kind, str) or kind not in CUSTOM_TARGETS
+            or (target is not None and type(target) is not int) or target not in CUSTOM_TARGETS[kind]
+            or type(length) is not int or length not in (3, 7, 14, 28)
+            or (kind == "matching" and target > length)
+            or not isinstance(start, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", start)):
+        raise Problem(400, "活动类型、目标或日期无效。")
+    prior = db.execute("SELECT * FROM custom_challenges WHERE group_id=? AND request_id=?", (group, key)).fetchone()
+    if prior:
+        days = (date.fromisoformat(prior["end_day"]) - date.fromisoformat(prior["start_day"])).days + 1
+        if (prior["kind"], prior["target"], prior["start_day"], days) != (kind, target, start, length):
+            raise Problem(409, "该请求编号已用于另一组参数。")
+        return prior
+    try:
+        day = date.fromisoformat(start)
+    except ValueError:
+        raise Problem(400, "活动日期无效。") from None
+    if not 1 <= (day - current).days <= 7:
+        raise Problem(400, "请选择未来七天内的开始日期。")
+    if db.execute("""SELECT 1 FROM custom_challenges WHERE group_id=?
+                     AND status IN ('scheduled','active','settling')""", (group,)).fetchone():
+        raise Problem(409, "本组已有尚未结算的活动。")
+    ident = uuid.uuid4().hex
+    db.execute("""INSERT INTO custom_challenges
+        (id, group_id, request_id, kind, target, start_day, end_day, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled')""",
+               (ident, group, key, kind, target, start, (day + timedelta(days=length - 1)).isoformat()))
+    return db.execute("SELECT * FROM custom_challenges WHERE id=?", (ident,)).fetchone()
+
 
 
 def matching_keys(rows):
@@ -260,7 +409,24 @@ class RankServer(ThreadingHTTPServer):
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
             ensure_schema(db)
+        self.last_settlement = None
+        self.maintain()
         super().__init__(address, Handler)
+
+    def maintain(self):
+        current = today()
+        if self.last_settlement != current:
+            with closing(self.connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                advance_custom(db, current)
+                self.maybe_cleanup(db)
+            self.last_settlement = current
+
+    def service_actions(self):
+        try:
+            self.maintain()
+        except sqlite3.Error:
+            pass  # A busy database is retried on the next tick.
 
     def limit_join(self, address):
         now = monotonic()
@@ -334,23 +500,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             with closing(self.server.connect()) as db, db:
-                if self.command in ("POST", "PUT", "DELETE"):
+                if self.command != "GET" or parsed.path.startswith("/v1/custom-challenges"):
                     db.execute("BEGIN IMMEDIATE")
+                    self.request_day = today()
+                    advance_custom(db, self.request_day)
+                elif self.server.last_settlement != today():
+                    self.server.maintain()
                 if self.command == "GET" and parsed.path == "/health":
                     result = {
                         "ready": True,
-                        "version": "1.3",
+                        "version": "1.4",
                         "capabilities": [
                             "nickname", "transfer_owner", "recovery", "landing_join",
                             "platform_badge", "kudos", "weekly_board", "monthly_board",
-                            "member_status", "scroll_challenge",
+                            "member_status", "scroll_challenge", "custom_challenges",
                         ],
                     }
                 else:
                     result = self.route(db, parsed.path, parse_qs(parsed.query))
                     if self.command in ("POST", "PUT", "DELETE"):
                         self.server.maybe_cleanup(db)
-            self.send_json(200, result)
+            created = self.command == "POST" and parsed.path == "/v1/custom-challenges"
+            self.send_json(201 if created else 200, result)
         except Problem as error:
             self.send_json(error.status, {"message": error.message})
         except (sqlite3.Error, OSError):
@@ -376,6 +547,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.join(db, payload, path == "/v1/groups")
 
         member = self.member(db)
+        if path.startswith("/v1/custom-challenges"):
+            if query:
+                raise Problem(400, "不接受附加参数。")
+            return self.custom_route(db, member, path)
         if route == ("GET", "/v1/board"):
             month_param = query.get("month", [None])[0]
             period_param = query.get("period", [None])[0]
@@ -506,6 +681,56 @@ class Handler(BaseHTTPRequestHandler):
                        (path.rsplit("/", 1)[-1], member["group_id"]))
             return {}
         raise Problem(404, "找不到该功能。")
+
+    def custom_route(self, db, member, path):
+        group, current = member["group_id"], self.request_day
+        if path == "/v1/custom-challenges":
+            if self.command == "GET":
+                events = db.execute("""
+                    SELECT *, status IN ('scheduled','active','settling') AS opened
+                    FROM custom_challenges WHERE group_id=?
+                    ORDER BY opened DESC, rowid DESC LIMIT 9
+                """, (group,)).fetchall()
+                return {"serverDay": current.isoformat(), "items": [
+                    custom_item(db, event, member, current) for event in events[:8 + int(bool(events and events[0]["opened"]))]]}
+            if self.command == "POST":
+                self.require_owner(member)
+                return custom_item(db, create_custom(db, group, self.body(), current), member, current)
+        match = re.fullmatch(r"/v1/custom-challenges/([a-zA-Z0-9_-]+)(/participation)?", path)
+        if not match:
+            raise Problem(404, "未找到该活动。")
+        ident, action = match.groups()
+        event = db.execute("SELECT * FROM custom_challenges WHERE group_id=? AND id=?", (group, ident)).fetchone()
+        if not event:
+            raise Problem(404, "未找到该活动。")
+        if self.command == "DELETE" and not action:
+            self.require_owner(member)
+            if self.headers.get("Content-Length", "0") != "0" and self.body():
+                raise Problem(400, "取消活动不需要额外参数。")
+            if event["status"] not in ("scheduled", "active", "cancelled"):
+                raise Problem(409, "活动已进入结算。")
+            db.execute("DELETE FROM custom_participants WHERE challenge_id=?", (ident,))
+            db.execute("UPDATE custom_challenges SET status='cancelled' WHERE id=?", (ident,))
+        elif self.command == "PUT" and action:
+            payload = self.body()
+            enabled = payload.get("enabled")
+            if (type(enabled) is not bool or set(payload) != ({"enabled", "consentVersion"} if enabled else {"enabled"})
+                    or (enabled and (type(payload["consentVersion"]) is not int or payload["consentVersion"] != 1))):
+                raise Problem(400, "请确认本场活动的共享说明。")
+            if enabled:
+                item = custom_item(db, event, member, current)
+                if not item["joined"] and not item["canJoin"]:
+                    raise Problem(409, "活动已截止或未开启相应共享。")
+                db.execute("INSERT OR IGNORE INTO custom_participants VALUES (?,?,1,?)",
+                           (ident, member["id"], current.isoformat()))
+            else:
+                db.execute("DELETE FROM custom_participants WHERE challenge_id=? AND member_id=?",
+                           (ident, member["id"]))
+        else:
+            raise Problem(404, "未找到该操作。")
+        event = db.execute("SELECT * FROM custom_challenges WHERE id=?", (ident,)).fetchone()
+        return custom_item(db, event, member, current)
+
 
     def period_board_members(self, db, member, start_day, end_day, today_str, kudos_field):
         if kudos_field not in ("kudosMonth", "kudosWeek"):
@@ -758,6 +983,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def withdraw_challenges(db, member_id):
+        db.execute("DELETE FROM custom_participants WHERE member_id=?", (member_id,))
         db.execute("DELETE FROM challenge_members WHERE member_id = ?", (member_id,))
         db.execute("DELETE FROM challenge_scores WHERE member_id = ?", (member_id,))
         db.execute("DELETE FROM personal_milestones WHERE member_id = ?", (member_id,))

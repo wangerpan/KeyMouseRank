@@ -1,3 +1,6 @@
+import { FloatingSettings } from "./Floating";
+import { clearProgress, recorded } from "../utils/insights";
+import { InputCheck } from "./InputCheck";
 import { useEffect, useState } from "react";
 import { api, isOfficialUrl, OFFICIAL_FRIENDS_ENDPOINT, serviceOriginLabel } from "../api";
 import { resolveLang, t } from "../i18n";
@@ -19,11 +22,13 @@ import {
 export function SettingsView({
   snapshot,
   friends,
+  onFirstWeek,
   onSnapshotChange,
   onFriendsChange,
 }: {
   snapshot: DashboardSnapshot;
   friends: FriendsStateSnapshot;
+  onFirstWeek: () => void;
   onSnapshotChange: (s: DashboardSnapshot) => void;
   onFriendsChange: (f: FriendsStateSnapshot) => void;
 }) {
@@ -120,20 +125,59 @@ export function SettingsView({
     setNotice("已导出本机备份 JSON（v2 格式，支持跨 Mac / Win 导入或合账）");
   };
 
-  const handleImportFile = async (file: File | undefined) => {
-    if (!file) return;
+  const inputDays = Object.values(snapshot.localDays).filter(recorded);
+  const check = async (retry: boolean) => {
     try {
-      const text = await file.text();
-      const count = await api.importBackupJson(text, importMode, externalLabel || undefined);
+      const days = await api.historyCheck(retry);
+      setNotice(t("数据检查完成，冷热重叠天数", "History checked · overlapping days", lang) + " " + days);
+      onSnapshotChange(await api.getSnapshot());
+    } catch (e) {
+      setNotice(String(e));
+    }
+  };
+  const handleImportFile = async (file?: File, rollback = false) => {
+    if (!file && !rollback) return;
+    try {
+      const text = rollback ? await api.rollbackJson() : await file!.text();
+      const mode = rollback ? "replace" : importMode;
+      const preview = await api.previewRestore(text, mode);
+      const [added, replaced, conflicts, skipped] = preview.counts;
+      const heading =
+        t("恢复预览", "Restore preview", lang) + " · " + (preview.source || "Backup") + " v" + preview.version;
+      if (
+        !window.confirm(
+          [
+            heading,
+            preview.first + " – " + preview.last,
+            t("新增 / 替换 / 冲突 / 跳过", "New / Replace / Conflict / Skip", lang),
+            [added, replaced, conflicts, skipped].join(" / "),
+            mode === "merge"
+              ? t("冲突日保留本机记录。", "Conflicts keep the local day.", lang)
+              : mode === "externalDevice"
+                ? t("替换此设备整份快照。", "Replace this device snapshot.", lang)
+                : t("即将覆盖本机历史。", "Replace local history.", lang),
+          ].join("\n"),
+        )
+      )
+        return;
+      if (
+        mode === "replace" &&
+        !window.confirm(
+          t(
+            "确认覆盖全部本机历史？将先创建回滚副本。",
+            "Replace all local history after saving a rollback copy?",
+            lang,
+          ),
+        )
+      )
+        return;
+      const count = await api.importBackupJson(text, mode, externalLabel || undefined);
+
       onSnapshotChange(await api.getSnapshot());
       setExternalLabel("");
-      setNotice(
-        `已成功导入 ${count} 天记录（模式：${
-          importMode === "externalDevice" ? "多设备叠加合账" : importMode === "merge" ? "合并取大值" : "覆盖"
-        }）`
-      );
+      setNotice(t("已导入天数", "Imported days", lang) + " " + count);
     } catch (e) {
-      setNotice(`导入失败：${String(e)}`);
+      setNotice(t("导入失败", "Import failed", lang) + " " + String(e));
     }
   };
 
@@ -151,6 +195,45 @@ export function SettingsView({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 820 }}>
+      <section className="card">
+        <strong>{t("本机统计与数据检查", "Local input & history check", lang)}</strong>
+        <p>
+          {t(
+            "仅比较本机计数变化，可随时暂停。记录天数",
+            "Compares only local totals. Pause anytime. Recorded days",
+            lang,
+          )}{" "}
+          {inputDays.length} · {new Set(inputDays.flatMap((d) => Object.keys(d.keys))).size}{" "}
+          {t("个键帽", "keycaps", lang)}
+        </p>
+        <div className="grow-row">
+          <InputCheck snapshot={snapshot} lang={lang} />
+          <button className="btn" onClick={onFirstWeek}>
+            {t("最近 7 天", "Last 7 days", lang)}
+          </button>
+        </div>
+        <div className="grow-row">
+          <button className="btn" onClick={() => void check(false)}>
+            {t("检查历史与归档", "Check history", lang)}
+          </button>
+          <button className="btn" onClick={() => void check(true)}>
+            {t("重试归档", "Retry archive", lang)}
+          </button>
+          {snapshot.hasRollback && (
+            <button className="btn" onClick={() => void handleImportFile(undefined, true)}>
+              {t("预览回滚副本", "Preview rollback", lang)}
+            </button>
+          )}
+          {snapshot.lastSyncAt && (
+            <small>
+              {t("上次同步", "Last sync", lang)} {snapshot.lastSyncAt}
+            </small>
+          )}
+        </div>
+        {snapshot.storageWarning && <p role="alert">{snapshot.storageWarning}</p>}
+        {snapshot.syncWarning && <p role="alert">{snapshot.syncWarning}</p>}
+      </section>
+      <FloatingSettings en={lang === "en"} />
       {notice && (
         <div className="card" style={{ padding: 10, fontSize: 13, color: "var(--primary)" }}>
           {notice}
@@ -572,7 +655,7 @@ export function SettingsView({
               onChange={(e) => setImportMode(e.target.value as BackupImportMode)}
             >
               <option value="externalDevice">作为其他设备叠加合账（推荐 Mac+Win 双持）</option>
-              <option value="merge">单设备合并（同日保留较大值）</option>
+              <option value="merge">单设备合并（冲突保留本机）</option>
               <option value="replace">完全覆盖本机记录</option>
             </select>
             {importMode === "externalDevice" && (
@@ -615,6 +698,7 @@ export function SettingsView({
                 <button
                   className="btn btn-danger"
                   onClick={async () => {
+                    if(!window.confirm(t("只移除本机展示，目录同步可能再次导入。","Remove from this view? Folder sync can import this device again.",lang)))return;
                     await api.removeExternalDevice(ext.deviceId);
                     onSnapshotChange(await api.getSnapshot());
                     setNotice(`已移除外部设备「${ext.label}」的合账数据`);
@@ -634,11 +718,17 @@ export function SettingsView({
             </button>
           ) : (
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <span style={{ fontSize: 13, color: "#ef4444" }}>确认清空所有本机历史、快捷键解锁与合账数据？</span>
+              <span style={{ fontSize: 13, color: "#ef4444" }}>清空本机历史、归档、回滚副本、已读、解锁与往期计划？本周进度归零，保留收藏、本周选择、外部设备与导出文件。</span>
               <button
                 className="btn btn-danger"
                 onClick={async () => {
-                  onSnapshotChange(await api.clearLocalHistory());
+                  try {
+                    onSnapshotChange(await api.clearLocalHistory());
+                    clearProgress(snapshot.today);
+                  } catch (e) {
+                    setNotice(String(e));
+                    return;
+                  }
                   setConfirmClear(false);
                   setNotice("已清除本机历史记录");
                 }}

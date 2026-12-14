@@ -1,3 +1,5 @@
+import { FirstWeekNotice } from "./components/InputCheck";
+import { InsightView, insightLabels, type InsightTab } from "./components/InsightView";
 import { useEffect, useRef, useState } from "react";
 import { api, listenActivityTick, listenFriendsUpdated } from "./api";
 import type { DashboardSnapshot, FriendsStateSnapshot, GroupInvitation, ShortcutDef } from "./types";
@@ -96,6 +98,7 @@ function NavIcon({ tab }: { tab: Tab }) {
 }
 
 export function App() {
+  const [insight,setInsight] = useState<{entry:InsightTab;initialDays:number}|null>(null);
   const [tab, setTab] = useState<Tab>("today");
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [friends, setFriends] = useState<FriendsStateSnapshot | null>(null);
@@ -241,6 +244,14 @@ export function App() {
     setSnapshot(updated);
   };
 
+  const entries: Partial<Record<Tab, InsightTab[]>> = {
+    today: ["profile"],
+    annual: ["profile"],
+    history: ["compare"],
+    atlas: ["records", "practice"],
+    settings: ["devices"],
+  };
+  const labels = insightLabels((zh, en) => t(zh, en, lang));
   const tabTitles: Record<Tab, string> = {
     today: t("今日概览", "Today", lang),
     rhythm: t("使用节奏", "Rhythm", lang),
@@ -367,6 +378,7 @@ export function App() {
           <span style={{ color: "var(--text-muted)", fontSize: 13 }}>{formatDayLabel(snapshot.today)}</span>
 
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+            {entries[tab]?.map(entry=><button className="btn" key={entry} onClick={()=>setInsight({entry,initialDays:30})}>{labels[entry]}</button>)}
             <span className={`pill ${snapshot.status}`}>
               <span className="dot" />
               {statusText}
@@ -448,6 +460,7 @@ export function App() {
         </header>
 
         <div className="content-scroll">
+          {tab === "today" && <FirstWeekNotice snapshot={snapshot} lang={lang} onFirstWeek={()=>setInsight({entry:"profile",initialDays:7})}/>}
           {tab === "today" && (
             <TodayView
               snapshot={snapshot}
@@ -483,6 +496,7 @@ export function App() {
           )}
           {tab === "settings" && (
             <SettingsView
+              onFirstWeek={()=>setInsight({entry:"profile",initialDays:7})}
               snapshot={snapshot}
               friends={friends}
               onSnapshotChange={setSnapshot}
@@ -491,6 +505,7 @@ export function App() {
           )}
         </div>
       </main>
+      {insight&&<InsightView {...insight} snapshot={snapshot} lang={lang} catalog={catalog} close={()=>setInsight(null)}/>}
     </div>
   );
 }

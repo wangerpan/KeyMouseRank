@@ -384,7 +384,7 @@ private struct InviteLookup: Encodable { var invite: String }
 private struct GroupTitle: Decodable { var title: String }
 
 private enum FriendsError: LocalizedError {
-    case endpoint, expired, invalidResponse, keychain, notFound(String), rejected(String)
+    case endpoint, expired, invalidResponse, keychain, notFound(String), rejected(String), finalRejection(String)
 
     var errorDescription: String? {
         switch self {
@@ -392,7 +392,7 @@ private enum FriendsError: LocalizedError {
         case .expired: return "你已退出小组，或小组已被解散。"
         case .invalidResponse: return "好友榜服务返回了无法识别的结果。"
         case .keychain: return "无法访问 macOS 钥匙串，请检查后重试。"
-        case .notFound(let message), .rejected(let message): return message
+        case .notFound(let message), .rejected(let message), .finalRejection(let message): return message
         }
     }
 }
@@ -415,6 +415,10 @@ final class FriendsStore: ObservableObject {
         var challengeSharing: Bool?
         var sharePlatform: Bool?
         var challengeReceipt: ChallengeSyncReceipt?
+        var events: CustomEventList?
+        var eventRemovals: [String: Bool]?
+        var legacyVersion: String?
+        var eventsStale: Bool?
         var cache: [String: FriendBoard] = [:]
 
         var id: String { membership.id }
@@ -845,7 +849,7 @@ final class FriendsStore: ObservableObject {
               let idx = index(of: targetID) else { return }
         let session = workspace.groups[idx]
         let isChallengeActive = session.sharing && session.challengeSharing == true
-        guard session.sharing, session.pending == nil, challengesByGroup[targetID] != nil,
+        guard session.sharing, session.pending == nil, !enabled || challengesByGroup[targetID] != nil,
               isChallengeActive != enabled, !busy else { return }
         if !enabled {
             stopChallengeSharing(for: targetID)
@@ -1138,6 +1142,100 @@ final class FriendsStore: ObservableObject {
         activity.clearChallengeScores(for: groupID)
     }
 
+    private var eventSupport: [URL: (Date, Bool, String)] = [:]
+    private let eventPath = "v1/custom-challenges"
+
+    // The queue lives inside the original endpoint/member session. Only removals are queued.
+    private func flushEventRemovals(_ groupID: String, _ token: String) async throws {
+        guard let idx = index(of: groupID) else { return }
+        let state = workspace.groups[idx]
+        for (id, cancel) in state.eventRemovals ?? [:] {
+            guard CustomEvent.valid(id) else { throw FriendsError.invalidResponse }
+            let path = eventPath + "/" + id + (cancel ? "" : "/participation")
+            do {
+                _ = try await fetch(
+                    state.url, path, method: cancel ? "DELETE" : "PUT", token: token,
+                    body: cancel ? nil : Data(#"{"enabled":false}"#.utf8))
+            } catch FriendsError.notFound {
+                eventSupport[state.url] = nil
+                // A legacy server can also return 404. Only discard a missing event
+                // when the collection itself still exists.
+                _ = try await fetch(state.url, eventPath, token: token)
+            } catch FriendsError.finalRejection(let reason) {
+                notice = reason
+            }
+            if let i = index(of: groupID) {
+                workspace.groups[i].eventRemovals?[id] = nil
+                workspace.groups[i].events = nil
+                persist()
+            }
+        }
+    }
+
+    private func loadEvents(_ groupID: String, _ token: String) async {
+        guard let idx = index(of: groupID) else { return }
+        let url = workspace.groups[idx].url
+        do {
+            if eventSupport[url].map({ Date().timeIntervalSince($0.0) >= 600 }) ?? true {
+                let data = try await fetch(url, "health")
+                let health = try JSONDecoder().decode(HealthReply.self, from: data)
+                eventSupport[url] = (.now, health.capabilities?.contains("custom_challenges") == true, health.version ?? "—")
+            }
+            guard let (_, supported, version) = eventSupport[url], let i = index(of: groupID) else { return }
+            workspace.groups[i].legacyVersion = supported ? nil : version
+            guard supported else { workspace.groups[i].events = nil; return }
+            let data = try await fetch(url, eventPath, token: token)
+            let list = try JSONDecoder().decode(CustomEventList.self, from: data)
+            guard let i = index(of: groupID), list.items.allSatisfy({ CustomEvent.valid($0.id) }),
+                HistorySafety.validDay(list.serverDay)
+            else { return }
+            workspace.groups[i].events = list
+            workspace.groups[i].eventsStale = false
+        } catch {
+            if case FriendsError.notFound = error { eventSupport[url] = nil }
+            if let i = index(of: groupID) { workspace.groups[i].eventsStale = true }
+        }
+    }
+
+    func changeEvent(groupID: String, id: String, action: String, create: Data? = nil) async {
+        guard !busy, let state = activeSession, state.id == groupID, state.pending == nil else { return }
+        let removing = action == "exit" || action == "cancel"
+        guard removing || (!offline && state.eventsStale != true && state.events != nil) else { return }
+        if action != "create" {
+            guard CustomEvent.valid(id), let item = state.events?.items.first(where: { $0.id == id }),
+                item.open
+            else { return }
+            if action == "join" && (!challengeSharing || !item.canJoin) { return }
+            if action == "cancel" && !item.canCancel { return }
+        }
+        if removing, let i = index(of: groupID) {
+            var queue = state.eventRemovals ?? [:]
+            queue[id] = action == "cancel"
+            workspace.groups[i].eventRemovals = queue
+            persist()
+        }
+        await perform(trackGroupID: groupID) {
+            let token = try self.token(for: groupID)
+            try await self.flushEventRemovals(groupID, token)
+            do {
+                if action == "create", state.membership.owner, let create {
+                    _ = try await self.fetch(state.url, self.eventPath, method: "POST", token: token, body: create)
+                } else if action == "join" {
+                    _ = try await self.fetch(
+                        state.url, self.eventPath + "/" + id + "/participation", method: "PUT",
+                        token: token, body: Data(#"{"enabled":true,"consentVersion":1}"#.utf8))
+                }
+            } catch {
+                if case FriendsError.notFound = error { self.eventSupport[state.url] = nil }
+                await self.loadEvents(groupID, token)
+                self.persist()
+                throw error
+            }
+            await self.loadEvents(groupID, token)
+            self.persist()
+        }
+    }
+
     private func synchronize(groupID: String, day: String) async throws {
         guard let idx = index(of: groupID) else { return }
         var state = workspace.groups[idx]
@@ -1165,6 +1263,9 @@ final class FriendsStore: ObservableObject {
             }
             persist()
         }
+        try await flushEventRemovals(groupID, token)
+        guard let fresh = index(of: groupID), workspace.groups[fresh].pending == nil else { return }
+        state = workspace.groups[fresh]
         if state.sharing {
             let scores = activity.scores(for: groupID)
             if !scores.isEmpty {
@@ -1184,6 +1285,11 @@ final class FriendsStore: ObservableObject {
             challengesByGroup.removeValue(forKey: groupID)
         }
         let currentChallenge = challengesByGroup[groupID]
+        // A silent refresh can overlap a later opt-out on the main actor.
+        guard let latest = index(of: groupID), workspace.groups[latest].pending == nil,
+            workspace.groups[latest].eventRemovals?.isEmpty != false
+        else { return }
+        state = workspace.groups[latest]
         let isChallengeActive = state.sharing && state.challengeSharing == true
         if isChallengeActive, let currentChallenge {
             if !currentChallenge.participating {
@@ -1209,6 +1315,7 @@ final class FriendsStore: ObservableObject {
                 }
             }
         }
+        await loadEvents(groupID, token)
         let data = try await fetch(state.url, "v1/board", token: token, day: day)
         let members = try JSONDecoder().decode([FriendRow].self, from: data)
         if let latest = index(of: groupID) {
@@ -1281,6 +1388,9 @@ final class FriendsStore: ObservableObject {
         guard (200..<300).contains(response.statusCode) else {
             let message = (try? JSONDecoder().decode(ErrorReply.self, from: data))?.message
             if response.statusCode == 404 { throw FriendsError.notFound(message ?? "找不到该功能。") }
+            if path.hasPrefix(eventPath), [403, 409].contains(response.statusCode) {
+                throw FriendsError.finalRejection(message ?? "活动状态已变化。")
+            }
             throw FriendsError.rejected(message ?? "好友榜服务暂不可用。")
         }
         return data

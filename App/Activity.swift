@@ -205,7 +205,7 @@ struct DailyActivity: Codable, Equatable {
             shortcuts[id, default: 0] += count
         }
         if let obs = other.observedSeconds {
-            observedSeconds = (observedSeconds ?? 0) + obs
+            observedSeconds = max(observedSeconds ?? 0,obs)
         }
         if let sk = other.shortcutKeysObserved {
             shortcutKeysObserved = (shortcutKeysObserved ?? 0) + sk
@@ -214,7 +214,10 @@ struct DailyActivity: Codable, Equatable {
             var target = rhythm ?? [:]
             for (slot, bucket) in otherRhythm {
                 var existing = target[slot] ?? RhythmBucket()
+                // Counts add, but simultaneous activity occupies the same quarter hour.
+                let minutes = max(existing.activeMinutes, bucket.activeMinutes)
                 existing.merge(bucket)
+                existing.activeMinutes = min(15,minutes)
                 target[slot] = existing
             }
             rhythm = target
@@ -452,12 +455,18 @@ enum BackupImportMode {
 }
 
 enum BackupError: LocalizedError, Equatable {
+    case staleSnapshot
+    case writeFailed
     case invalidFormat
     case invalidDayKey(String)
     case invalidValues(String)
 
     var errorDescription: String? {
         switch self {
+        case .staleSnapshot:
+            return L10n.t("已有更新的设备快照，已保留现有数据。", "A newer snapshot is already available.")
+        case .writeFailed:
+            return L10n.t("数据尚未保存，应用会重试。", "Changes have not been saved. Retrying.")
         case .invalidFormat:
             return "备份文件格式无效，无法解析为本机汇总记录。"
         case .invalidDayKey(let day):
@@ -499,8 +508,9 @@ final class ActivityStore: ObservableObject {
     }
 
     private static let moveFlushInterval: TimeInterval = 0.25
-    private static let defaultFileURL = URL.applicationSupportDirectory.appending(path: "KeyMouseRank/activity.json")
+    private nonisolated static let defaultFileURL = URL.applicationSupportDirectory.appending(path: "KeyMouseRank/activity.json")
 
+    @Published private(set) var sessionHidden = false
     @Published private(set) var status = Status.paused
     @Published private(set) var today = RankDay.key()
     @Published private(set) var current = DailyActivity()
@@ -535,6 +545,8 @@ final class ActivityStore: ObservableObject {
     let health = HealthReminderController()
 
     private var data = ActivityFile()
+    @Published private(set) var historyRevision = 0
+    @Published private(set) var archiveWarning: String?
     private var archivedDays: [String: DailyActivity] = [:]
     private var dirty = false
     private var syncFolderDirty = false
@@ -686,9 +698,10 @@ final class ActivityStore: ObservableObject {
         let savedLabel = UserDefaults.standard.string(forKey: "deviceLabel")?.trimmingCharacters(in: .whitespacesAndNewlines)
         deviceLabel = (savedLabel?.isEmpty == false ? savedLabel : nil) ?? "我的 Mac"
         do {
-            data = try JSONDecoder().decode(ActivityFile.self, from: Data(contentsOf: fileURL))
+            let loaded = try JSONDecoder().decode(ActivityFile.self, from: Data(contentsOf: fileURL))
+            try HistorySafety.validate(loaded.days)
+            data = loaded
             loadYearlyArchivesIfPresent()
-            rollPastYearsToArchives(currentYearKey: String(RankDay.key().prefix(4)))
             backfillUnlockedShortcuts()
             if let modified = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                RhythmDay.minuteStamp(modified) == RhythmDay.minuteStamp(.now) {
@@ -721,80 +734,123 @@ final class ActivityStore: ObservableObject {
         }
     }
 
-    private func loadYearlyArchivesIfPresent() {
-        let baseDir = fileURL.deletingLastPathComponent()
-        if let topFiles = try? FileManager.default.contentsOfDirectory(
-            at: baseDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-        ) {
-            for url in topFiles where url.lastPathComponent.hasPrefix("archive-") && url.pathExtension == "json" {
-                guard let archive = try? JSONDecoder().decode([String: DailyActivity].self, from: Data(contentsOf: url))
-                else { continue }
-                for (day, record) in archive {
-                    mergeRecord(record, for: day, into: &archivedDays)
-                }
+    private var rollbackURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("restore.rollback") }
+
+    private func archiveFiles() throws -> [URL] {
+        let fm = FileManager.default
+        let dir = fileURL.deletingLastPathComponent()
+        guard fm.fileExists(atPath: dir.path) else { return [] }
+        var files = try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter {
+            $0.lastPathComponent.range(of: #"^archive-[0-9]{4}\.json(\.previous)?$"#, options: .regularExpression) != nil
+        }
+        if fm.fileExists(atPath: archiveDirectory.path) {
+            files += try fm.contentsOfDirectory(at: archiveDirectory, includingPropertiesForKeys: nil).filter {
+                $0.pathExtension == "json"
             }
         }
-        if let files = try? FileManager.default.contentsOfDirectory(
-            at: archiveDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-        ) {
-            for url in files where url.pathExtension == "json" {
-                guard let archive = try? JSONDecoder().decode([String: DailyActivity].self, from: Data(contentsOf: url))
-                else { continue }
-                for (day, record) in archive {
-                    mergeRecord(record, for: day, into: &archivedDays)
-                }
-            }
-        }
+        return files
     }
 
-    private func mergeRecord(_ incoming: DailyActivity, for day: String, into dict: inout [String: DailyActivity]) {
-        if let existing = dict[day] {
-            if incoming.presses > existing.presses ||
-                (incoming.presses == existing.presses && incoming.distance > existing.distance) {
-                dict[day] = incoming
+    private func loadYearlyArchivesIfPresent() {
+        do {
+            for url in try archiveFiles() where url.pathExtension == "json" {
+                do {
+                    let archive = try JSONDecoder().decode([String: DailyActivity].self, from: Data(contentsOf: url))
+                    let year = Int(url.deletingPathExtension().lastPathComponent.suffix(4))
+                    try HistorySafety.validate(archive, year: year)
+                    for (day, record) in archive {
+                        if let old = archivedDays[day] {
+                            if HistorySafety.contains(old, record) { continue }
+                            guard HistorySafety.contains(record, old) else { throw BackupError.invalidValues(day) }
+                        }
+                        archivedDays[day] = record
+                    }
+                } catch { archiveWarning = Self.archiveError }
             }
-        } else {
-            dict[day] = incoming
-        }
+        } catch { archiveWarning = Self.archiveError }
+    }
+
+    private static var archiveError: String {
+        L10n.t(
+            "归档不可读、写入失败或同日数据冲突。已保留原始记录，请检查后重试。",
+            "Archive unavailable or conflicting. Original records retained. Review and retry.")
     }
 
     private func rollPastYearsToArchives(currentYearKey: String) {
-        guard let currentYear = Int(currentYearKey) else { return }
-        var byYear: [Int: [String: DailyActivity]] = [:]
-        for (day, record) in data.days {
-            guard let year = Int(day.prefix(4)), year < currentYear else { continue }
-            byYear[year, default: [:]][day] = record
+        guard !cannotReadHistory, let year = Int(currentYearKey) else { return }
+        let pending = Dictionary(
+            grouping: data.days.keys.filter { $0.prefix(4) < currentYearKey }, by: { Int($0.prefix(4)) ?? year })
+        for (y, keys) in pending where y < year {
+            do {
+                let entries = data.days.filter { keys.contains($0.key) }
+                let url = annualArchiveURL(year: y)
+                let merged = try saveQueue.sync { try HistorySafety.archive(entries, year: y, at: url) }
+                var next = data
+                for (day, record) in entries where next.days[day] == record { next.days.removeValue(forKey: day) }
+                try saveQueue.sync {
+                    try Self.writeSnapshot(next, to: fileURL)
+                    let hot = try JSONDecoder().decode(ActivityFile.self, from: Data(contentsOf: fileURL))
+                    guard hot.days == next.days else { throw BackupError.invalidFormat }
+                }
+                archivedDays.merge(merged) { _, new in new }
+                data = next
+                syncFolderDirty = true
+            } catch { archiveWarning = Self.archiveError }
         }
-        guard !byYear.isEmpty else { return }
-        for (year, entries) in byYear {
-            let target = annualArchiveURL(year: year)
-            var merged = (try? JSONDecoder().decode([String: DailyActivity].self, from: Data(contentsOf: target))) ?? [:]
-            for (day, record) in entries {
-                mergeRecord(record, for: day, into: &merged)
-                mergeRecord(record, for: day, into: &archivedDays)
-                data.days.removeValue(forKey: day)
-            }
-            if let encoded = try? JSONEncoder().encode(merged) {
-                try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
-                                                        withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-                try? encoded.write(to: target, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-            }
-        }
-        dirty = true
     }
 
-    private func removeAllAnnualArchiveFiles() {
-        let baseDir = fileURL.deletingLastPathComponent()
-        if let topFiles = try? FileManager.default.contentsOfDirectory(
-            at: baseDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-        ) {
-            for url in topFiles where url.lastPathComponent.hasPrefix("archive-") && url.pathExtension == "json" {
-                try? FileManager.default.removeItem(at: url)
-            }
+    func retryArchive() {
+        archiveWarning = nil
+        loadYearlyArchivesIfPresent()
+        rollPastYearsToArchives(currentYearKey: String(today.prefix(4)))
+        publish(forceHistoryRebuild: true)
+        save(synchronous: true)
+    }
+
+    func checkHistory() throws -> Int {
+        guard !cannotReadHistory else { throw BackupError.invalidFormat }
+        try HistorySafety.validate(data.days)
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            let raw = try saveQueue.sync { try Data(contentsOf: fileURL) }
+            let hot = try JSONDecoder().decode(ActivityFile.self, from: raw)
+            try HistorySafety.validate(hot.days)
         }
-        try? FileManager.default.removeItem(at: archiveDirectory)
+        if hasRollback { _ = try Self.validateBackup(rollbackData()) }
+        let saved = try archiveFiles()
+        for file in saved where file.pathExtension == "json" {
+            let days = try JSONDecoder().decode([String: DailyActivity].self, from: Data(contentsOf: file))
+            try HistorySafety.validate(days, year: Int(file.deletingPathExtension().lastPathComponent.suffix(4)))
+        }
+        for (id, device) in data.externalDevices ?? [:] {
+            guard id == device.deviceId, id != deviceID else { throw BackupError.invalidFormat }
+            try HistorySafety.validate(device.days)
+        }
+        return Set(data.days.keys).intersection(archivedDays.keys).count
+    }
+
+    // Stage archives until the new hot file is durable. No group identity or scores are imported.
+    private func replaceHistory(_ replacement: ActivityFile, clear: Bool) throws {
+        let fm = FileManager.default
+        var files = try archiveFiles()
+        if clear && fm.fileExists(atPath: rollbackURL.path) { files.append(rollbackURL) }
+        try saveQueue.sync {
+            var staged: [(URL, URL)] = []
+            do {
+                for src in files {
+                    let dst = src.appendingPathExtension(UUID().uuidString + ".staged")
+                    try fm.moveItem(at: src, to: dst)
+                    staged.append((src, dst))
+                }
+                try Self.writeSnapshot(replacement, to: fileURL)
+            } catch {
+                for (src, dst) in staged.reversed() { try fm.moveItem(at: dst, to: src) }
+                throw error
+            }
+            for (_, dst) in staged { try? fm.removeItem(at: dst) }
+        }
+        data = replacement
+        archivedDays.removeAll()
+        archiveWarning = nil
     }
 
     func finishOnboarding() {
@@ -837,13 +893,17 @@ final class ActivityStore: ObservableObject {
     }
 
     func clearLocalHistory() {
+        var next = data
+        next.days.removeAll()
+        next.unlockedShortcuts = nil
+        do { try replaceHistory(next, clear: true) } catch { storageWarning = Self.archiveError; return }
+        if fileURL == Self.defaultFileURL {
+            PracticeBook.resetHistory(today: today)
+            UserDefaults.standard.removeObject(forKey: "firstWeek.seen.v1")
+            UserDefaults.standard.removeObject(forKey: "firstWeek.later.v1")
+        }
         pendingMove = nil
         pendingScroll = nil
-        data.days.removeAll()
-        archivedDays.removeAll()
-        data.unlockedShortcuts = nil
-        data.externalDevices = nil
-        removeAllAnnualArchiveFiles()
         activeRhythmMinutes.removeAll()
         resumedRhythmMinute = nil
         rhythmMinute = nil
@@ -934,7 +994,9 @@ final class ActivityStore: ObservableObject {
         }
     }
 
-    private func localPersonalDays() -> [String: DailyActivity] {
+    var localToday: DailyActivity { data.days[today] ?? DailyActivity() }
+
+    func localPersonalDays() -> [String: DailyActivity] {
         var combined = archivedDays
         for (day, record) in data.days {
             combined[day] = record
@@ -943,10 +1005,11 @@ final class ActivityStore: ObservableObject {
     }
 
     func exportBackupJSON() throws -> Data {
+        guard !cannotReadHistory else { throw BackupError.invalidFormat }
         flushPendingMove()
         let backup = LocalHistoryBackup(
             version: 2,
-            exportedAt: ISO8601DateFormatter().string(from: .now),
+            exportedAt: Date.now.ISO8601Format(.init(includingFractionalSeconds:true)),
             deviceId: deviceID,
             deviceLabel: deviceLabel,
             platform: "macos",
@@ -959,31 +1022,35 @@ final class ActivityStore: ObservableObject {
     }
 
     func inspectBackup(_ rawData: Data) -> LocalHistoryBackup? {
-        guard let backup = try? JSONDecoder().decode(LocalHistoryBackup.self, from: rawData),
-              backup.version == 1 || backup.version == 2 else { return nil }
-        return backup
+        try? Self.validateBackup(rawData)
     }
+
+    func restoreSummary(_ backup: LocalHistoryBackup, mode: BackupImportMode) -> RestoreSummary {
+        let existing =
+            mode == .externalDevice ? data.externalDevices?[backup.deviceId ?? ""]?.days ?? [:] : localPersonalDays()
+        var summary = RestoreSummary()
+        for (day, next) in backup.days {
+            guard let prev = existing[day] else { summary.added += 1; continue }
+            if next == prev || (mode == .merge && HistorySafety.contains(prev, next)) {
+                summary.skipped += 1
+            } else if mode != .merge || HistorySafety.contains(next, prev) {
+                summary.replaced += 1
+            } else {
+                summary.conflicts += 1
+            }
+        }
+        return summary
+    }
+
+    func rollbackData() throws -> Data { try Data(contentsOf: rollbackURL) }
+    var hasRollback: Bool { FileManager.default.fileExists(atPath: rollbackURL.path) }
 
     private static func validateBackup(_ rawData: Data) throws -> LocalHistoryBackup {
         guard let backup = try? JSONDecoder().decode(LocalHistoryBackup.self, from: rawData),
               backup.version == 1 || backup.version == 2 else {
             throw BackupError.invalidFormat
         }
-        for (day, record) in backup.days {
-            guard isValidDayKey(day) else { throw BackupError.invalidDayKey(day) }
-            guard record.presses >= 0,
-                  record.distance.isFinite, record.distance >= 0,
-                  (record.observedSeconds ?? 0).isFinite, (record.observedSeconds ?? 0) >= 0,
-                  (record.mouseClicks?.left ?? 0) >= 0, (record.mouseClicks?.right ?? 0) >= 0,
-                  (record.mouseClicks?.middleCount ?? 0) >= 0,
-                  (record.scroll?.verticalPoints ?? 0).isFinite, (record.scroll?.verticalPoints ?? 0) >= 0,
-                  (record.scroll?.horizontalPoints ?? 0).isFinite, (record.scroll?.horizontalPoints ?? 0) >= 0,
-                  (record.scroll?.notches ?? 0) >= 0,
-                  record.keys.values.allSatisfy({ $0 >= 0 }),
-                  record.shortcuts.values.allSatisfy({ $0 >= 0 }) else {
-                throw BackupError.invalidValues(day)
-            }
-        }
+        try HistorySafety.validate(backup.days)
         if let unlocked = backup.unlockedShortcuts {
             for (_, unlockDay) in unlocked {
                 guard isValidDayKey(unlockDay) else { throw BackupError.invalidDayKey(unlockDay) }
@@ -998,29 +1065,29 @@ final class ActivityStore: ObservableObject {
 
         flushPendingMove()
         let currentYearKey = String(RankDay.key().prefix(4))
+        var imported = backup.days.count
         switch mode {
         case .replace:
-            pendingMove = nil
-            pendingScroll = nil
-            archivedDays.removeAll()
-            removeAllAnnualArchiveFiles()
-            data.days = backup.days
-            data.unlockedShortcuts = backup.unlockedShortcuts
+            guard !cannotReadHistory, archiveWarning == nil else { throw BackupError.invalidFormat }
+            let rollback = try exportBackupJSON()
+            try saveQueue.sync {
+                try HistorySafety.write(rollback, to: rollbackURL) { _ = try Self.validateBackup($0) }
+            }
+            var next = data
+            next.days = backup.days
+            next.unlockedShortcuts = backup.unlockedShortcuts
+            try replaceHistory(next, clear: false)
             rollPastYearsToArchives(currentYearKey: currentYearKey)
             syncFolderDirty = true
         case .merge:
+            guard !cannotReadHistory else { throw BackupError.invalidFormat }
+            let existing = localPersonalDays()
             for (day, incoming) in backup.days {
-                if Int(day.prefix(4)) ?? 9999 < Int(currentYearKey) ?? 0 {
-                    mergeRecord(incoming, for: day, into: &archivedDays)
+                if let old = existing[day], incoming == old || !HistorySafety.contains(incoming, old) {
+                    imported -= 1
+                    continue
                 }
-                if let existing = data.days[day] {
-                    if incoming.presses > existing.presses ||
-                        (incoming.presses == existing.presses && incoming.distance > existing.distance) {
-                        data.days[day] = incoming
-                    }
-                } else {
-                    data.days[day] = incoming
-                }
+                data.days[day] = incoming
             }
             rollPastYearsToArchives(currentYearKey: currentYearKey)
             if let unlocked = backup.unlockedShortcuts {
@@ -1035,12 +1102,21 @@ final class ActivityStore: ObservableObject {
             }
             syncFolderDirty = true
         case .externalDevice:
+            guard !cannotReadHistory, backup.deviceId?.trimmingCharacters(in: .whitespacesAndNewlines) != deviceID
+            else { throw BackupError.invalidFormat }
             let extID: String
             if let incomingID = backup.deviceId?.trimmingCharacters(in: .whitespacesAndNewlines),
                !incomingID.isEmpty, incomingID != deviceID {
                 extID = incomingID
             } else {
                 extID = "ext-\(UUID().uuidString)"
+            }
+            if let previous = data.externalDevices?[extID],
+                let previousTime = HistorySafety.timestamp(previous.importedAt)
+            {
+                guard let stamp = HistorySafety.timestamp(backup.exportedAt), stamp >= previousTime else {
+                    throw BackupError.staleSnapshot
+                }
             }
             let fallbackLabel: String
             switch backup.platform {
@@ -1055,7 +1131,7 @@ final class ActivityStore: ObservableObject {
                 deviceId: extID,
                 label: resolvedLabel,
                 platform: backup.platform,
-                importedAt: ISO8601DateFormatter().string(from: .now),
+                importedAt: backup.exportedAt,
                 days: backup.days
             )
             if data.externalDevices == nil { data.externalDevices = [:] }
@@ -1070,7 +1146,8 @@ final class ActivityStore: ObservableObject {
         publish(forceHistoryRebuild: true)
         save(synchronous: true)
         syncWidgetSnapshot(force: true)
-        return backup.days.count
+        guard storageWarning == nil else { throw BackupError.writeFailed }
+        return imported
     }
 
     // MARK: - M2 Multi-Device Sync Folder
@@ -1091,6 +1168,7 @@ final class ActivityStore: ObservableObject {
             }
         }
         syncFolderBookmarkActive = url.startAccessingSecurityScopedResource()
+        if syncFolderURL != url { lastSyncAt = nil }
         syncFolderURL = url
         syncFolderPath = url.path
         syncFolderDirty = true
@@ -1105,10 +1183,12 @@ final class ActivityStore: ObservableObject {
             prev.stopAccessingSecurityScopedResource()
             syncFolderBookmarkActive = false
         }
-        UserDefaults.standard.removeObject(forKey: Self.syncFolderBookmarkKey)
+        if fileURL == Self.defaultFileURL { UserDefaults.standard.removeObject(forKey: Self.syncFolderBookmarkKey) }
         syncFolderURL = nil
         syncFolderPath = nil
         syncFolderNotice = nil
+        lastSyncAt = nil
+        syncFolderDirty = false
     }
 
     private func restoreSyncFolderBookmarkIfPresent() {
@@ -1161,26 +1241,29 @@ final class ActivityStore: ObservableObject {
     }
 
     func syncFolderIfNeeded(force: Bool = false) {
-        guard let dir = syncFolderURL else { return }
+        guard let dir = syncFolderURL, !cannotReadHistory else { return }
+        var folder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &folder), folder.boolValue else {
+            syncFolderNotice = L10n.t("同步目录不可用，已保留快照。", "Folder unavailable. Snapshots kept.")
+            syncFolderDirty = true
+            return
+        }
         let now = Date.now
         if force || (syncFolderDirty && now.timeIntervalSince(lastSyncWriteAt) >= 60) {
-            if let payload = try? exportBackupJSON() {
+            do {
+                guard archiveWarning == nil else { throw BackupError.invalidFormat }
+                let payload = try exportBackupJSON()
                 let target = dir.appending(path: "device-\(deviceID).json")
-                saveQueue.sync {
-                    do {
-                        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                        try payload.write(to: target, options: .atomic)
-                        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-                    } catch {
-                        Task { @MainActor [weak self] in
-                            self?.syncFolderNotice = L10n.t("同步目录写入失败，请检查权限。",
-                                                            "Failed to write sync folder; check permissions.")
-                        }
-                    }
-                }
+                try saveQueue.sync { try HistorySafety.write(payload, to: target,createDirectory:false) }
                 lastSyncWriteAt = now
                 syncFolderDirty = false
                 lastSyncAt = now
+                syncFolderNotice = nil
+            } catch {
+                syncFolderDirty = true
+                syncFolderNotice =
+                    archiveWarning
+                    ?? L10n.t("目录写入失败，保留上次成功时间，将重试。", "Folder write failed. Last success retained. Will retry.")
             }
         }
         if force || now.timeIntervalSince(lastSyncScanAt) >= 120 {
@@ -1190,43 +1273,59 @@ final class ActivityStore: ObservableObject {
     }
 
     private func scanSyncFolderPeers(from dir: URL) {
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-        ) else { return }
-        let ownFileName = "device-\(deviceID).json"
+        guard
+            let files = try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        else {
+            syncFolderNotice = L10n.t("同步目录不可用，已保留快照。", "Folder unavailable. Snapshots kept.")
+            return
+        }
+        var candidates: [String: (Date, ExternalDeviceSnapshot)] = [:]
+        var conflicts = Set<String>()
+        var invalid = false
+        for url in files where url.lastPathComponent.hasPrefix("device-") && url.pathExtension == "json" {
+            guard let raw = try? Data(contentsOf: url), let b = try? Self.validateBackup(raw), b.version == 2,
+                let id = b.deviceId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+                let stamp = HistorySafety.timestamp(b.exportedAt)
+            else { invalid = true; continue }
+            guard id != deviceID else { continue }
+            let peer = ExternalDeviceSnapshot(
+                deviceId: id, label: b.deviceLabel?.nilIfEmpty ?? b.platform ?? L10n.t("其他设备", "Other device"),
+                platform: b.platform, importedAt: b.exportedAt, days: b.days)
+            if let (date, other) = candidates[id] {
+                if stamp < date { continue }
+                if stamp == date {
+                    if other.days != peer.days || other.platform != peer.platform || other.label != peer.label {
+                        conflicts.insert(id)
+                    }
+                    continue
+                }
+            }
+            candidates[id] = (stamp, peer)
+            conflicts.remove(id)
+        }
         var changed = false
-        for url in files where url.lastPathComponent.hasPrefix("device-") && url.pathExtension == "json" && url.lastPathComponent != ownFileName {
-            guard let raw = try? Data(contentsOf: url),
-                  let backup = try? Self.validateBackup(raw) else { continue }
-            let extID = backup.deviceId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                ?? url.deletingPathExtension().lastPathComponent
-            if extID == deviceID { continue }
-            let fallbackLabel: String
-            switch backup.platform {
-            case "windows": fallbackLabel = L10n.t("同步的 Windows", "Synced Windows")
-            case "macos": fallbackLabel = L10n.t("同步的 Mac", "Synced Mac")
-            default: fallbackLabel = L10n.t("其他设备", "Other Device")
+        for (id, (stamp, peer)) in candidates where !conflicts.contains(id) {
+            if let old = data.externalDevices?[id], let prev = HistorySafety.timestamp(old.importedAt), stamp <= prev {
+                if stamp == prev && (old.days != peer.days || old.platform != peer.platform || old.label != peer.label) {
+                    conflicts.insert(id)
+                }
+                continue
             }
-            let resolvedLabel = backup.deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? fallbackLabel
-            let snapshot = ExternalDeviceSnapshot(
-                deviceId: extID,
-                label: resolvedLabel,
-                platform: backup.platform,
-                importedAt: backup.exportedAt,
-                days: backup.days
-            )
-            if data.externalDevices?[extID] != snapshot {
-                if data.externalDevices == nil { data.externalDevices = [:] }
-                data.externalDevices?[extID] = snapshot
-                changed = true
-            }
+            if data.externalDevices == nil { data.externalDevices = [:] }
+            data.externalDevices?[id] = peer
+            changed = true
+        }
+        if !conflicts.isEmpty || invalid {
+            syncFolderNotice = L10n.t(
+                "跳过无效或同一时间内容冲突的快照，请核对后手动选择备份。",
+                "Invalid or conflicting snapshots skipped. Review and select a backup manually.")
         }
         if changed {
             dirty = true
             publish(forceHistoryRebuild: true)
-            save(synchronous: true)
+            save()
         }
-        lastSyncAt = .now
     }
 
     @discardableResult
@@ -1265,16 +1364,19 @@ final class ActivityStore: ObservableObject {
     }
 
     private nonisolated static func writeSnapshot(_ snapshot: ActivityFile, to targetURL: URL) throws {
-        try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(snapshot).write(to: targetURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetURL.path)
+        try HistorySafety.write(JSONEncoder().encode(snapshot), to: targetURL)
     }
 
     func save(synchronous: Bool = false) {
         flushPendingMove()
-        guard dirty, !cannotReadHistory else { return }
+        guard !cannotReadHistory else { return }
+        guard dirty else {
+            if synchronous {
+                saveQueue.sync {}
+                if syncFolderDirty { syncFolderIfNeeded(force: true) }
+            }
+            return
+        }
         let snapshot = data
         let targetURL = fileURL
         dirty = false
@@ -1293,7 +1395,7 @@ final class ActivityStore: ObservableObject {
             } else if storageWarning != nil {
                 storageWarning = nil
             }
-            if syncFolderDirty { syncFolderIfNeeded(force: true) }
+            if !failed && syncFolderDirty { syncFolderIfNeeded(force: true) }
             return
         }
         saveQueue.async { [weak self] in
@@ -1663,6 +1765,7 @@ final class ActivityStore: ObservableObject {
             rollPastYearsToArchives(currentYearKey: String(day.prefix(4)))
         }
         if dayChanged || forceHistoryRebuild {
+            historyRevision &+= 1
             let combined = mergedDays()
             tagHistory = combined.compactMap { date, activity in
                 date < day ? TagDay(date: date, activity: activity) : nil
@@ -1707,6 +1810,8 @@ final class ActivityStore: ObservableObject {
     }
 
     private func tick() {
+        let hidden = isSuspended || sessionInactive || screenLocked
+        if sessionHidden != hidden { sessionHidden = hidden }
         flushPendingMove()
         updateObservedTime()
         let allowed = CGPreflightListenEventAccess()

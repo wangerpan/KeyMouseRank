@@ -39,7 +39,17 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         None::<&str>,
     )?;
-    Menu::with_items(app, &[&show_item, &toggle_item, &quit_item])
+    let item = |id: &str, zh: &str, en: &str| {
+        MenuItem::with_id(app, id, if is_en { en } else { zh }, true, None::<&str>)
+    };
+    let show = item("float-show", "显示悬浮窗", "Show floating window")?;
+    let hide = item("float-hide", "关闭悬浮窗", "Hide floating window")?;
+    let pass = item("float-pass", "取消穿透", "Restore clicks")?;
+    let reset = item("float-reset", "重置悬浮窗位置", "Reset floating position")?;
+    Menu::with_items(
+        app,
+        &[&show_item, &toggle_item, &show, &hide, &pass, &reset, &quit_item],
+    )
 }
 
 pub fn rebuild_tray_menu(app: &AppHandle, lang: &str) {
@@ -74,11 +84,15 @@ pub fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
                     eng.set_collect_activity(next);
                 };
             }
+            id if id.starts_with("float-") => {
+                let _ = crate::floating::floating_options(app.clone(), id[6..].into(), None);
+            }
             "quit" => {
                 let state = app.state::<AppState>();
                 if let Ok(mut eng) = state.engine.lock() {
                     eng.flush_pending();
                     eng.save();
+                    eng.sync_if_needed(false);
                 };
                 app.exit(0);
             }

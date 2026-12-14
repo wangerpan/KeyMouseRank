@@ -1,3 +1,4 @@
+import { CustomEvents } from "./CustomEvents";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isLoopbackUrl, isOfficialUrl, OFFICIAL_FRIENDS_ENDPOINT, serviceOriginLabel } from "../api";
 import { displayKeyName, MEMBER_STATUS_OPTIONS, statusOptionLabel, t, type ResolvedLang } from "../i18n";
@@ -1040,6 +1041,27 @@ export function FriendsView({
         )
       )}
 
+      {!activeChallenge && activeSession.challengeSharing && activeSession.sharing && (
+        <button
+          className="btn"
+          disabled={busy || activeSession.pending != null}
+          onClick={() =>
+            runAction(async () => onFriendsChange(await api.friendsSetChallengeSharing(membership.id, false)))
+          }
+        >
+          {lang === "en" ? "Stop challenge sharing" : "停止挑战共享"}
+        </button>
+      )}
+      <CustomEvents
+        key={membership.id}
+        group={activeSession}
+        en={lang === "en"}
+        offline={isOffline}
+        busy={busy}
+        send={(action, id, body) =>
+          runAction(async () => onFriendsChange(await api.friendsEvent(membership.id, action, id, body)))
+        }
+      />
       {(activeSession.pending != null || isOffline || !activeSession.sharing || friends.notice || errMsg) && (
         <div
           className="card"
@@ -1301,7 +1323,7 @@ export function FriendsView({
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <strong style={{ fontSize: 16 }}>参加小组挑战？</strong>
             <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
-              开启后，组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、有效按键总数及备选常用键（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。
+              开启后，组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、滚轮米数与格数、有效按键总数及备选常用键和次数（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button className="btn" onClick={() => setModal(null)}>

@@ -181,7 +181,7 @@ struct FriendsView: View {
             Button("取消", role: .cancel) {}
             Button("同意并参加") { Task { await friends.changeChallengeSharing(true) } }
         } message: {
-            Text("开启后，组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、有效按键总数及备选常用键（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。")
+            Text("开启后，组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、滚轮米数与格数、有效按键总数及备选常用键和次数（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。")
         }
     }
 
@@ -631,6 +631,12 @@ struct FriendsView: View {
                 Text("更新好友榜服务后可查看小组挑战。").font(.caption).foregroundStyle(.secondary)
             }
 
+            if friends.challenge == nil && friends.challengeSharing {
+                Button(L10n.t("停止挑战共享", "Stop challenge sharing")) {
+                    Task { await friends.changeChallengeSharing(false) }
+                }.disabled(friends.busy || friends.pending != nil)
+            }
+            CustomEventView(friends: friends).id(membership.id)
             if friends.sharing && friends.pending == nil {
                 manualStatusBar
             }

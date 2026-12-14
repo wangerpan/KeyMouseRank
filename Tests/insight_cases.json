@@ -1,0 +1,72 @@
+[
+  {
+    "label": "insufficient",
+    "days": 4,
+    "presses": 8200,
+    "meters": 90,
+    "night": 3280,
+    "kind": "forming",
+    "k": null,
+    "p": null
+  },
+  {
+    "label": "example",
+    "days": 5,
+    "presses": 8200,
+    "meters": 90,
+    "night": 3280,
+    "kind": "night",
+    "k": 82,
+    "p": 60
+  },
+  {
+    "label": "belowNight",
+    "days": 5,
+    "presses": 10000,
+    "meters": 90,
+    "night": 3499,
+    "kind": "rhythm",
+    "k": 100,
+    "p": 60
+  },
+  {
+    "label": "nightBoundary",
+    "days": 5,
+    "presses": 10000,
+    "meters": 90,
+    "night": 3500,
+    "kind": "night",
+    "k": 100,
+    "p": 60
+  },
+  {
+    "label": "belowKeyboard",
+    "days": 5,
+    "presses": 1900,
+    "meters": 15,
+    "night": 950,
+    "kind": "rhythm",
+    "k": 19,
+    "p": 10
+  },
+  {
+    "label": "keyboardBoundary",
+    "days": 5,
+    "presses": 2000,
+    "meters": 30,
+    "night": 700,
+    "kind": "night",
+    "k": 20,
+    "p": 20
+  },
+  {
+    "label": "navigator",
+    "days": 5,
+    "presses": 4500,
+    "meters": 90,
+    "night": 2000,
+    "kind": "navigator",
+    "k": 45,
+    "p": 60
+  }
+]

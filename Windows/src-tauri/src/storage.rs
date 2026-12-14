@@ -1,3 +1,4 @@
+use crate::history_safety as safety;
 use chrono::{DateTime, FixedOffset, Utc};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -51,6 +52,7 @@ pub struct ActivityEngine {
     pub status: TrackingStatus,
     pub is_suspended: bool,
     pub session_locked: bool,
+    pub session_disconnected: bool,
     pub input_unavailable: bool,
     pub input_error: Option<String>,
     pub storage_warning: Option<String>,
@@ -58,6 +60,12 @@ pub struct ActivityEngine {
     pub estimated_meters_per_point: f64,
     pub active_shared_member_ids: HashSet<String>,
     pub active_challenge_member_ids: HashSet<String>,
+    unreadable: bool,
+    archive_warning: Option<String>,
+    pub sync_dirty: bool,
+    pub last_sync_at: Option<String>,
+    pub sync_warning: Option<String>,
+    pub history_revision: u64,
     dirty: bool,
     ui_dirty: bool,
     last_point: Option<(f64, f64)>,
@@ -90,20 +98,25 @@ impl ActivityEngine {
 
         let mut data = match fs::read(&activity_path) {
             Ok(bytes) => match serde_json::from_slice::<ActivityFile>(&bytes) {
-                Ok(parsed) => parsed,
-                Err(_) => {
+                Ok(parsed) if safety::validate(&parsed.days, None).is_ok() => parsed,
+                _ => {
                     storage_warning = Some("历史记录无法读取，清除本机历史后可重新保存。".to_string());
                     ActivityFile::default()
                 }
             },
-            Err(_) => ActivityFile::default(),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    storage_warning = Some("无法读取本机记录，已暂停覆盖。".into());
+                }
+                ActivityFile::default()
+            }
         };
-
-        let mut archived_days = Self::load_annual_archives(data_dir);
-        let mut rolled_dirty = false;
-        let current_year = today_key().get(..4).and_then(|s| s.parse::<i32>().ok()).unwrap_or(2026);
-        if Self::roll_past_years_to_archives(data_dir, &mut data.days, &mut archived_days, current_year) {
-            rolled_dirty = true;
+        let (mut archived_days, failed) = safety::load(data_dir);
+        let mut archive_warning = failed.then(|| safety::ARCHIVE_ERROR.to_string());
+        if storage_warning.is_none() {
+            if let Err(e) = safety::roll(data_dir, &mut data, &mut archived_days, &today_key()[..4]) {
+                archive_warning = Some(e);
+            }
         }
         Self::backfill_unlocked_shortcuts(&mut data, &archived_days);
 
@@ -113,7 +126,7 @@ impl ActivityEngine {
             TrackingStatus::Active
         };
 
-        let mut engine = Self {
+        let engine = Self {
             data_dir: data_dir.to_path_buf(),
             activity_path,
             settings_path,
@@ -123,14 +136,21 @@ impl ActivityEngine {
             status,
             is_suspended: false,
             session_locked: false,
+            session_disconnected: false,
             input_unavailable: false,
             input_error: None,
+            unreadable: storage_warning.is_some(),
+            archive_warning,
+            sync_dirty: true,
+            last_sync_at: None,
+            sync_warning: None,
+            history_revision: 0,
             storage_warning,
             displays: Vec::new(),
             estimated_meters_per_point: REFERENCE_METERS_PER_POINT,
             active_shared_member_ids: HashSet::new(),
             active_challenge_member_ids: HashSet::new(),
-            dirty: rolled_dirty,
+            dirty: false,
             ui_dirty: false,
             last_point: None,
             last_point_day: None,
@@ -145,100 +165,28 @@ impl ActivityEngine {
             sedentary_banner_active: false,
         };
         engine.save_settings();
-        if rolled_dirty {
-            engine.save();
-        }
         engine
     }
 
-    fn load_annual_archives(data_dir: &Path) -> BTreeMap<String, DailyActivity> {
-        let mut out = BTreeMap::new();
-        let Ok(entries) = fs::read_dir(data_dir) else {
-            return out;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if name.starts_with("archive-") && name.ends_with(".json") {
-                if let Ok(bytes) = fs::read(&path) {
-                    if let Ok(map) = serde_json::from_slice::<BTreeMap<String, DailyActivity>>(&bytes) {
-                        for (day, rec) in map {
-                            Self::merge_max_record(&mut out, &day, rec);
-                        }
-                    }
-                }
-            }
+    pub fn retry_archive(&mut self) -> Result<(), String> {
+        if self.unreadable {
+            return Err(safety::ARCHIVE_ERROR.into());
         }
-        out
-    }
-
-    fn merge_max_record(map: &mut BTreeMap<String, DailyActivity>, day: &str, incoming: DailyActivity) {
-        match map.get(day) {
-            Some(existing)
-                if incoming.presses < existing.presses
-                    || (incoming.presses == existing.presses && incoming.distance <= existing.distance) => {}
-            _ => {
-                map.insert(day.to_string(), incoming);
-            }
+        self.flush_pending();
+        let (archives, failed) = safety::load(&self.data_dir);
+        if failed {
+            return Err(safety::ARCHIVE_ERROR.into());
         }
-    }
-
-    fn roll_past_years_to_archives(
-        data_dir: &Path,
-        hot_days: &mut BTreeMap<String, DailyActivity>,
-        archived_days: &mut BTreeMap<String, DailyActivity>,
-        current_year: i32,
-    ) -> bool {
-        let mut by_year: BTreeMap<i32, BTreeMap<String, DailyActivity>> = BTreeMap::new();
-        let past_keys: Vec<String> = hot_days
-            .keys()
-            .filter(|k| k.get(..4).and_then(|y| y.parse::<i32>().ok()).map(|y| y < current_year).unwrap_or(false))
-            .cloned()
-            .collect();
-        if past_keys.is_empty() {
-            return false;
-        }
-        for key in past_keys {
-            if let Some(rec) = hot_days.remove(&key) {
-                if let Ok(year) = key[..4].parse::<i32>() {
-                    by_year.entry(year).or_default().insert(key, rec);
-                }
-            }
-        }
-        let _ = fs::create_dir_all(data_dir);
-        for (year, entries) in by_year {
-            let archive_path = data_dir.join(format!("archive-{year}.json"));
-            let mut merged: BTreeMap<String, DailyActivity> = fs::read(&archive_path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
-            for (day, rec) in entries {
-                Self::merge_max_record(&mut merged, &day, rec.clone());
-                Self::merge_max_record(archived_days, &day, rec);
-            }
-            if let Ok(bytes) = serde_json::to_vec(&merged) {
-                let tmp = data_dir.join(format!("archive-{year}.json.tmp"));
-                if fs::write(&tmp, &bytes).is_ok() {
-                    let _ = fs::rename(&tmp, &archive_path);
-                }
-            }
-        }
-        true
-    }
-
-    fn remove_all_archive_files(&self) {
-        if let Ok(entries) = fs::read_dir(&self.data_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.starts_with("archive-") && name.ends_with(".json") {
-                        let _ = fs::remove_file(path);
-                    }
-                }
-            }
-        }
+        self.archived_days = archives;
+        let result = safety::roll(
+            &self.data_dir,
+            &mut self.data,
+            &mut self.archived_days,
+            &today_key()[..4],
+        );
+        self.archive_warning = result.clone().err();
+        self.history_revision += 1;
+        result
     }
 
     pub fn set_displays(&mut self, displays: Vec<DisplaySpec>) {
@@ -278,6 +226,15 @@ impl ActivityEngine {
         }
     }
 
+    pub fn set_session_disconnected(&mut self, disconnected: bool) {
+        self.session_disconnected = disconnected;
+        self.refresh_status();
+        if disconnected {
+            self.flush_pending();
+            self.save();
+        }
+    }
+
     pub fn set_input_unavailable(&mut self, unavailable: bool) {
         self.input_unavailable = unavailable;
         self.refresh_status();
@@ -295,7 +252,7 @@ impl ActivityEngine {
     }
 
     pub fn refresh_status(&mut self) {
-        let next = if !self.settings.collect_activity || self.is_suspended || self.session_locked {
+        let next = if !self.settings.collect_activity || self.is_suspended || self.session_locked || self.session_disconnected {
             TrackingStatus::Paused
         } else if self.input_unavailable {
             TrackingStatus::Unavailable
@@ -439,6 +396,7 @@ impl ActivityEngine {
         }
 
         self.record_rhythm(now, &day, 1, 0.0, None);
+        self.sync_dirty = true;
         self.dirty = true;
         self.ui_dirty = true;
     }
@@ -529,6 +487,7 @@ impl ActivityEngine {
         }
 
         self.record_rhythm(now, &day, 0, 0.0, Some(button));
+        self.sync_dirty = true;
         self.dirty = true;
         self.ui_dirty = true;
     }
@@ -578,6 +537,20 @@ impl ActivityEngine {
     pub fn tick_at(&mut self, now: DateTime<FixedOffset>) {
         self.flush_pending();
         if let Some(prev) = self.observed_at {
+            if beijing_day_key(now) != beijing_day_key(prev) {
+                self.history_revision += 1;
+                self.ui_dirty = true;
+                if !self.unreadable {
+                    if let Err(e) = safety::roll(
+                        &self.data_dir,
+                        &mut self.data,
+                        &mut self.archived_days,
+                        &beijing_day_key(now)[..4],
+                    ) {
+                        self.archive_warning = Some(e);
+                    }
+                }
+            }
             if self.status == TrackingStatus::Active {
                 let elapsed = (now.timestamp_millis() - prev.timestamp_millis()) as f64 / 1000.0;
                 if elapsed > 0.0 && elapsed <= 10.0 {
@@ -646,6 +619,7 @@ impl ActivityEngine {
         }
 
         self.record_rhythm(mv.last_at, &mv.day, 0, mv.rhythm_meters, None);
+        self.sync_dirty = true;
         self.dirty = true;
         self.ui_dirty = true;
     }
@@ -680,6 +654,7 @@ impl ActivityEngine {
             }
         }
         self.record_rhythm(sc.last_at, &sc.day, 0, 0.0, None);
+        self.sync_dirty = true;
         self.dirty = true;
         self.ui_dirty = true;
     }
@@ -806,14 +781,19 @@ impl ActivityEngine {
             .collect()
     }
 
-    pub fn clear_local_history(&mut self) {
+    pub fn clear_local_history(&mut self) -> Result<(), String> {
+        let mut next = self.data.clone();
+        next.days.clear();
+        next.unlocked_shortcuts = None;
+        safety::replace(&self.data_dir, &next, true)?;
+        self.data = next;
         self.pending_move = None;
         self.pending_scroll = None;
-        self.data.days.clear();
         self.archived_days.clear();
-        self.remove_all_archive_files();
-        self.data.unlocked_shortcuts = None;
-        self.data.external_devices = None;
+        self.archive_warning = None;
+        self.unreadable = false;
+        self.sync_dirty = true;
+        self.history_revision += 1;
         self.rhythm_day = None;
         self.active_rhythm_minutes.clear();
         self.observed_at = None;
@@ -821,6 +801,7 @@ impl ActivityEngine {
         self.reset_input_state();
         self.dirty = true;
         self.save();
+        Ok(())
     }
 
     pub fn local_personal_days(&self) -> BTreeMap<String, DailyActivity> {
@@ -847,6 +828,7 @@ impl ActivityEngine {
     }
 
     pub fn export_backup_json(&mut self) -> Result<String, String> {
+        if self.unreadable {return Err(safety::ARCHIVE_ERROR.into())}
         self.flush_pending();
         let backup = LocalHistoryBackup {
             version: 2,
@@ -860,29 +842,13 @@ impl ActivityEngine {
         serde_json::to_string_pretty(&backup).map_err(|e| format!("序列化失败: {e}"))
     }
 
-    fn validate_backup(raw_json: &str) -> Result<LocalHistoryBackup, String> {
+    pub fn validate_backup(raw_json: &str) -> Result<LocalHistoryBackup, String> {
         let backup: LocalHistoryBackup = serde_json::from_str(raw_json)
             .map_err(|_| "备份文件格式无效，无法解析为键鼠汇总记录。".to_string())?;
         if backup.version != 1 && backup.version != 2 {
             return Err("不支持的备份文件版本。".to_string());
         }
-        for (day, record) in &backup.days {
-            if !is_valid_day_key(day) {
-                return Err(format!("备份中包含无效日期键「{day}」，已取消导入。"));
-            }
-            if !record.distance.is_finite() || record.distance < 0.0 {
-                return Err(format!("备份中「{day}」的光标距离异常，已取消导入。"));
-            }
-            if let Some(sc) = &record.scroll {
-                if !sc.vertical_points.is_finite()
-                    || sc.vertical_points < 0.0
-                    || !sc.horizontal_points.is_finite()
-                    || sc.horizontal_points < 0.0
-                {
-                    return Err(format!("备份中「{day}」的滚轮数值异常，已取消导入。"));
-                }
-            }
-        }
+        safety::validate(&backup.days,None)?;
         if let Some(unlocked) = &backup.unlocked_shortcuts {
             for unlock_day in unlocked.values() {
                 if !is_valid_day_key(unlock_day) {
@@ -893,6 +859,73 @@ impl ActivityEngine {
         Ok(backup)
     }
 
+    pub fn rollback_json(&self) -> Result<String, String> {
+        fs::read_to_string(self.data_dir.join("restore.rollback")).map_err(|_| "无法打开回滚副本。".into())
+    }
+
+    pub fn health_check(&self) -> Result<usize, String> {
+        if self.unreadable || safety::load(&self.data_dir).1 {
+            return Err(safety::ARCHIVE_ERROR.into());
+        }
+        safety::validate(&self.data.days, None)?;
+        if self.activity_path.exists() {
+            let raw = fs::read(&self.activity_path).map_err(|_| safety::ARCHIVE_ERROR)?;
+            let hot: ActivityFile = serde_json::from_slice(&raw).map_err(|_| safety::ARCHIVE_ERROR)?;
+            safety::validate(&hot.days, None)?;
+        }
+        if self.data_dir.join("restore.rollback").is_file() {
+            Self::validate_backup(&self.rollback_json()?)?;
+        }
+        for (id, peer) in self.data.external_devices.iter().flatten() {
+            if id != &peer.device_id || id == &self.settings.device_id {
+                return Err("重复或无效设备。".into());
+            }
+            safety::validate(&peer.days, None)?;
+        }
+        Ok(self
+            .data
+            .days
+            .keys()
+            .filter(|day| self.archived_days.contains_key(*day))
+            .count())
+    }
+
+    pub fn preview_restore(&self, raw: &str, mode: BackupImportMode) -> Result<serde_json::Value, String> {
+        let backup = Self::validate_backup(raw)?;
+        let mut counts = [0usize; 4];
+        let existing = if mode == BackupImportMode::ExternalDevice {
+            let id = backup.device_id.as_deref().unwrap_or_default().trim();
+            if id == self.settings.device_id {
+                return Err("不能重复合账本机。".into());
+            }
+            self.data
+                .external_devices
+                .as_ref()
+                .and_then(|m| m.get(id))
+                .map(|s| s.days.clone())
+                .unwrap_or_default()
+        } else {
+            self.local_personal_days()
+        };
+        for (day, row) in &backup.days {
+            let i = match existing.get(day) {
+                None => 0,
+                Some(prev)
+                    if prev == row || (mode == BackupImportMode::Merge && safety::contains(prev, row)) =>
+                {
+                    3
+                }
+                Some(prev) if mode != BackupImportMode::Merge || safety::contains(row, prev) => 1,
+                _ => 2,
+            };
+            counts[i] += 1;
+        }
+        Ok(
+            serde_json::json!({"source":backup.device_label,"version":backup.version,"first":backup.days.keys().next(),
+                              "last":backup.days.keys().next_back(),"counts":counts}),
+        )
+    }
+
     pub fn import_backup_json(
         &mut self,
         raw_json: &str,
@@ -900,31 +933,36 @@ impl ActivityEngine {
         custom_label: Option<String>,
     ) -> Result<usize, String> {
         let backup = Self::validate_backup(raw_json)?;
-        let current_year = today_key().get(..4).and_then(|s| s.parse::<i32>().ok()).unwrap_or(2026);
-
+        if self.unreadable {return Err(safety::ARCHIVE_ERROR.into())}
         self.flush_pending();
+        let mut imported = backup.days.len();
         match mode {
             BackupImportMode::Replace => {
-                self.pending_move = None;
-                self.pending_scroll = None;
+                if self.archive_warning.is_some() {
+                    return Err(safety::ARCHIVE_ERROR.into());
+                }
+                let raw = self.export_backup_json()?;
+                Self::validate_backup(&raw)?;
+                safety::write(&self.data_dir.join("restore.rollback"), raw.as_bytes())?;
+                let mut next = self.data.clone();
+                next.days = backup.days.clone();
+                next.unlocked_shortcuts = backup.unlocked_shortcuts.clone();
+                safety::replace(&self.data_dir, &next, false)?;
+                self.data = next;
                 self.archived_days.clear();
-                self.remove_all_archive_files();
-                self.data.days = backup.days.clone();
-                self.data.unlocked_shortcuts = backup.unlocked_shortcuts.clone();
-                Self::roll_past_years_to_archives(&self.data_dir, &mut self.data.days, &mut self.archived_days, current_year);
             }
             BackupImportMode::Merge => {
+                let existing=self.local_personal_days();
                 for (day, incoming) in &backup.days {
-                    match self.data.days.get(day) {
-                        Some(existing)
-                            if incoming.presses < existing.presses
-                                || (incoming.presses == existing.presses && incoming.distance <= existing.distance) => {}
-                        _ => {
-                            self.data.days.insert(day.clone(), incoming.clone());
-                        }
+                    if existing
+                        .get(day)
+                        .is_none_or(|prev| prev != incoming && safety::contains(incoming, prev))
+                    {
+                        self.data.days.insert(day.clone(), incoming.clone());
+                    } else {
+                        imported -= 1;
                     }
                 }
-                Self::roll_past_years_to_archives(&self.data_dir, &mut self.data.days, &mut self.archived_days, current_year);
                 if let Some(unlocked) = &backup.unlocked_shortcuts {
                     let target = self.data.unlocked_shortcuts.get_or_insert_with(BTreeMap::new);
                     for (id, d) in unlocked {
@@ -938,12 +976,23 @@ impl ActivityEngine {
                 }
             }
             BackupImportMode::ExternalDevice => {
+                if backup.device_id.as_deref().map(str::trim) == Some(self.settings.device_id.as_str()) {
+                    return Err("不能将本机重复导入为其他设备。".into());
+                }
                 let ext_id = backup
                     .device_id
                     .as_deref()
-                    .filter(|s| !s.trim().is_empty() && *s != self.settings.device_id)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != self.settings.device_id)
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| format!("ext-{}", uuid::Uuid::new_v4()));
+                if let Some(old) = self.data.external_devices.as_ref().and_then(|m| m.get(&ext_id)) {
+                    if let Ok(prev) = DateTime::parse_from_rfc3339(&old.imported_at) {
+                        if !DateTime::parse_from_rfc3339(&backup.exported_at).is_ok_and(|x| x >= prev) {
+                            return Err("已有更新的设备快照，已保留现有数据。".into());
+                        }
+                    }
+                }
                 let fallback_label = match backup.platform.as_deref() {
                     Some("macos") => "导入的 Mac",
                     Some("windows") => "导入的 Windows",
@@ -960,7 +1009,7 @@ impl ActivityEngine {
                     device_id: ext_id.clone(),
                     label,
                     platform: backup.platform.clone(),
-                    imported_at: Utc::now().to_rfc3339(),
+                    imported_at: backup.exported_at.clone(),
                     days: backup.days.clone(),
                 };
                 self.data
@@ -970,82 +1019,163 @@ impl ActivityEngine {
             }
         }
 
+        if mode != BackupImportMode::ExternalDevice {
+            if let Err(e) = safety::roll(
+                &self.data_dir,
+                &mut self.data,
+                &mut self.archived_days,
+                &today_key()[..4],
+            ) {
+                self.archive_warning = Some(e);
+            }
+            self.sync_dirty = true;
+        }
+        self.history_revision += 1;
         Self::backfill_unlocked_shortcuts(&mut self.data, &self.archived_days);
         self.storage_warning = None;
         self.dirty = true;
         self.save();
-        Ok(backup.days.len())
+        if let Some(error) = &self.storage_warning {
+            return Err(error.clone());
+        }
+        Ok(imported)
     }
 
     pub fn sync_folder_now(&mut self) -> Result<usize, String> {
-        let Some(folder_str) = self.settings.sync_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-            return Err("尚未配置本地同步目录。".to_string());
-        };
-        let sync_dir = PathBuf::from(folder_str);
-        fs::create_dir_all(&sync_dir).map_err(|e| format!("无法访问同步目录: {e}"))?;
-        let own_json = self.export_backup_json()?;
-        let own_name = format!("device-{}.json", self.settings.device_id);
-        let own_path = sync_dir.join(&own_name);
-        let tmp_path = sync_dir.join(format!(".{own_name}.tmp"));
-        fs::write(&tmp_path, own_json.as_bytes()).map_err(|e| format!("写入同步文件失败: {e}"))?;
-        fs::rename(&tmp_path, &own_path).map_err(|e| format!("保存同步文件失败: {e}"))?;
+        let result = self.sync_folder(true);
+        if let Err(e) = &result {
+            self.sync_warning = Some(e.clone());
+            self.sync_dirty = true
+        }
+        result
+    }
 
-        let mut merged_peers = 0usize;
-        let entries = fs::read_dir(&sync_dir).map_err(|e| format!("读取同步目录失败: {e}"))?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+    pub fn sync_if_needed(&mut self, scan: bool) {
+        if self.settings.sync_folder.is_none() || (!scan && !self.sync_dirty) {
+            return;
+        }
+        if let Err(e) = self.sync_folder(self.sync_dirty) {
+            self.sync_warning = Some(e);
+            self.sync_dirty = true
+        }
+        self.ui_dirty = true;
+    }
+
+    fn sync_folder(&mut self, write: bool) -> Result<usize, String> {
+        if self.unreadable {
+            return Err(safety::ARCHIVE_ERROR.into());
+        }
+        let dir = PathBuf::from(
+            self.settings
+                .sync_folder
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or("未配置同步目录。")?,
+        );
+        if !dir.is_dir() {
+            return Err("同步目录不可用，已保留快照。".into());
+        }
+        if write && self.archive_warning.is_some() {
+            return Err(safety::ARCHIVE_ERROR.into());
+        }
+        let own = format!("device-{}.json", self.settings.device_id);
+        if write {
+            let json = self.export_backup_json()?;
+            safety::write_existing(&dir.join(&own), json.as_bytes())?;
+            self.last_sync_at = Some(Utc::now().to_rfc3339());
+            self.sync_dirty = false;
+        }
+        let mut candidates: BTreeMap<String, (DateTime<FixedOffset>, ExternalDeviceSnapshot)> = BTreeMap::new();
+        let mut conflicts = HashSet::new();
+        let mut invalid = false;
+        for entry in fs::read_dir(&dir).map_err(|_| "同步目录不可用，已保留快照。")? {
+            let Ok(entry) = entry else {
+                invalid = true;
                 continue;
             };
-            if !name.starts_with("device-") || !name.ends_with(".json") || name == own_name {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !name.starts_with("device-") || !name.ends_with(".json") {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else {
+            let Some(b) = fs::read_to_string(entry.path())
+                .ok()
+                .and_then(|raw| Self::validate_backup(&raw).ok())
+                .filter(|b| b.version == 2)
+            else {
+                invalid = true;
                 continue;
             };
-            let Ok(backup) = Self::validate_backup(&raw) else {
-                continue;
-            };
-            let ext_id = backup
+            let Some(id) = b
                 .device_id
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| name.trim_end_matches(".json"))
-                .to_string();
-            if ext_id == self.settings.device_id {
+                .map(str::to_string)
+            else {
+                invalid = true;
+                continue;
+            };
+            if id == self.settings.device_id {
                 continue;
             }
-            let fallback_label = match backup.platform.as_deref() {
-                Some("macos") => "同步的 Mac",
-                Some("windows") => "同步的 Windows",
-                _ => "其他设备",
+            let Ok(stamp) = DateTime::parse_from_rfc3339(&b.exported_at) else {
+                invalid = true;
+                continue;
             };
-            let label = backup
-                .device_label
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(fallback_label)
-                .to_string();
-            let snapshot = ExternalDeviceSnapshot {
-                device_id: ext_id.clone(),
-                label,
-                platform: backup.platform.clone(),
-                imported_at: backup.exported_at.clone(),
-                days: backup.days.clone(),
+            let peer = ExternalDeviceSnapshot {
+                device_id: id.clone(),
+                platform: b.platform,
+                label: b.device_label.unwrap_or_else(|| "其他设备".into()),
+                imported_at: b.exported_at,
+                days: b.days,
             };
-            let map = self.data.external_devices.get_or_insert_with(BTreeMap::new);
-            if map.get(&ext_id) != Some(&snapshot) {
-                map.insert(ext_id, snapshot);
-                self.dirty = true;
+            if let Some((prev, other)) = candidates.get(&id) {
+                if stamp < *prev {
+                    continue;
+                }
+                if stamp == *prev {
+                    if other.days != peer.days || other.label != peer.label || other.platform != peer.platform {
+                        conflicts.insert(id);
+                    }
+                    continue;
+                }
             }
-            merged_peers += 1;
+            conflicts.remove(&id);
+            candidates.insert(id, (stamp, peer));
         }
-        if self.dirty {
+        let mut changed = 0;
+        for (id, (stamp, peer)) in candidates {
+            if conflicts.contains(&id) {
+                continue;
+            }
+            let map = self.data.external_devices.get_or_insert_with(BTreeMap::new);
+            if let Some(old) = map.get(&id) {
+                if let Ok(prev) = DateTime::parse_from_rfc3339(&old.imported_at) {
+                    if stamp <= prev {
+                        if stamp == prev
+                            && (old.days != peer.days
+                                || old.label != peer.label
+                                || old.platform != peer.platform)
+                        {
+                            conflicts.insert(id);
+                        }
+                        continue;
+                    }
+                }
+            }
+            map.insert(id, peer);
+            changed += 1;
+        }
+        self.sync_warning = (invalid || !conflicts.is_empty())
+            .then(|| "跳过无效或同一时间内容冲突的快照，请手动核对备份。".into());
+        if changed > 0 {
+            self.history_revision += 1;
+            self.dirty = true;
             self.save();
         }
-        Ok(merged_peers)
+        Ok(changed)
     }
 
     pub fn remove_external_device(&mut self, device_id: &str) -> bool {
@@ -1057,6 +1187,7 @@ impl ActivityEngine {
             self.data.external_devices = None;
         }
         if removed {
+            self.history_revision+=1;
             self.dirty = true;
             self.save();
         }
@@ -1134,29 +1265,26 @@ impl ActivityEngine {
             archived_day_count,
             sedentary_banner_active: self.sedentary_banner_active,
             continuous_active_minutes: self.continuous_minutes,
-            storage_warning: self.storage_warning.clone(),
+            storage_warning: self.storage_warning.clone().or(self.archive_warning.clone()),
+            history_revision: self.history_revision,
+            last_sync_at: self.last_sync_at.clone(),
+            sync_warning: self.sync_warning.clone(),
+            has_rollback: self.data_dir.join("restore.rollback").is_file(),
             input_error: self.input_error.clone(),
         }
     }
 
     pub fn save(&mut self) {
         self.flush_pending();
-        if !self.dirty {
+        if !self.dirty || self.unreadable {
             return;
         }
-        if let Some(parent) = self.activity_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        match serde_json::to_vec(&self.data) {
-            Ok(bytes) => {
-                let tmp = self.activity_path.with_extension("json.tmp");
-                if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &self.activity_path).is_ok() {
-                    self.dirty = false;
-                    self.storage_warning = None;
-                    return;
-                }
+        if let Ok(bytes) = serde_json::to_vec(&self.data) {
+            if safety::write(&self.activity_path, &bytes).is_ok() {
+                self.dirty = false;
+                self.storage_warning = None;
+                return;
             }
-            Err(_) => {}
         }
         self.storage_warning = Some("无法保存累计数据，应用会继续尝试保存。".to_string());
     }

@@ -8,6 +8,8 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
     case left = "左键"
     case right = "右键"
     case middle = "中键"
+    case clicks = "点击合计"
+    case notches = "滚轮格数"
     case active = "活跃分钟"
 
     var id: Self { self }
@@ -21,6 +23,8 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
         case .left: return L10n.t("左键", "Left Click")
         case .right: return L10n.t("右键", "Right Click")
         case .middle: return L10n.t("中键", "Middle Click")
+        case .clicks: return L10n.t("点击合计", "Total clicks")
+        case .notches: return L10n.t("滚轮格数", "Notches")
         case .active: return L10n.t("活跃分钟", "Active Min")
         }
     }
@@ -28,6 +32,7 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
     var unit: String {
         switch self {
         case .distance, .scroll: L10n.t("米", "m")
+        case .notches: L10n.t("格", "")
         case .active: L10n.t("分钟", "min")
         default: L10n.t("次", "")
         }
@@ -54,7 +59,9 @@ struct HistoryDay {
             return record.shortcutKeysObserved != nil || !record.shortcuts.isEmpty ? Double(record.shortcutTotal) : nil
         case .left: return record.mouseClicks.map { Double($0.left) }
         case .right: return record.mouseClicks.map { Double($0.right) }
-        case .middle: return record.mouseClicks.map { Double($0.middleCount) }
+        case .middle: return record.mouseClicks?.middle.map(Double.init)
+        case .clicks: return record.mouseClicks.map { Double($0.totalCount) }
+        case .notches: return record.scroll.map { Double($0.notches) }
         case .active: return record.rhythm.map { Double(RhythmDay($0).total.activeMinutes) }
         }
     }

@@ -168,6 +168,8 @@ pub struct ChallengeSyncReceipt {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupSession {
+    #[serde(default)]
+    pub events: friends_events::EventState,
     pub membership: FriendMembership,
     pub url: String,
     pub sharing: bool,
@@ -366,7 +368,11 @@ pub struct FriendsStateSnapshot {
     pub notice: Option<String>,
 }
 
+#[path = "friends_events.rs"]
+mod friends_events;
+
 pub struct FriendsClient {
+    event_support: HashMap<String,(Instant,bool,String)>,
     state_path: PathBuf,
     pub workspace: FriendsWorkspace,
     pub challenges_by_group: HashMap<String, GroupChallenge>,
@@ -396,6 +402,7 @@ impl FriendsClient {
         Self {
             state_path,
             workspace,
+            event_support: HashMap::new(),
             challenges_by_group: HashMap::new(),
             monthly_boards_by_group: HashMap::new(),
             weekly_boards_by_group: HashMap::new(),
@@ -545,6 +552,12 @@ impl FriendsClient {
             if status.as_u16() == 404 {
                 return Err(ApiErr::NotFound(msg));
             }
+            if status.is_server_error() || status.as_u16() == 429 {
+                return Err(ApiErr::Network);
+            }
+            if path.starts_with("v1/custom-challenges") && !matches!(status.as_u16(), 403 | 409) {
+                return Err(ApiErr::Invalid);
+            }
             return Err(ApiErr::Rejected(msg));
         }
         serde_json::from_str::<T>(&text).map_err(|_| ApiErr::Invalid)
@@ -587,6 +600,7 @@ impl FriendsClient {
 
         win_system::store_token(&reply.membership.id, &reply.token)?;
         let session = GroupSession {
+            events: Default::default(),
             membership: reply.membership.clone(),
             url: url.to_string(),
             sharing: reply.sharing.unwrap_or(true),
@@ -618,6 +632,7 @@ impl FriendsClient {
 
         win_system::store_token(&reply.membership.id, &reply.token)?;
         let session = GroupSession {
+            events: Default::default(),
             membership: reply.membership.clone(),
             url: url.to_string(),
             sharing: reply.sharing.unwrap_or(true),
@@ -702,6 +717,9 @@ impl FriendsClient {
             }
         }
 
+        if let Err(e) = self.flush_events(idx, &token).await {
+            return self.handle_sync_err(group_id, e);
+        }
         let current_sharing = self
             .workspace
             .groups
@@ -807,7 +825,7 @@ impl FriendsClient {
                 }
                 self.offline_by_group.insert(group_id.to_string(), false);
                 self.notice = None;
-                self.persist();
+                self.load_events(idx,&token).await;
                 Ok(false)
             }
             Err(e) => self.handle_sync_err(group_id, e),

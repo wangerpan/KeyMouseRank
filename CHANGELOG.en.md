@@ -2,7 +2,24 @@
 
 # Changelog
 
-This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.2.1` targeting leaderboard server protocol `v1.2`.
+This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.4.0` targeting leaderboard server protocol `v1.4`.
+
+---
+
+## [v1.4.0]
+
+### Added & Improved
+- **Personal Profile, Freeform Compare & Milestones (macOS / Windows)**:
+  - Added locally derived 5-axis radar charts, playful persona titles with traceable evidence, and 7 / 30 / 90 day & device scope switching, including a `rhythm`-based fallback for legacy days without `observedSeconds`.
+  - Added dual-range historical comparison (trend lines, key-share deltas, 24h rhythm) and personal records / cumulative milestone timelines.
+- **Shortcut Practice Plan, Device Analysis & Share Cards**:
+  - Added per-platform shortcut favorites and up to 3 weekly practice goals (clearing history resets progress while preserving favorites).
+  - Added device contribution analysis and 5 privacy-first 3× PNG share card templates with opt-in detail toggles defaulting to off.
+- **Custom Group Challenges (Protocol v1.4) & Live Floating Window**:
+  - Added capability-negotiated `custom_challenges` (`key_set`, `cursor_relay`, `scroll_climb`, `everyone`, `matching`) with 24-hour settling, per-event explicit consent, and withdrawal-first offline sync.
+  - Added optional read-only floating window (off by default) with size, opacity, pinning, non-persisted click-through, and menu bar / tray recovery actions.
+- **Onboarding & Archive Reliability**:
+  - Added first-week input self-check, atomic annual archive commits with `.previous` safety copies, read-only history health checks, and rollback preview before destructive restores.
 
 ---
 

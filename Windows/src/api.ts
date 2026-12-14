@@ -1,5 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type {
-  AppSettings,
+  AppSettings, RestoreSummary, InsightSource,
   BackupImportMode,
   ConnectionDiagnostic,
   DailyGoalsConfig,
@@ -56,23 +58,25 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   if (!hasTauri()) {
     return browserCall<T>(cmd, args);
   }
-  const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }
 
 export async function listenActivityTick(cb: () => void): Promise<() => void> {
   if (!hasTauri()) return () => {};
-  const { listen } = await import("@tauri-apps/api/event");
   return listen("activity-tick", () => cb());
 }
 
 export async function listenFriendsUpdated(cb: () => void): Promise<() => void> {
   if (!hasTauri()) return () => {};
-  const { listen } = await import("@tauri-apps/api/event");
   return listen("friends-updated", () => cb());
 }
 
 export const api = {
+  insightSources: () => call<InsightSource[]>("insight_sources"),
+  historyCheck: (retry: boolean) => call<number>("history_check", { retry }),
+  previewRestore: (rawJson: string, mode: BackupImportMode) =>
+    call<RestoreSummary>("preview_restore", { rawJson, mode }),
+  rollbackJson: () => call<string>("rollback_json"),
   getSnapshot: () => call<DashboardSnapshot>("get_snapshot"),
   setCollectActivity: (enabled: boolean) => call<DashboardSnapshot>("set_collect_activity", { enabled }),
   dismissSedentaryBanner: () => call<DashboardSnapshot>("dismiss_sedentary_banner"),
@@ -118,6 +122,8 @@ export const api = {
   friendsSelectGroup: (groupId: string) => call<FriendsStateSnapshot>("friends_select_group", { groupId }),
   friendsSetSharing: (groupId: string, enabled: boolean) =>
     call<FriendsStateSnapshot>("friends_set_sharing", { groupId, enabled }),
+  friendsEvent: (groupId: string, action: string, id: string, params?: object) =>
+    call<FriendsStateSnapshot>("friends_event_action", { groupId, action, id, params }),
   friendsSetChallengeSharing: (groupId: string, enabled: boolean) =>
     call<FriendsStateSnapshot>("friends_set_challenge_sharing", { groupId, enabled }),
   friendsSetSharePlatform: (groupId: string, enabled: boolean) =>
@@ -590,6 +596,7 @@ interface HealthReply {
 
 async function browserCall<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   switch (cmd) {
+    case "insight_sources": return [] as T;
     case "get_snapshot": {
       return buildPreviewSnapshot(loadPreviewSettings()) as T;
     }

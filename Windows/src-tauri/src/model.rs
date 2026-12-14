@@ -287,6 +287,8 @@ impl DailyActivity {
     }
 
     pub fn merge_additive(&mut self, other: &Self, estimated_meters_per_point: f64) {
+        let self_meters = self.cursor_meters(estimated_meters_per_point);
+        let other_meters = other.cursor_meters(estimated_meters_per_point);
         self.presses += other.presses;
         self.distance += other.distance;
         for (k, v) in &other.keys {
@@ -296,13 +298,11 @@ impl DailyActivity {
             *self.shortcuts.entry(k.clone()).or_insert(0) += v;
         }
         if let Some(obs) = other.observed_seconds {
-            self.observed_seconds = Some(self.observed_seconds.unwrap_or(0.0) + obs);
+            self.observed_seconds = Some(self.observed_seconds.unwrap_or(0.0).max(obs));
         }
         if let Some(sk) = other.shortcut_keys_observed {
             self.shortcut_keys_observed = Some(self.shortcut_keys_observed.unwrap_or(0) + sk);
         }
-        let self_meters = self.cursor_meters(estimated_meters_per_point);
-        let other_meters = other.cursor_meters(estimated_meters_per_point);
         if self.screen_distance.is_some() || other.screen_distance.is_some() {
             let total_pts = self.distance; // already summed above
             self.screen_distance = Some(CursorDistance {
@@ -313,7 +313,10 @@ impl DailyActivity {
         if let Some(other_rhythm) = &other.rhythm {
             let target = self.rhythm.get_or_insert_with(BTreeMap::new);
             for (slot, bucket) in other_rhythm {
-                target.entry(*slot).or_default().merge(bucket);
+                let existing = target.entry(*slot).or_default();
+                let minutes = existing.active_minutes.max(bucket.active_minutes);
+                existing.merge(bucket);
+                existing.active_minutes = minutes.min(15);
             }
         }
         if let Some(clicks) = &other.mouse_clicks {
@@ -625,6 +628,10 @@ pub struct DashboardSnapshot {
     pub archived_day_count: usize,
     pub sedentary_banner_active: bool,
     pub continuous_active_minutes: u32,
+    pub history_revision: u64,
+    pub last_sync_at: Option<String>,
+    pub sync_warning: Option<String>,
+    pub has_rollback: bool,
     pub storage_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_error: Option<String>,

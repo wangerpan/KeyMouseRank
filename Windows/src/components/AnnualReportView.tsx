@@ -1,3 +1,5 @@
+import { monday } from "../utils/insights";
+import { shiftDay } from "../utils/metrics";
 import { useMemo, useRef, useState } from "react";
 import { displayKeyName, t, type ResolvedLang } from "../i18n";
 import type { DailyActivity, DashboardSnapshot } from "../types";
@@ -30,7 +32,7 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
 
   const yearPrefix = `${year}-`;
   const monthPrefix = snapshot.today.slice(0, 7);
-  const weekSet = useMemo(() => new Set(recentBeijingDays(7, snapshot.today)), [snapshot.today]);
+  const weekSet = useMemo(() => new Set(recentBeijingDays(7,shiftDay(monday(snapshot.today),6))), [snapshot.today]);
   const yearEntries = useMemo(() => {
     return Object.entries(sourceDays)
       .filter(([d, rec]) => {
@@ -124,13 +126,13 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
     const width = 460;
     const periodHeading =
       period === "week"
-        ? t("近 7 日键鼠周报", "7-Day Weekly Report", lang)
+        ? t("本周键鼠周报（周一至周日）", "This Week (Mon–Sun)", lang)
         : period === "month"
           ? t(`${monthPrefix} 键鼠月报`, `${monthPrefix} Monthly Report`, lang)
           : t(`${year} 年度键鼠报告`, `${year} Year in Review`, lang);
     const periodBadge =
       period === "week"
-        ? `KEYMOUSERANK · 7D WEEKLY REVIEW`
+        ? `KEYMOUSERANK · WEEKLY REVIEW`
         : period === "month"
           ? `KEYMOUSERANK · ${monthPrefix} MONTHLY REVIEW`
           : `KEYMOUSERANK · ${year} YEAR IN REVIEW`;
@@ -235,7 +237,7 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
         <div>
           <strong style={{ fontSize: 18 }}>
             {period === "week"
-              ? t("近 7 日键鼠周报", "7-Day Weekly Report", lang)
+              ? t("本周键鼠周报（周一至周日）", "This Week (Mon–Sun)", lang)
               : period === "month"
                 ? t(`${monthPrefix} 键鼠月报`, `${monthPrefix} Monthly Report`, lang)
                 : t(`${year} 年度键鼠报告`, `${year} Year in Review`, lang)}

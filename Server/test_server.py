@@ -48,6 +48,97 @@ class RankServerTests(unittest.TestCase):
             ctype = err.headers.get("Content-Type", "")
             return err.code, (json.loads(raw) if "application/json" in ctype else raw)
 
+    def test_custom_access_idempotency_and_concurrent_creation(self):
+        path = "/v1/custom-challenges"
+        _, a = self.request("POST", "/v1/groups", {"title": "甲", "nickname": "甲"})
+        _, b = self.request("POST", "/v1/groups", {"title": "乙", "nickname": "乙"})
+        _, c = self.request("POST", "/v1/memberships", {"invite": a["membership"]["invite"], "nickname": "丙"})
+        owner, other, member = a["token"], b["token"], c["token"]
+        body = dict(requestId="first", kind="matching", target=2,
+                    startDay=str(srv.today()+timedelta(days=1)), durationDays=3)
+        self.assertEqual(self.request("GET", path)[0], 401)
+        self.assertEqual(self.request("POST", path, body, member)[0], 403)
+        for override in (dict(target=True), dict(target=5), dict(durationDays=True), dict(startDay=str(srv.today())),
+                         dict(kind=[]), dict(groupId="x"), dict(startDay="2026-02-29")):
+            self.assertEqual(self.request("POST", path, {**body, **override}, owner)[0], 400)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda n: self.request("POST", path, dict(body, requestId=str(n)), owner), range(2)))
+        self.assertEqual(sorted(r[0] for r in results), [201, 409])
+        winner = next(i for i, r in enumerate(results) if r[0] == 201)
+        body.update(requestId=str(winner))
+        item = results[winner][1]
+        self.assertFalse(item["joined"])
+        self.assertEqual(self.request("POST", path, body, owner), (201, item))
+        self.assertEqual(self.request("POST", path, dict(body, target=3), owner)[0], 409)
+        url = path + "/" + item["id"]
+        self.assertEqual(self.request("DELETE", url, token=other)[0], 404)
+        signup = url + "/participation"
+        for who, consent, status in ((other, 1, 404), (member, True, 400), (member, 1, 409)):
+            self.assertEqual(self.request("PUT", signup, dict(enabled=True, consentVersion=consent), who)[0], status)
+        self.assertEqual(self.request("PUT", "/v1/challenge-sharing", {"enabled": True}, member)[0], 200)
+        for _ in range(2):
+            status, event = self.request("PUT", signup, dict(enabled=True, consentVersion=1), member)
+            self.assertEqual((status, event["participants"]), (200, 1))
+        self.request("PUT", "/v1/sharing", {"enabled": False}, member)
+        self.assertEqual(self.request("GET", path, token=owner)[1]["items"][0]["participants"], 0)
+        self.request("POST", "/v1/group/transfer-owner", {"targetMemberId": c["membership"]["id"]}, owner)
+        self.assertEqual(self.request("DELETE", url, token=owner)[0], 403)
+        for _ in range(2):
+            self.assertEqual(self.request("DELETE", url, token=member)[1]["status"], "cancelled")
+
+    def test_custom_expiry_settlement_and_withdrawal(self):
+        from unittest.mock import patch
+        path, day = "/v1/custom-challenges", srv.today()
+        _, a = self.request("POST", "/v1/groups", {"title": "接力", "nickname": "甲"})
+        _, b = self.request("POST", "/v1/memberships", {"invite": a["membership"]["invite"], "nickname": "乙"})
+        who = [a["token"], b["token"]]
+        for user in who:
+            self.request("PUT", "/v1/challenge-sharing", {"enabled": True}, user)
+        for i, kind in enumerate(srv.CUSTOM_TARGETS):
+            now = day + timedelta(days=i*5)
+            body = dict(requestId=kind, kind=kind, target=srv.CUSTOM_TARGETS[kind][0],
+                        startDay=str(now+timedelta(days=1)), durationDays=3)
+            def current():
+                return self.request("GET", path, token=who[0])[1]["items"][0]
+            consent = dict(enabled=True, consentVersion=1)
+            with patch.object(srv, "today", return_value=now):
+                status, event = self.request("POST", path, body, who[0])
+                self.assertEqual(status, 201)
+                url = path + "/" + event["id"]
+                signup = url + "/participation"
+                for user in who:
+                    self.assertEqual(self.request("PUT", signup, consent, user)[0], 200)
+            scores = [dict(day=str(now+timedelta(days=n)), topKey=k, altKey=v, altKeyCount=11, keyCount=12,
+                           keyTotal=100, meters=200, scrollMeters=20, leftClicks=1, rightClicks=0)
+                      for n, k, v in ((1,"A","B"), (2,"C","D"), (3,"E","F"))]
+            with patch.object(srv, "today", return_value=now+timedelta(days=3)):
+                self.assertEqual(current()["status"], "active")
+                for _ in range(2):
+                    self.assertEqual(self.request("PUT", "/v1/challenge-scores", {"scores": scores}, who[0])[0], 200)
+                self.assertIsNone(current()["completedDay"])
+            with patch.object(srv, "today", return_value=now+timedelta(days=4)):
+                self.assertEqual(current()["status"], "settling")
+                self.assertEqual(self.request("POST", path, dict(body, requestId=kind+"2",
+                                 startDay=str(now+timedelta(days=5))), who[0])[0], 409)
+                self.assertEqual(self.request("PUT", "/v1/challenge-scores", {"scores": scores}, who[1])[0], 200)
+                self.assertIsNotNone(current()["completedDay"])
+                if kind == "everyone":
+                    self.request("PUT", signup, {"enabled": False}, who[1])
+                    self.assertIsNone(current()["completedDay"])
+                    self.assertEqual(self.request("PUT", signup, consent, who[1])[0], 409)
+            with patch.object(srv, "today", return_value=now+timedelta(days=5)):
+                with srv.RankServer(("127.0.0.1", 0), self.db_path):
+                    pass  # Restart must settle without a client POST.
+                locked = current()
+                self.assertEqual(locked["status"], "expired" if kind == "everyone" else "completed")
+                self.assertNotIn("progress", locked)
+                self.assertEqual(self.request("DELETE", url, token=who[0])[0], 409)
+                self.request("PUT", signup, {"enabled": False}, who[0])
+                self.assertEqual(current(), locked)
+                with sqlite3.connect(self.db_path) as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM custom_participants").fetchone()[0], 0)
+
+
     def test_health_and_wal_mode(self):
         with sqlite3.connect(self.db_path) as db:
             mode = db.execute("PRAGMA journal_mode").fetchone()[0]
@@ -56,13 +147,13 @@ class RankServerTests(unittest.TestCase):
         status, payload = self.request("GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ready"])
-        self.assertEqual(payload["version"], "1.3")
+        self.assertEqual(payload["version"], "1.4")
         self.assertEqual(
             set(payload["capabilities"]),
             {
                 "nickname", "transfer_owner", "recovery", "landing_join",
                 "platform_badge", "kudos", "weekly_board", "monthly_board",
-                "member_status", "scroll_challenge",
+                "member_status", "scroll_challenge", "custom_challenges",
             },
         )
 

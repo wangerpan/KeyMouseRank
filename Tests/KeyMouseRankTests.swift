@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import KeyMouseRank
 
@@ -6,6 +7,100 @@ final class KeyMouseRankTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appending(path: "kmr-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appending(path: name)
+    }
+
+    func testInsightCasesSharedWithWindows() throws {
+        struct Fixture: Decodable {
+            let days, presses, night: Int
+            let meters: Double
+            let kind, label: String
+            let k, p: Int?
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("insight_cases.json")
+        for c in try JSONDecoder().decode([Fixture].self, from: Data(contentsOf: file)) {
+            var r = DailyActivity()
+            r.presses = c.presses
+            r.distance = c.meters
+            r.observedSeconds = 1800
+            r.rhythm = [84: RhythmBucket(presses: c.night), 20: RhythmBucket(presses: c.presses - c.night)]
+            let dates = InsightPeriod.recent(c.days, today: "2026-12-14")
+            let values = Dictionary(uniqueKeysWithValues: dates.map { ($0, InsightDay([r], factor: 1)) })
+            let profile = HabitProfile(InsightPeriod(dates: dates, values: values), shortcutsEnabled: false)
+            XCTAssertEqual(profile.title.rawValue, c.kind, c.label)
+            XCTAssertEqual(Array(profile.axes.prefix(3)), [c.k, c.p, nil])
+            XCTAssertEqual(profile.samples[0], dates)
+        }
+    }
+
+    func testLegacyCoverageAndPlanWeek() throws {
+        var a = DailyActivity()
+        a.presses = 4000
+        a.rhythm = [0: RhythmBucket(activeMinutes: 15), 1: RhythmBucket(activeMinutes: 14)]
+        var b = a
+        b.presses = 6000
+        b.rhythm?[1]?.activeMinutes = 15
+        XCTAssertEqual(InsightDay([a, a], factor: 1).coverage, .short)
+        let combined = InsightDay([a, b], factor: 1)
+        XCTAssertEqual(combined.coverage, .estimated)
+        XCTAssertEqual(combined.metrics[.active], 30)
+        XCTAssertEqual(combined.metrics[.presses], 10000)
+        b.observedSeconds = 1799
+        XCTAssertFalse(InsightDay([b], factor: 1).comparable)
+        a.rhythm = nil
+        a.shortcuts = ["copy": 12]
+        XCTAssertEqual(InsightDay([a], factor: 1).coverage, .missing)
+        let dates = RhythmDay.week(containing: try XCTUnwrap(RankDay.date("2026-12-13")))
+        XCTAssertEqual(dates.first, "2026-12-07")
+        let progress = PracticeBook.progress("copy", days: ["2026-12-13": a, "2026-12-14": a], week: dates)
+        XCTAssertEqual(progress.0, 1)
+        XCTAssertEqual(progress.1, 12)
+        XCTAssertEqual(InsightPeriod.range("2024-01-01", "2024-12-31", today: "2025-01-01")?.count, 366)
+        XCTAssertNil(InsightPeriod.range("2024-01-01", "2025-01-01", today: "2025-01-02"))
+        XCTAssertNil(InsightPeriod.range("2024-02-30", "2024-03-01", today: "2025-01-01"))
+        a.presses = 999990
+        b.presses = 10
+        let events = PersonalRecord.build([
+            "2024-12-31": InsightDay([a], factor: 1), "2025-01-01": InsightDay([b], factor: 1),
+        ])
+        XCTAssertEqual(events.filter { $0.amount == 1e6 }.map(\.day), ["2025-01-01"])
+    }
+
+    @MainActor
+    func testArchiveConflictAndRecoveryPreview() throws {
+        let file = makeTempFileURL()
+        let dir = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = dir.appendingPathComponent("archive-2024.json")
+        let day = "2024-12-31"
+        let seed = Data(#"{"days":{"2024-12-31":{"presses":42,"distance":3,"keys":{}}}}"#.utf8)
+        let older = Data(#"{"2024-12-31":{"presses":41,"distance":4,"keys":{}}}"#.utf8)
+        try seed.write(to: file)
+        try older.write(to: archive)
+        let store = ActivityStore(fileURL: file)
+        store.save(synchronous: true)
+        XCTAssertNotNil(store.archiveWarning)
+        XCTAssertEqual(try Data(contentsOf: archive), older)
+        XCTAssertEqual(try store.checkHistory(), 1)
+        XCTAssertEqual(store.localPersonalDays()[day]?.presses, 42)
+        try Data("bad archive".utf8).write(to: archive)
+        store.retryArchive()
+        XCTAssertThrowsError(try store.checkHistory())
+        XCTAssertEqual(try String(contentsOf: archive, encoding: .utf8), "bad archive")
+        try FileManager.default.removeItem(at: archive)
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: false)
+        store.retryArchive()
+        XCTAssertNotNil(store.archiveWarning)
+        XCTAssertEqual(store.localPersonalDays()[day]?.presses, 42)
+        try FileManager.default.removeItem(at: archive)
+        store.retryArchive()
+        XCTAssertNil(store.archiveWarning)
+        XCTAssertEqual(try store.checkHistory(), 0)
+        let backup = LocalHistoryBackup(version: 1, exportedAt: "2026-01-01T00:00:00Z", days: [:])
+        XCTAssertNil(store.inspectBackup(Data("bad".utf8)))
+        XCTAssertFalse(store.hasRollback)
+        try store.importBackupJSON(JSONEncoder().encode(backup), mode: .replace)
+        XCTAssertNil(store.localPersonalDays()[day])
+        XCTAssertEqual(try store.inspectBackup(store.rollbackData())?.days[day]?.presses, 42)
     }
 
     func testRankDayUsesBeijingTimeZone() {
@@ -493,7 +588,66 @@ final class KeyMouseRankTests: XCTestCase {
         // Friends shared score and local backup export remain strictly isolated
         XCTAssertEqual(store.scores(for: "group-1").first?.presses, 200)
         let exported = try JSONDecoder().decode(LocalHistoryBackup.self, from: try store.exportBackupJSON())
+        XCTAssertNotNil(HistorySafety.timestamp(exported.exportedAt))
         XCTAssertEqual(exported.days[todayKey]?.presses, 200)
+
+        var next = peerBackup
+        let duplicate = syncDir.appendingPathComponent("device-renamed.json")
+        next.days[todayKey]?.presses = 600
+        try JSONEncoder().encode(next).write(to: duplicate)
+        store.syncFolderNow()
+        XCTAssertNotNil(store.syncFolderNotice)
+        XCTAssertEqual(store.days[todayKey]?.presses, 550)
+        next.exportedAt = "2026-12-12T11:00:00Z"
+        try JSONEncoder().encode(next).write(to: duplicate)
+        store.syncFolderNow()
+        XCTAssertEqual(store.externalDevices.count, 1)
+        XCTAssertEqual(store.days[todayKey]?.presses, 800)
+        try Data("corrupt".utf8).write(to: duplicate)
+        store.syncFolderNow()
+        XCTAssertEqual(store.days[todayKey]?.presses, 800)
+        XCTAssertThrowsError(try store.importBackupJSON(JSONEncoder().encode(peerBackup), mode: .externalDevice))
+        let success = store.lastSyncAt
+        try FileManager.default.moveItem(at: syncDir, to: syncDir.appendingPathExtension("unavailable"))
+        store.syncFolderNow()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: syncDir.path))
+        XCTAssertEqual(store.lastSyncAt, success)
+        XCTAssertNotNil(store.syncFolderNotice)
+        XCTAssertEqual(store.scores(for: "group-1").first?.presses, 200)
+    }
+
+    @MainActor
+    func testGrowthImagesAndOptionalFields() throws {
+        let templates: [GrowthIllustration] = [.profile, .wear, .record, .year, .devices(0.4)]
+        for art in templates {
+            let card = GrowthCard(
+                title: "Example", summary: "Summary", illustration: art,
+                scores: [82, 60, nil, 100, 45], details: [("Date", "2026-12-13"), ("Count", "41000")])
+            XCTAssertTrue(card.selected([]).isEmpty)
+            XCTAssertEqual(card.selected([0]), ["2026-12-13"])
+            XCTAssertEqual(card.selected([1]), ["41000"])
+            let hidden = try XCTUnwrap(CardImage.png(card.poster([], theme: .ocean)))
+            let withFields = try XCTUnwrap(CardImage.png(card.poster([0, 1], theme: .ocean)))
+            XCTAssertNotEqual(hidden, withFields)
+            for data in [hidden, withFields] {
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+                XCTAssertEqual(bitmap.pixelsWide, 1080)
+                XCTAssertEqual(bitmap.pixelsHigh, 1440)
+            }
+        }
+    }
+
+    func testMergedMeasurementsUseIndividualDistances() {
+        var local = DailyActivity(), peer = DailyActivity()
+        local.distance = 100
+        local.screenDistance = CursorDistance(points: 90, meters: 2)
+        local.rhythm = [4: RhythmBucket(presses: 40, activeMinutes: 9)]
+        peer.distance = 50
+        peer.rhythm = [4: RhythmBucket(presses: 60, activeMinutes: 12)]
+        local.mergeAdditive(peer, estimatedMetersPerPoint: 0.1)
+        XCTAssertEqual(local.cursorMeters(estimatedMetersPerPoint: 0.1), 8, accuracy: 1e-9)
+        XCTAssertEqual(local.rhythm?[4]?.activeMinutes, 12)
+        XCTAssertEqual(local.rhythm?[4]?.presses, 100)
     }
 
     func testV13FriendsModelsAndDailyGoalsRoundTrip() throws {

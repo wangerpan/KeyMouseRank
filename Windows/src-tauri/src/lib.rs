@@ -1,4 +1,6 @@
+mod floating;
 pub mod friends;
+mod history_safety;
 pub mod keymap;
 pub mod model;
 pub mod storage;
@@ -9,7 +11,7 @@ pub mod win_session;
 pub mod win_system;
 
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, State, WindowEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::friends::{
@@ -28,6 +30,41 @@ pub struct AppState {
     pub engine: Arc<Mutex<ActivityEngine>>,
     pub friends: Arc<AsyncMutex<FriendsClient>>,
     pub pending_invite: Arc<Mutex<Option<GroupInvitation>>>,
+}
+
+#[tauri::command]
+fn insight_sources(state: State<'_, AppState>) -> Result<Vec<model::ExternalDeviceSnapshot>, String> {
+    let eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+    Ok(eng
+        .data
+        .external_devices
+        .iter()
+        .flat_map(|map| map.values().cloned())
+        .collect())
+}
+
+#[tauri::command]
+fn history_check(state: State<'_, AppState>, retry: bool) -> Result<usize, String> {
+    let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+    if retry {
+        eng.retry_archive()?;
+    }
+    eng.health_check()
+}
+
+#[tauri::command]
+fn preview_restore(
+    state: State<'_, AppState>,
+    raw_json: String,
+    mode: BackupImportMode,
+) -> Result<serde_json::Value, String> {
+    let eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+    eng.preview_restore(&raw_json, mode)
+}
+
+#[tauri::command]
+fn rollback_json(state: State<'_, AppState>) -> Result<String, String> {
+    state.engine.lock().map_err(|_| "状态锁异常")?.rollback_json()
 }
 
 #[tauri::command]
@@ -90,6 +127,11 @@ fn update_settings(
     }
     if let Some(folder) = sync_folder {
         let trimmed = folder.trim();
+        if eng.settings.sync_folder.as_deref().unwrap_or("") != trimmed {
+            eng.last_sync_at = None;
+            eng.sync_dirty = !trimmed.is_empty();
+            eng.sync_warning = None;
+        }
         eng.settings.sync_folder = if trimmed.is_empty() {
             None
         } else {
@@ -124,7 +166,7 @@ fn sync_folder_now(state: State<'_, AppState>) -> Result<DashboardSnapshot, Stri
 #[tauri::command]
 fn clear_local_history(state: State<'_, AppState>) -> Result<DashboardSnapshot, String> {
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
-    eng.clear_local_history();
+    eng.clear_local_history()?;
     Ok(eng.snapshot())
 }
 
@@ -299,6 +341,19 @@ async fn friends_set_sharing(
     sync_engine_group_flags(&state).await;
     let _ = sync_single_group(&state, &group_id, &today_key()).await;
     let f = state.friends.lock().await;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
+async fn friends_event_action(
+    state: State<'_, AppState>,
+    group_id: String,
+    action: String,
+    id: String,
+    params: Option<serde_json::Value>,
+) -> Result<FriendsStateSnapshot, String> {
+    let mut f = state.friends.lock().await;
+    f.event_action(&group_id, &action, &id, params).await?;
     Ok(f.snapshot())
 }
 
@@ -529,6 +584,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(app_state)
+        .manage(Mutex::new(floating::Floating::load(&data_dir)))
         .setup(move |app| {
             let init_lang = engine_arc
                 .lock()
@@ -553,6 +609,7 @@ pub fn run() {
                             if tick_count % 5 == 0 {
                                 eng.save();
                             }
+                            if tick_count%60==0 { eng.sync_if_needed(tick_count%120==0); }
                             let changed = eng.take_ui_dirty();
                             let today = today_key();
                             let snap = eng.data.days.get(&today);
@@ -570,6 +627,10 @@ pub fn run() {
                         }
                     };
 
+                    if floating::tick(&handle).is_err() {
+                        let _ = floating::floating_options(handle.clone(), "hide".into(), None);
+                        let _ = handle.emit_to("main", "floating-failed", ());
+                    }
                     if ui_changed || tick_count % 3 == 0 {
                         let tip = if is_en {
                             format!("KeyMouseRank ({status_label})\nToday {presses} keys · ~{meters:.1} m")
@@ -616,12 +677,25 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "floating" {
+                if let WindowEvent::Moved(_) = event {
+                    floating::window_moved(window);
+                }
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = floating::floating_options(window.app_handle().clone(), "hide".into(), None);
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+          let main_commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+            floating::floating_options,
+            insight_sources, history_check, preview_restore, rollback_json,
             get_snapshot,
             set_collect_activity,
             dismiss_sedentary_banner,
@@ -642,6 +716,7 @@ pub fn run() {
             friends_refresh,
             friends_select_group,
             friends_set_sharing,
+            friends_event_action,
             friends_set_challenge_sharing,
             friends_set_share_platform,
             friends_set_status,
@@ -658,7 +733,15 @@ pub fn run() {
             friends_force_remove_group,
             sync_folder_now,
             check_updates,
-        ])
+          ]);
+          move |invoke:tauri::ipc::Invoke<tauri::Wry>| {
+              if invoke.message.webview_ref().label() != "main" {
+                  invoke.resolver.reject("This window is read only");
+                  return true;
+              }
+              main_commands(invoke)
+          }
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -770,6 +853,53 @@ mod tests {
     }
 
     #[test]
+    fn archive_failures_are_retryable_and_preview_does_not_write() {
+        use std::fs;
+        let dir = temp_dir("archive_recovery");
+        let day = "2024-12-31";
+        let archive = dir.join("archive-2024.json");
+        let hot = dir.join("activity.json");
+        let seed = r#"{"days":{"2024-12-31":{"presses":42,"distance":3,"keys":{},"shortcuts":{}}}}"#;
+        let prior = r#"{"2024-12-31":{"presses":41,"distance":4,"keys":{},"shortcuts":{}}}"#;
+        fs::write(&hot, seed).unwrap();
+        fs::write(&archive, prior).unwrap();
+        let mut engine = ActivityEngine::load(&dir);
+        assert!(engine.retry_archive().is_err());
+        assert_eq!(engine.health_check().unwrap(), 1);
+        assert_eq!(fs::read_to_string(&archive).unwrap(), prior);
+        fs::write(&archive, "corrupt").unwrap();
+        assert!(engine.retry_archive().is_err());
+        assert!(engine.health_check().is_err());
+        assert_eq!(fs::read_to_string(&archive).unwrap(), "corrupt");
+        fs::remove_file(&archive).unwrap();
+        fs::create_dir(&archive).unwrap();
+        assert!(engine.retry_archive().is_err());
+        assert_eq!(engine.data.days[day].presses, 42);
+        fs::remove_dir(&archive).unwrap();
+        engine.retry_archive().unwrap();
+        assert_eq!(engine.health_check().unwrap(), 0);
+        assert_eq!(engine.local_personal_days()[day].presses, 42);
+        fs::write(&hot, seed).unwrap(); // crash after annual file commit
+        let mut engine = ActivityEngine::load(&dir);
+        assert_eq!(engine.local_personal_days()[day].presses, 42);
+        assert!(!engine.data.days.contains_key(day));
+        let replacement = r#"{"version":1,"exportedAt":"2026-01-01T00:00:00Z","days":{}}"#;
+        assert!(engine
+            .preview_restore(replacement, BackupImportMode::Replace)
+            .is_ok());
+        assert!(engine.rollback_json().is_err());
+        engine
+            .import_backup_json(replacement, BackupImportMode::Replace, None)
+            .unwrap();
+        let rollback = ActivityEngine::validate_backup(&engine.rollback_json().unwrap()).unwrap();
+        assert_eq!(rollback.days[day].presses, 42);
+        assert!(!engine.local_personal_days().contains_key(day));
+        engine.clear_local_history().unwrap();
+        assert!(engine.rollback_json().is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn annual_archive_cold_hot_split_and_sync_folder_isolation() {
         let dir = temp_dir("v13_archive_sync");
         let sync_dir = dir.join("sync");
@@ -810,7 +940,7 @@ mod tests {
               }}
             }}"#
         );
-        std::fs::write(sync_dir.join("device-mac-peer-1.json"), mac_peer).unwrap();
+        std::fs::write(sync_dir.join("device-mac-peer-1.json"), &mac_peer).unwrap();
 
         eng.settings.sync_folder = Some(sync_dir.to_string_lossy().to_string());
         let peers = eng.sync_folder_now().unwrap();
@@ -825,9 +955,72 @@ mod tests {
 
         let exported: serde_json::Value = serde_json::from_str(&eng.export_backup_json().unwrap()).unwrap();
         assert_eq!(exported["days"][past_day]["presses"], 700);
-        assert_eq!(exported["days"][today]["presses"], 150);
+        assert_eq!(exported["days"][&today]["presses"], 150);
+
+        let copy = sync_dir.join("device-renamed.json");
+        let corrected = mac_peer.replace("400,", "500,");
+        std::fs::write(&copy, &corrected).unwrap();
+        assert_eq!(eng.sync_folder_now().unwrap(), 0);
+        assert!(eng.sync_warning.is_some());
+        assert_eq!(eng.combined_days()[&today].presses, 550);
+        std::fs::write(&copy, corrected.replace("10:00:00Z", "11:00:00Z")).unwrap();
+        assert_eq!(eng.sync_folder_now().unwrap(), 1);
+        assert_eq!(eng.combined_days()[&today].presses, 650);
+        std::fs::write(&copy, "corrupt").unwrap();
+        assert_eq!(eng.sync_folder_now().unwrap(), 0);
+        assert_eq!(eng.combined_days()[&today].presses, 650);
+        assert!(eng
+            .import_backup_json(&mac_peer, BackupImportMode::ExternalDevice, None)
+            .is_err());
+        let last_success = eng.last_sync_at.clone();
+        std::fs::rename(&sync_dir, dir.join("offline")).unwrap();
+        assert!(eng.sync_folder_now().is_err());
+        assert_eq!(eng.last_sync_at, last_success);
+        assert!(eng.sync_dirty);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_session_and_permission_gate_input() {
+        let dir = temp_dir("input_gates");
+        let mut eng = ActivityEngine::load(&dir);
+        let now = beijing_now();
+        let key = |e: &mut ActivityEngine| e.record_key_at(now, 0x41, false, false, false, false, false);
+        eng.set_collect_activity(true);
+        eng.set_input_unavailable(false);
+        key(&mut eng);
+        eng.set_collect_activity(false);
+        key(&mut eng);
+        eng.set_collect_activity(true);
+        eng.set_session_locked(true);
+        eng.set_session_disconnected(true);
+        eng.set_session_disconnected(false);
+        key(&mut eng);
+        eng.set_session_locked(false);
+        eng.set_suspended(true);
+        key(&mut eng);
+        eng.set_suspended(false);
+        eng.set_input_unavailable(true);
+        key(&mut eng);
+        eng.set_input_unavailable(false);
+        key(&mut eng);
+        assert_eq!(eng.data.days[&beijing_day_key(now)].presses, 2);
+        let mut local = DailyActivity {
+            distance: 100.,
+            screen_distance: Some(crate::model::CursorDistance {
+                points: 90.,
+                meters: 2.,
+            }),
+            ..Default::default()
+        };
+        let peer = DailyActivity {
+            distance: 50.,
+            ..Default::default()
+        };
+        local.merge_additive(&peer, 0.1);
+        assert!((local.cursor_meters(0.1) - 8.).abs() < 1e-9);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -892,7 +1085,9 @@ mod tests {
         assert_eq!(day5.presses, 501);
         assert_eq!(day5.keys.get("A").copied(), Some(201));
         assert_eq!(day5.mouse_clicks.as_ref().unwrap().middle_count(), 3);
-        assert_eq!(day5.rhythm.as_ref().unwrap().get(&48).unwrap().active_minutes, 13);
+        // The same minute may have been active on both devices. V1.4 takes the slot maximum.
+        assert_eq!(day5.rhythm.as_ref().unwrap().get(&48).unwrap().active_minutes, 12);
+        assert_eq!(day5.rhythm.as_ref().unwrap().get(&48).unwrap().presses, 501);
 
         // Friends leaderboard upload MUST remain isolated to THIS device only (presses = 1, not 501!)
         let scores = eng.scores_for("g1");

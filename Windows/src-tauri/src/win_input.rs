@@ -58,6 +58,22 @@ pub mod platform {
         pending_middle_pt: Option<(i32, i32)>,
     }
 
+    fn hide_suspended_panel(state: &HookState) {
+        if state
+            .engine
+            .lock()
+            .is_ok_and(|e| e.session_locked || e.session_disconnected || e.is_suspended)
+        {
+            if let Some(win) = state
+                .app_handle
+                .as_ref()
+                .and_then(|a| a.get_webview_window("floating"))
+            {
+                let _ = win.hide();
+            }
+        }
+    }
+
     static HOOK_STATE: OnceLock<Mutex<HookState>> = OnceLock::new();
 
     fn wide(s: &str) -> Vec<u16> {
@@ -155,6 +171,7 @@ pub mod platform {
                         state.pending_right = false;
                         state.pending_middle = false;
                         win_session::handle_power_event(&state.engine, wparam);
+                        hide_suspended_panel(&state);
                     }
                 }
                 1
@@ -167,6 +184,7 @@ pub mod platform {
                         state.pending_right = false;
                         state.pending_middle = false;
                         win_session::handle_wts_session_event(&state.engine, wparam);
+                        hide_suspended_panel(&state);
                     }
                 }
                 0

@@ -99,6 +99,8 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
 final class MainWorkspaceModel: ObservableObject {
     @Published var selectedTab: MainTab = .today
     @Published var showsShareSheet = false
+    @Published var insight: InsightTab?
+    var insightDays = 30
 }
 
 @MainActor
@@ -117,6 +119,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     let activity = ActivityStore()
+    lazy var floating = FloatingPanel(activity)
     lazy var friends = FriendsStore(activity: activity)
     let workspace = MainWorkspaceModel()
     let theme = ThemeStore()
@@ -135,6 +138,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = friends
+        _ = floating
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.action = #selector(handleStatusItemClick)
         status.button?.target = self
@@ -237,6 +241,15 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         shareItem.target = self
         shareItem.isEnabled = activity.canShareToday
         menu.addItem(shareItem)
+        menu.addItem(.separator())
+        let toggle =
+            floating.options.enabled ? L10n.t("关闭悬浮窗", "Hide floating window") : L10n.t("显示悬浮窗", "Show floating window")
+        menu.addItem(withTitle: toggle, action: #selector(toggleFloating), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.t("取消穿透", "Restore clicks"), action: #selector(restoreClicks), keyEquivalent: "")
+            .target = self
+        menu.addItem(
+            withTitle: L10n.t("重置悬浮窗位置", "Reset floating position"), action: #selector(resetFloating), keyEquivalent: ""
+        ).target = self
 
         menu.addItem(.separator())
         let quitItem = NSMenuItem(title: L10n.t("退出键鼠趣味榜", "Quit KeyMouseRank"), action: #selector(quitAppFromMenu), keyEquivalent: "q")
@@ -248,6 +261,9 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         statusItem.menu = nil
     }
 
+    @objc private func toggleFloating() { floating.options.enabled.toggle() }
+    @objc private func restoreClicks() { floating.clickThrough = false }
+    @objc private func resetFloating() { floating.reset() }
     @objc private func toggleTrackingFromMenu() { activity.toggleTracking() }
     @objc private func openTodayFromMenu() { open(.today) }
     @objc private func openShareFromMenu() { open(.share) }
@@ -565,6 +581,10 @@ struct MainWorkspaceView: View {
         .navigationSplitViewStyle(.balanced)
         .tint(theme.current.primary)
         .preferredColorScheme(theme.appearance.colorScheme)
+        .sheet(item: $workspace.insight) { tab in
+            InsightView(store: activity, theme: theme.current, tab: tab, length: workspace.insightDays)
+                .preferredColorScheme(theme.appearance.colorScheme)
+        }
         .sheet(isPresented: $workspace.showsShareSheet) {
             ShareView(day: activity.today, stats: activity.current,
                       nickname: friends.membership?.nickname, rank: friends.todayPressRank,
@@ -654,6 +674,16 @@ struct MainWorkspaceView: View {
         }
     }
 
+    private var insightEntries: [InsightTab] {
+        switch workspace.selectedTab {
+        case .today, .report: return [.profile]
+        case .history: return [.compare]
+        case .atlas: return [.records, .practice]
+        case .settings: return [.devices]
+        default: return []
+        }
+    }
+
     private var topBar: some View {
         let statusColor: Color = activity.status == .active ? .green : .orange
         return HStack(spacing: 12) {
@@ -670,6 +700,11 @@ struct MainWorkspaceView: View {
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(statusColor.opacity(0.14), in: Capsule())
 
+            ForEach(insightEntries) { destination in
+                Button(destination.label) {
+                    workspace.insightDays = 30; workspace.insight = destination
+                }
+            }
             themeMenu
 
             Button { workspace.showsShareSheet = true } label: {
@@ -999,7 +1034,13 @@ struct TodayDashboardView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
 
-                if !example, let warning = activity.storageWarning {
+                if !example {
+                    FirstWeekNotice(store: activity) { days in
+                        controller.workspace.insightDays = days
+                        controller.workspace.insight = .profile
+                    }
+                }
+                if !example, let warning = activity.storageWarning ?? activity.archiveWarning {
                     Text(warning).font(.callout).foregroundStyle(.orange)
                 }
 
@@ -1760,6 +1801,7 @@ struct SettingsView: View {
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
     @State private var startupHint = ""
     @State private var clearHistory = false
+    @State private var removingPeer: ExternalDeviceSnapshot?
     @State private var leavingSession: FriendsStore.GroupSession?
     @State private var forceRemovingSession: FriendsStore.GroupSession?
     @State private var settingsDiagnostic: ConnectionDiagnostic?
@@ -1802,24 +1844,29 @@ struct SettingsView: View {
             Button("取消", role: .cancel) {}
             Button("清除", role: .destructive) { activity.clearLocalHistory() }
         } message: {
-            Text("这会清除当前 Mac 上的累计数据。好友榜数据可通过关闭共享移除。")
+            Text(
+                L10n.t(
+                    "将清除本机每日记录、归档、回滚副本、纪录已读标记、快捷键解锁与历史练习进度。本周进度归零，保留本周计划、快捷键收藏、其他设备快照及自行导出的备份。好友榜授权和累计不变。",
+                    "Removes local history, archives, rollback copies, read markers, unlocks and practice history. Weekly progress resets. This week’s selection, favorites, other devices, exported backups and group sharing stay intact."
+                ))
         }
-        .alert("导入本机汇总备份", isPresented: $showImportModeAlert) {
-            Button("作为其他设备叠加合账（Mac+Win 双持）") { performImport(mode: .externalDevice) }
-            Button("单设备合并（保留较大值）") { performImport(mode: .merge) }
-            Button("覆盖当前本机历史", role: .destructive) { performImport(mode: .replace) }
-            Button("取消", role: .cancel) {
-                pendingImportData = nil
-                pendingImportPreview = nil
+        .sheet(
+            isPresented: $showImportModeAlert,
+            onDismiss: {
+                pendingImportData = nil; pendingImportPreview = nil
             }
-        } message: {
-            if let preview = pendingImportPreview,
-               preview.deviceId != activity.deviceID,
-               let label = preview.deviceLabel, !label.isEmpty {
-                Text("检测到来自其他设备「\(label)」的备份（\(preview.days.count) 天记录）。选择「作为其他设备叠加合账」将在本机历史与报告中累加显示，且不污染本机记录或好友榜，可随时一键移除。")
-            } else {
-                Text("备份文件仅包含每日统计汇总与已解锁快捷键。单设备合并保留同日较大值；双持合账可将其他电脑数据叠加展示且可随时移除。")
-            }
+        ) {
+            if let backup = pendingImportPreview { RestorePreview(store: activity, backup: backup, submit: performImport) }
+        }
+        .alert(
+            L10n.t("移除外部设备快照？", "Remove device snapshot?"),
+            isPresented: Binding(get: { removingPeer != nil }, set: { if !$0 { removingPeer = nil } }),
+            presenting: removingPeer
+        ) { peer in
+            Button(L10n.t("取消", "Cancel"), role: .cancel) {}
+            Button(L10n.t("移除", "Remove"), role: .destructive) { activity.removeExternalDevice(id: peer.id) }
+        } message: { _ in
+            Text(L10n.t("只影响本机展示。同步目录仍启用时可能再次导入。", "Only changes local views. Folder sync may import it again."))
         }
         .alert(
             leavingSession?.membership.owner == true ? "解散或退出小组？" : "退出小组？",
@@ -1871,6 +1918,11 @@ struct SettingsView: View {
                 activity.toggleTracking()
             }
 
+            FloatingSettings(panel: controller.floating)
+            InputCheck(store: activity) {
+                controller.workspace.insightDays = 7
+                controller.workspace.insight = .profile
+            }
             Toggle("登录后启动", isOn: Binding(get: { startsAtLogin }, set: updateLogin))
             if !startupHint.isEmpty { Text(startupHint).font(.caption).foregroundStyle(.secondary) }
             Picker("菜单栏显示", selection: $controller.menuBarDisplayMode) {
@@ -1890,6 +1942,29 @@ struct SettingsView: View {
                 Text("本机设备名").font(.caption).foregroundStyle(.secondary)
                 TextField("我的 Mac", text: $activity.deviceLabel)
                     .textFieldStyle(.roundedBorder)
+            }
+            if let issue = activity.archiveWarning {
+                Text(issue).foregroundStyle(.orange)
+                Button(L10n.t("重试归档", "Retry archive")) { activity.retryArchive() }
+            }
+            HStack {
+                Button(L10n.t("数据检查", "Check history")) {
+                    do {
+                        let count = try activity.checkHistory()
+                        backupNoticeIsError = count > 0
+                        backupNotice = L10n.t(
+                            "本机与归档重叠 \(count) 天，已检查日期、计数、时段与设备。",
+                            "\(count) overlapping days. Dates, counters, slots and devices checked.")
+                    } catch {
+                        backupNoticeIsError = true;
+                        backupNotice = L10n.t("数据校验未通过，原始记录已保留。", "Validation failed. Original records retained.")
+                    }
+                }
+                if activity.hasRollback {
+                    Button(L10n.t("预览回滚", "Preview rollback")) {
+                        if let raw = try? activity.rollbackData() { prepareImport(raw) }
+                    }
+                }
             }
             Text("本机数据导出与备份（仅每日汇总，不含原始按键）")
                 .font(.caption.weight(.medium))
@@ -1956,11 +2031,7 @@ struct SettingsView: View {
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Button("移除", role: .destructive) {
-                                activity.removeExternalDevice(id: ext.deviceId)
-                                backupNoticeIsError = false
-                                backupNotice = "已移除「\(ext.label)」的合账数据。"
-                            }
+                            Button("移除",role:.destructive) { removingPeer=ext }
                             .font(.caption)
                         }
                         .padding(.horizontal, 8).padding(.vertical, 5)
@@ -2335,13 +2406,20 @@ struct SettingsView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let data = try Data(contentsOf: url)
-            pendingImportData = data
-            pendingImportPreview = activity.inspectBackup(data)
-            showImportModeAlert = true
+            prepareImport(data)
         } catch {
             backupNoticeIsError = true
             backupNotice = "无法读取备份文件。"
         }
+    }
+
+    private func prepareImport(_ data: Data) {
+        guard let preview = activity.inspectBackup(data) else {
+            backupNoticeIsError = true
+            backupNotice = L10n.t("版本不支持、日期或数据无效，已取消导入。", "Unsupported version or invalid backup. Import cancelled.")
+            return
+        }
+        pendingImportData = data; pendingImportPreview = preview; showImportModeAlert = true
     }
 
     private func performImport(mode: BackupImportMode) {
