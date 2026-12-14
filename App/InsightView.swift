@@ -208,9 +208,10 @@ struct InsightView: View {
             }.padding().background(theme.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
             coverageDetails(p)
             if p.rows.count > 0 && current.title == .forming {
-                Text(
-                    L10n.t("已记录累计", "Recorded totals") + " · " + fmt(p.sample(.presses, average: false).value) + " "
-                        + L10n.t("键", "keys") + " · " + fmt(p.sample(.distance, average: false).value, 1) + " m")
+                let pressesText = fmt(p.sample(.presses, average: false).value)
+                let metersText = fmt(p.sample(.distance, average: false).value, 1)
+                let totalsLine = "\(L10n.t("已记录累计", "Recorded totals")) · \(pressesText) \(L10n.t("键", "keys")) · \(metersText) m"
+                Text(totalsLine)
             }
             if let hours = p.hourly {
                 HStack(alignment: .bottom, spacing: 4) {
@@ -631,19 +632,21 @@ struct InsightView: View {
                     L10n.t("光标", "Cursor") + " \(fmt(meters[i],1)) m · "
                         + (distance > 0 ? fmt(100 * meters[i] / distance, 1) + "%" : "—"))
                 ProgressView(value: distance > 0 ? meters[i] / distance : 0)
-                Text(
-                    L10n.t("滚轮", "Scroll") + " " + fmt(p.sample(.scroll, average: false).value, 1) + " m · "
-                        + fmt(p.sample(.notches, average: false).value) + " " + HistoryMetric.notches.unit + " · "
-                        + HistoryMetric.clicks.displayName + " " + fmt(p.sample(.clicks, average: false).value))
+                let scrollText = fmt(p.sample(.scroll, average: false).value, 1)
+                let notchesText = fmt(p.sample(.notches, average: false).value)
+                let clicksText = fmt(p.sample(.clicks, average: false).value)
+                let deviceSummary = "\(L10n.t("滚轮", "Scroll")) \(scrollText) m · \(notchesText) \(HistoryMetric.notches.unit) · \(HistoryMetric.clicks.displayName) \(clicksText)"
+                Text(deviceSummary)
                 let shares = p.keyShares
                 let top =
                     shares.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.max(by: { shares[$0]! < shares[$1]! })
                     ?? "—"
                 let peak = p.hourly?.enumerated().max(by: { $0.element < $1.element })?.offset
-                Text(
-                    L10n.t("高峰", "Peak") + " " + (peak.map { "\($0):00" } ?? "—") + " · " + LocalizedKeyName.display(top)
-                        + " · " + HistoryMetric.shortcuts.displayName + " " + fmt(p.sample(.shortcuts, average: false).value)
-                )
+                let peakText = peak.map { "\($0):00" } ?? "—"
+                let topKeyText = LocalizedKeyName.display(top)
+                let shortcutsText = fmt(p.sample(.shortcuts, average: false).value)
+                let detailLine = "\(L10n.t("高峰", "Peak")) \(peakText) · \(topKeyText) · \(HistoryMetric.shortcuts.displayName) \(shortcutsText)"
+                Text(detailLine)
                 HStack {
                     Button(InsightTab.profile.label) {
                         scope = device.0
