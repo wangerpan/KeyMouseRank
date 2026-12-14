@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.2.0/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.3.0-success)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v1.4.0-success)](CHANGELOG.md)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -24,13 +24,15 @@
   - macOS 使用 `CGEvent.tapCreate(..., options: .listenOnly)`，并在 `IsSecureEventInputEnabled()` 开启（如密码框输入）时自动静默跳过；Windows 使用 Raw Input（`RIDEV_INPUTSINK`）并配合锁屏/睡眠状态监听暂停统计。
 - **丰富的日常洞察与年度报告**
   - 今日实时面板、历史趋势与活跃热力图、物理趣味换算（操场圈数 / 按键做功）、节律 15 分钟峰值、快捷键图鉴、个人键帽馆、年度总结以及多风格分享卡片。
+  - **个人成长与探索（v1.4）**：本地派生个人键鼠档案与五维雷达图、历史数据双区间自由对比、个人纪录与里程碑时间轴、按平台隔离的快捷键养成计划、多设备贡献分析，以及 5 套隐私优先 3× PNG 分享卡模板。
+  - **可选桌面实时悬浮窗（v1.4）**：默认关闭的轻量只读悬浮窗，支持尺寸/透明度/置顶/非持久化鼠标穿透及菜单栏或托盘快捷恢复。
   - **macOS 桌面小组件**（WidgetKit Small / Medium）实时展示今日按键、鼠标距离、连续工作日与好友榜摘要。
 - **跨平台好友榜与小组挑战**
   - 支持多小组并行、8 位邀请码（`/join/<CODE>` 落地页）、小组内昵称修改、群主转让，以及**跨设备 7 天一次性恢复口令（`KMR-REC-...`）**。
-  - 支持可选展示跨平台设备标识（`macOS` / `Windows`）、每日好友点赞互动，以及 10 秒前后台自动刷新。
+  - 支持可选展示跨平台设备标识（`macOS` / `Windows`）、每日好友点赞互动、10 秒前后台自动刷新，以及基于协议 v1.4 的**小组自定义挑战**（`key_set` / `cursor_relay` / `scroll_climb` / `everyone` / `matching`，含 24 小时补传结算与逐场确认报名）。
   - 默认仅同步日期、当日按键总数与光标逻辑距离；挑战扩展指标、平台标识均需单独开启，关闭共享立即撤回服务端个人记录。
-- **个人备份 v2（多设备安全合并）**
-  - 支持导出 JSON 个人历史备份，在同一份历史数据上进行「仅增量合并」或「覆盖导入」，兼容多设备同时使用时的个人汇总合并。
+- **个人备份 v2、同步目录与数据可靠性**
+  - 支持导出 JSON 个人历史备份，在同一份历史数据上进行「仅增量合并」或「覆盖导入」，兼容多设备同步目录自动合账；v1.4 升级 5 步原子跨年归档校验、只读数据体检及覆盖恢复前可预览回滚副本。
 - **零外部依赖的好友榜后端（支持自建）**
   - 内置开箱即用的好友榜端点，同时提供纯 Python 标准库 + SQLite WAL 实现的 [`Server/server.py`](Server/server.py)，可一条命令本地启动或配合 Caddy / Docker 部署到局域网与云服务器。
 
@@ -105,6 +107,7 @@ python3 -m unittest discover -s Server -v
 ## 文档导航
 
 - **版本变更记录**：[CHANGELOG.md](CHANGELOG.md)（[English](CHANGELOG.en.md)）
+- **V1.4 需求规范与 UI 原型**：[docs/v1.4.0/roadmap_and_spec.md](docs/v1.4.0/roadmap_and_spec.md)（[交互 UI 原型](docs/v1.4.0/ui_design.html)）
 - **V1.3 需求规范与 UI 原型**：[docs/v1.3.0/roadmap_and_spec.md](docs/v1.3.0/roadmap_and_spec.md)（[交互 UI 原型](docs/v1.3.0/ui_design.html)）
 - **V1.2 统一规范与双端架构**：[docs/v1.2.0/roadmap_and_spec.md](docs/v1.2.0/roadmap_and_spec.md)（[English](docs/v1.2.0/roadmap_and_spec.en.md)）
 - **V1.2 本地 / Docker / Caddy 部署指南**：[docs/v1.2.0/local_deployment_guide.md](docs/v1.2.0/local_deployment_guide.md)（[English](docs/v1.2.0/local_deployment_guide.en.md)）

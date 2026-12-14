@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.2.0/roadmap_and_spec.en.md)
-[![Version](https://img.shields.io/badge/Release-v1.2.1-success)](CHANGELOG.en.md)
+[![Version](https://img.shields.io/badge/Release-v1.4.0-success)](CHANGELOG.en.md)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -24,13 +24,15 @@
   - macOS uses `CGEvent.tapCreate(..., options: .listenOnly)` and automatically drops keyboard events while `IsSecureEventInputEnabled()` is active (e.g. password fields). Windows uses Raw Input (`RIDEV_INPUTSINK`) and automatically pauses collection on lock/sleep session events.
 - **Playful Daily Insights & Annual Report**
   - Today live dashboard, history heatmaps & streaks, real-world physical conversions (running-track laps & key press force), 15-minute rhythm peaks, shortcut atlas, keycap collection, annual reports, and themed share cards.
+  - **Personal Growth & Exploration (v1.4)**: Locally derived personal profile with 5-axis radar, freeform dual-range historical comparison, personal records & milestone timelines, per-platform shortcut practice plans, multi-device contribution analytics, and 5 privacy-first 3× PNG share templates.
+  - **Optional Live Floating Window (v1.4)**: Off-by-default read-only desktop readout with size, opacity, pinning, non-persisted click-through, and menu bar / tray recovery actions.
   - **macOS Desktop Widgets** (WidgetKit Small & Medium) showing daily totals, streak, and friends rank summaries.
 - **Cross-Platform Friends Leaderboard & Group Challenges**
   - Supports multiple groups, 8-character invite codes (with `/join/<CODE>` web landing page), nickname updates, owner transfer, and **single-use 7-day recovery codes (`KMR-REC-...`)** for cross-device migration.
-  - Supports opt-in cross-platform device badges (`macOS` / `Windows`), daily friend kudos, and automatic 10-second foreground polling while viewing the Friends tab.
+  - Supports opt-in cross-platform device badges (`macOS` / `Windows`), daily friend kudos, automatic 10-second foreground polling, and protocol v1.4 **custom group challenges** (`key_set`, `cursor_relay`, `scroll_climb`, `everyone`, `matching`) with 24-hour settling and per-event explicit consent.
   - By default, only the calendar day, daily keystroke count, and logical cursor distance are synced. Challenge stats and platform badges require explicit opt-in, and disabling sharing immediately withdraws the member's server records.
-- **Personal Backup v2 (Multi-Device Additive Merge)**
-  - Export and import personal JSON backups with additive merge or full replacement modes, safely merging personal stats across multiple devices.
+- **Personal Backup v2, Sync Folder & Data Reliability**
+  - Export and import personal JSON backups with additive merge or full replacement modes, plus decentralized Sync Folder multi-device merging; v1.4 adds 5-step atomic annual archive commits, read-only history health checks, and rollback preview before destructive restores.
 - **Zero-Dependency Backend (Self-Hostable)**
   - Ships with a ready-to-use default endpoint and a pure Python Standard Library + SQLite WAL server ([`Server/server.py`](Server/server.py)) that runs with one command or behind Caddy / Docker.
 
@@ -105,6 +107,8 @@ For multi-device LAN HTTPS (Caddy), Docker deployment, consistent SQLite WAL bac
 ## Documentation Index
 
 - **Changelog**: [CHANGELOG.en.md](CHANGELOG.en.md) ([简体中文](CHANGELOG.md))
+- **V1.4 Spec & UI Prototype**: [docs/v1.4.0/roadmap_and_spec.md](docs/v1.4.0/roadmap_and_spec.md) ([Interactive Prototype](docs/v1.4.0/ui_design.html))
+- **V1.3 Spec & UI Prototype**: [docs/v1.3.0/roadmap_and_spec.md](docs/v1.3.0/roadmap_and_spec.md) ([Interactive Prototype](docs/v1.3.0/ui_design.html))
 - **V1.2 Spec & Cross-Platform Alignment**: [docs/v1.2.0/roadmap_and_spec.en.md](docs/v1.2.0/roadmap_and_spec.en.md) ([简体中文](docs/v1.2.0/roadmap_and_spec.md))
 - **V1.2 Local / Docker / Caddy Deployment Guide**: [docs/v1.2.0/local_deployment_guide.en.md](docs/v1.2.0/local_deployment_guide.en.md) ([简体中文](docs/v1.2.0/local_deployment_guide.md))
 - **Contributing Guide**: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) ([简体中文](CONTRIBUTING.md))
