@@ -719,4 +719,33 @@ final class KeyMouseRankTests: XCTestCase {
         controller.recordActivity(at: base.addingTimeInterval(49 * 60), day: day)
         XCTAssertEqual(controller.currentContinuousMinutes, 1)
     }
+
+    func testGitHubReleaseOnlyAcceptsStableProjectTags() {
+        let base = "https://github.com/wangerpan/KeyMouseRank/releases/tag/"
+        XCTAssertEqual(ReleaseMetadata.githubRelease(location: base + "v1.4.1")?.tag_name, "v1.4.1")
+        for path in ["v1.4.1-beta", "v1.4.1/other", "../v1.4.1", "v1.4.1?next=x"] {
+            XCTAssertNil(ReleaseMetadata.githubRelease(location: base + path))
+        }
+        XCTAssertNil(ReleaseMetadata.githubRelease(location: "https://github.com/other/app/releases/tag/v1.4.1"))
+    }
+
+    @MainActor
+    func testExecutableReplacementTriggersPermissionWarning() throws {
+        let fileURL = makeTempFileURL()
+        let dir = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let execURL = dir.appending(path: "KeyMouseRank")
+        try Data("v1".utf8).write(to: execURL)
+
+        let store = ActivityStore(fileURL: fileURL, executableURL: execURL)
+        XCTAssertNil(store.permissionWarning)
+
+        store.checkExecutableIntegrity()
+        XCTAssertNil(store.permissionWarning)
+
+        try Data("v2".utf8).write(to: execURL, options: .atomic)
+        store.checkExecutableIntegrity()
+        XCTAssertNotNil(store.permissionWarning)
+    }
 }

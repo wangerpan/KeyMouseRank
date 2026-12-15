@@ -39,7 +39,8 @@ class RankServerTests(unittest.TestCase):
         for key, value in (headers or {}).items():
             req.add_header(key, value)
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            # Loopback fixtures must stay local even when the OS has a proxy configured.
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5) as resp:
                 raw = resp.read().decode("utf-8")
                 ctype = resp.headers.get("Content-Type", "")
                 return resp.status, (json.loads(raw) if "application/json" in ctype else raw)
@@ -470,6 +471,14 @@ class RankServerTests(unittest.TestCase):
         self.assertAlmostEqual(ch["scrollMeters"], 115.0)
         self.assertAlmostEqual(ch["ownScrollMeters"], 45.0)
         self.assertTrue(any(a["kind"] == "scroll_surfer" for a in ch["awards"]))
+        # A mixed group must remain readable by the old Swift enum, even after the award is saved.
+        for version, visible in (("121", False), ("1.2.1", False), ("130", True), ("1.4.0", True)):
+            with self.subTest(version=version):
+                status, report = self.request("GET", "/v1/challenges", token=tok1,
+                                              headers={"User-Agent": f"KeyMouseRank/{version} CFNetwork/1 Darwin/25"})
+                self.assertEqual(status, 200)
+                self.assertEqual(any(a["kind"] == "scroll_surfer" for a in report["awards"]), visible)
+                self.assertEqual(report["scrollMeters"], 115.0)
         self.assertTrue(any(f["title"] == "滚轮冲浪手" and f["nickname"] == "阿攀" for f in ch["recaps"][0]["funAwards"]))
 
         # Bilingual landing page

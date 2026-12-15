@@ -1,4 +1,5 @@
 import { FloatingSettings } from "./Floating";
+import { appVersion, isNewerRelease } from "../utils/version";
 import { clearProgress, recorded } from "../utils/insights";
 import { InputCheck } from "./InputCheck";
 import { useEffect, useState } from "react";
@@ -455,9 +456,9 @@ export function SettingsView({
 
         <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }} className="row-bar">
           <div>
-            <strong style={{ fontSize: 13 }}>{t("版本与轻量检查更新（M7）", "Version & Updates", lang)}</strong>
+            <strong style={{ fontSize: 13 }}>{t("版本与更新", "Version & Updates", lang)} · v{appVersion}</strong>
             <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              {updateMsg || t("仅发起只读版本查询，零设备标识上报 · 当前 v1.3.0", "Read-only version check, zero telemetry · v1.3.0", lang)}
+              {updateMsg || t("仅查询版本，不上传设备标识", "Read-only version check. No device identifiers are sent.", lang)}
             </div>
           </div>
           <button
@@ -468,9 +469,9 @@ export function SettingsView({
               try {
                 const rel = await api.checkUpdates();
                 setUpdateMsg(
-                  rel.tag_name.replace(/^v/i, "") === "1.3.0"
-                    ? t("当前已是最新版本 v1.3.0", "Up to date: v1.3.0", lang)
-                    : t(`发现新版本 ${rel.tag_name}`, `New release available: ${rel.tag_name}`, lang)
+                  isNewerRelease(rel.tag_name)
+                    ? t(`发现新版本 ${rel.tag_name}`, `New release available: ${rel.tag_name}`, lang)
+                    : t("当前已是最新版本", "Up to date", lang)
                 );
               } catch (e) {
                 setUpdateMsg(String(e));

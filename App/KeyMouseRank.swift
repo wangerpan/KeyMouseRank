@@ -151,6 +151,10 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in self?.updateStatusItem() }
         .store(in: &statusCancellables)
+        activity.$permissionWarning
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateStatusItem() }
+            .store(in: &statusCancellables)
         updateStatusItem()
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(revealMainWindow),
                                                             name: revealTodayNotification, object: nil)
@@ -164,22 +168,34 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         guard let statusItem, let button = statusItem.button else { return }
         let symbolName: String
         let disabledAppearance: Bool
-        switch activity.status {
-        case .active:
-            symbolName = "keyboard"
-            disabledAppearance = false
-        case .paused:
-            symbolName = "keyboard"
-            disabledAppearance = true
-        case .unauthorized, .unavailable:
+        if activity.permissionWarning != nil {
             symbolName = "exclamationmark.triangle"
             disabledAppearance = false
+        } else {
+            switch activity.status {
+            case .active:
+                symbolName = "keyboard"
+                disabledAppearance = false
+            case .paused:
+                symbolName = "keyboard"
+                disabledAppearance = true
+            case .unauthorized, .unavailable:
+                symbolName = "exclamationmark.triangle"
+                disabledAppearance = false
+            }
         }
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "键鼠趣味榜")
         image?.isTemplate = true
         button.image = image
         button.appearsDisabled = disabledAppearance
-        button.toolTip = "键鼠趣味榜 · \(activity.status.rawValue)"
+        if activity.permissionWarning != nil {
+            button.toolTip = L10n.t(
+                "键鼠趣味榜 · 输入监控权限可能已失效（请重启应用）",
+                "KeyMouseRank · Input Monitoring may be stale (relaunch required)"
+            )
+        } else {
+            button.toolTip = "键鼠趣味榜 · \(activity.status.rawValue)"
+        }
 
         switch menuBarDisplayMode {
         case .iconOnly:
@@ -427,6 +443,15 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 9).padding(.vertical, 4)
                 .background(statusColor.opacity(0.14), in: Capsule())
+            }
+
+            if let warning = activity.permissionWarning {
+                Text(warning)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             }
 
             HStack(spacing: 8) {
@@ -1040,7 +1065,7 @@ struct TodayDashboardView: View {
                         controller.workspace.insight = .profile
                     }
                 }
-                if !example, let warning = activity.storageWarning ?? activity.archiveWarning {
+                if !example, let warning = activity.permissionWarning ?? activity.storageWarning ?? activity.archiveWarning {
                     Text(warning).font(.callout).foregroundStyle(.orange)
                 }
 
@@ -1918,6 +1943,12 @@ struct SettingsView: View {
                 activity.toggleTracking()
             }
 
+            if let warning = activity.permissionWarning {
+                Text(warning)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
             FloatingSettings(panel: controller.floating)
             InputCheck(store: activity) {
                 controller.workspace.insightDays = 7
@@ -2463,24 +2494,11 @@ struct SettingsView: View {
             updateMessage = "更新服务尚未配置。"
             return
         }
-        var request = URLRequest(url: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 8
-        struct ReleaseMetadata: Decodable {
-            let tag_name: String
-            let html_url: String
-        }
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  http.url?.scheme == url.scheme, http.url?.host == url.host, http.url?.port == url.port else {
-                updateMessage = "暂时无法获取最新版本信息。"
-                return
-            }
-            let release = try JSONDecoder().decode(ReleaseMetadata.self, from: data)
+            let release = try await ReleaseMetadata.fetch(url)
             if Self.isVersionNewer(release.tag_name, than: currentVersion) {
                 guard let releaseURL = URL(string: release.html_url), releaseURL.scheme == url.scheme,
-                      (releaseURL.host == url.host || releaseURL.host == "github.com"),
+                      (releaseURL.host == url.host || ReleaseMetadata.githubRelease(location: release.html_url)?.tag_name == release.tag_name),
                       releaseURL.user == nil, releaseURL.password == nil else {
                     updateMessage = "发布页地址无效。"
                     return

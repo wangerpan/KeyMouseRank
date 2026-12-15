@@ -403,6 +403,41 @@ private final class FriendsSessionDelegate: NSObject, URLSessionTaskDelegate, Se
                     newRequest request: URLRequest) async -> URLRequest? { nil }
 }
 
+struct ReleaseMetadata: Decodable {
+    let tag_name: String
+    let html_url: String
+
+    static func githubRelease(location: String) -> ReleaseMetadata? {
+        let prefix = "https://github.com/wangerpan/KeyMouseRank/releases/tag/"
+        guard location.hasPrefix(prefix) else { return nil }
+        let tag = String(location.dropFirst(prefix.count))
+        guard tag.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else { return nil }
+        return ReleaseMetadata(tag_name: tag, html_url: location)
+    }
+
+    static func fetch(_ url: URL) async throws -> ReleaseMetadata {
+        let session = URLSession(configuration: .ephemeral, delegate: FriendsSessionDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 404 && url.host == "keymouserank.objwep.chatgpt.site" {
+            // Read GitHub's release tag without following redirects or sending any member data.
+            var latest = URLRequest(url: URL(string: "https://github.com/wangerpan/KeyMouseRank/releases/latest")!,
+                                    timeoutInterval: 8)
+            latest.httpMethod = "HEAD"
+            let (_, result) = try await session.data(for: latest)
+            guard let redirect = result as? HTTPURLResponse, redirect.statusCode == 302,
+                  let location = redirect.value(forHTTPHeaderField: "Location"),
+                  let release = githubRelease(location: location) else { throw URLError(.badServerResponse) }
+            return release
+        }
+        guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(ReleaseMetadata.self, from: data)
+    }
+}
+
 @MainActor
 final class FriendsStore: ObservableObject {
     enum Pending: String, Codable { case disable, leave, disableChallenge }

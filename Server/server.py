@@ -119,6 +119,17 @@ def eligible_key(key, count, total):
     return key is not None and total >= 80 and count >= 10 and count * 100 >= total * 8
 
 
+def accepts_scroll_award(user_agent):
+    """Swift clients before build 130 decode the award kind as a closed enum."""
+    match = re.search(r"(?:^|\s)KeyMouseRank/(\d+)(?:\.(\d+))?", user_agent, re.I)
+    if not match:
+        return "CFNetwork/" not in user_agent
+    major, minor = match.groups()
+    if len(major) > 9 or (minor and len(minor) > 9):
+        return False
+    return int(major) >= 130 if minor is None else (int(major), int(minor)) >= (1, 3)
+
+
 CUSTOM_TARGETS = {
     "key_set": (6, 10, 15), "cursor_relay": (1000, 5000, 10000),
     "scroll_climb": (100, 500, 1000), "matching": (2, 3, 5), "everyone": (None,),
@@ -398,6 +409,9 @@ def ensure_schema(db):
 
 
 class RankServer(ThreadingHTTPServer):
+    # Keep simultaneous board and challenge refreshes queued while handlers start.
+    request_queue_size = max(64, ThreadingHTTPServer.request_queue_size)
+
     def __init__(self, address, database):
         self.database = database
         self.rate_lock = Lock()
@@ -1201,7 +1215,9 @@ class Handler(BaseHTTPRequestHandler):
             "ownScrollMeters": own_scroll_meters,
             "personalAwards": personal_awards,
             "participating": db.execute("SELECT 1 FROM challenge_members WHERE member_id = ?", (member["id"],)).fetchone() is not None,
-            "awards": awards,
+            "awards": awards if accepts_scroll_award(self.headers.get("User-Agent", "")) else [
+                award for award in awards if award["kind"] != "scroll_surfer"
+            ],
             "membership": membership_info,
         }
 

@@ -486,6 +486,19 @@ final class ActivityStore: ObservableObject {
         case unavailable = "统计暂不可用"
     }
 
+    private struct ExecutableStamp: Equatable {
+        let inode: UInt64?
+        let modifiedAt: Date?
+
+        static func read(_ url: URL) -> ExecutableStamp? {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+            let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value
+            let modifiedAt = attrs[.modificationDate] as? Date
+            guard inode != nil || modifiedAt != nil else { return nil }
+            return ExecutableStamp(inode: inode, modifiedAt: modifiedAt)
+        }
+    }
+
     private struct PendingMove {
         let day: String
         let minuteStamp: Int
@@ -521,6 +534,7 @@ final class ActivityStore: ObservableObject {
     )
     @Published private(set) var unlockedShortcuts: [Shortcut.ID: String] = [:]
     @Published private(set) var storageWarning: String?
+    @Published private(set) var permissionWarning: String?
     @Published private(set) var estimatedMetersPerPoint = CursorDistance.referenceMetersPerPoint
     let deviceID: String
     @Published var deviceLabel: String {
@@ -552,6 +566,8 @@ final class ActivityStore: ObservableObject {
     private var syncFolderDirty = false
     private var cannotReadHistory = false
     private let fileURL: URL
+    private let executableURL: URL?
+    private let initialExecutableStamp: ExecutableStamp?
     private let saveQueue = DispatchQueue(label: "com.opc.keymouserank.save", qos: .utility)
     private let listener = InputListener()
     private var publishTimer: Timer?
@@ -584,6 +600,7 @@ final class ActivityStore: ObservableObject {
     private var todayInputDirty = false
     private var observedSecondsDirty = false
     private var observedTickCount = 0
+    private var executableCheckTick = 0
     private var unlockedShortcutsDirty = true
     private var todayQualifiesStreak = false
     private var lastWidgetSyncAt = Date.distantPast
@@ -686,8 +703,10 @@ final class ActivityStore: ObservableObject {
         goals.handCarePressCap > 0 && current.presses >= goals.handCarePressCap
     }
 
-    init(fileURL: URL = ActivityStore.defaultFileURL) {
+    init(fileURL: URL = ActivityStore.defaultFileURL, executableURL: URL? = Bundle.main.executableURL) {
         self.fileURL = fileURL
+        self.executableURL = executableURL
+        self.initialExecutableStamp = executableURL.flatMap(ExecutableStamp.read)
         if let savedID = UserDefaults.standard.string(forKey: "deviceId"), !savedID.isEmpty {
             deviceID = savedID
         } else {
@@ -1809,9 +1828,24 @@ final class ActivityStore: ObservableObject {
         }
     }
 
+    func checkExecutableIntegrity() {
+        guard permissionWarning == nil, let url = executableURL, let initial = initialExecutableStamp else { return }
+        if ExecutableStamp.read(url) != initial {
+            permissionWarning = L10n.t(
+                "检测到应用已在磁盘上被重新构建或更新，系统「输入监控」权限可能已失效。请退出并重新启动应用；若重启后仍无统计，请在系统设置 → 隐私与安全性 → 输入监控中移除并重新添加本应用。",
+                "App binary changed on disk; Input Monitoring permission may be stale. Quit and relaunch the app, and re-add it in System Settings → Privacy & Security → Input Monitoring if counts stay at zero."
+            )
+        }
+    }
+
     private func tick() {
         let hidden = isSuspended || sessionInactive || screenLocked
         if sessionHidden != hidden { sessionHidden = hidden }
+        executableCheckTick += 1
+        if executableCheckTick >= 10 {
+            executableCheckTick = 0
+            checkExecutableIntegrity()
+        }
         flushPendingMove()
         updateObservedTime()
         let allowed = CGPreflightListenEventAccess()

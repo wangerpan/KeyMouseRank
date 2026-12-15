@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { appVersion } from "./utils/version";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AppSettings, RestoreSummary, InsightSource,
@@ -1134,7 +1135,7 @@ async function browserCall<T>(cmd: string, args?: Record<string, unknown>): Prom
       return buildPreviewSnapshot(loadPreviewSettings()) as T;
     }
     case "check_updates": {
-      return { tag_name: "v1.3.0", html_url: "https://github.com" } as T;
+      return { tag_name: `v${appVersion}`, html_url: `https://github.com/wangerpan/KeyMouseRank/releases/tag/v${appVersion}` } as T;
     }
     default:
       return null as T;

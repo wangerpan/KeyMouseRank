@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { appVersion, isNewerRelease } from "../src/utils/version.ts";
 import fixtures from "../../Tests/insight_cases.json" with { type: "json" };
 import {
   buildIndex,
@@ -121,4 +122,12 @@ test("peaks wrap at midnight and missing shortcut denominators stay out of the n
   assert.equal(result.peak, 0);
   assert.equal(result.axes[3], 100);
   assert.equal(result.axes[2], 25);
+});
+
+test("Windows only announces a newer stable version", () => {
+  assert.equal(isNewerRelease("v" + appVersion), false);
+  assert.equal(isNewerRelease("v1.3.0", "1.4.0"), false);
+  assert.equal(isNewerRelease("v1.4.1", "1.4.0"), true);
+  assert.equal(isNewerRelease("v1.10.0", "1.9.9"), true);
+  assert.equal(isNewerRelease("v2.0.0-beta", "1.4.0"), false);
 });

@@ -354,6 +354,34 @@ pub struct ReleaseCheckReply {
     pub html_url: String,
 }
 
+impl ReleaseCheckReply {
+    fn github_release(location: &str) -> Option<Self> {
+        let tag = location.strip_prefix("https://github.com/wangerpan/KeyMouseRank/releases/tag/")?;
+        let mut parts = tag.strip_prefix('v')?.split('.');
+        for _ in 0..3 {
+            let part = parts.next()?;
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+        parts.next().is_none().then(|| Self {
+            tag_name: tag.to_owned(),
+            html_url: location.to_owned(),
+        })
+    }
+}
+
+#[test]
+fn github_release_only_accepts_stable_project_tags() {
+    let base = "https://github.com/wangerpan/KeyMouseRank/releases/tag/";
+    let parse = |tag: &str| ReleaseCheckReply::github_release(&format!("{base}{tag}"));
+    assert_eq!(parse("v1.4.1").unwrap().tag_name, "v1.4.1");
+    for invalid in ["v1.4.1-beta", "v1.4.1/other", "../v1.4.1", "v1.4.1?next=x", "v1."] {
+        assert!(parse(invalid).is_none());
+    }
+    assert!(ReleaseCheckReply::github_release("https://github.com/other/app/releases/tag/v1.4.1").is_none());
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendsStateSnapshot {
@@ -935,6 +963,20 @@ impl FriendsClient {
             .send()
             .await
             .map_err(|e| format!("检查更新失败: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND
+            && metadata_url == "https://keymouserank.objwep.chatgpt.site/releases/latest.json"
+        {
+            let latest = self.http
+                .head("https://github.com/wangerpan/KeyMouseRank/releases/latest")
+                .header("User-Agent", "KeyMouseRank-Windows")
+                .send().await.map_err(|e| format!("检查更新失败: {e}"))?;
+            if latest.status() == reqwest::StatusCode::FOUND {
+                return latest.headers().get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(ReleaseCheckReply::github_release)
+                    .ok_or_else(|| "发布信息格式无效。".to_string());
+            }
+        }
         if !resp.status().is_success() {
             return Err("暂时无法获取最新版本信息。".to_string());
         }

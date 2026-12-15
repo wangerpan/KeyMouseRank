@@ -1,4 +1,5 @@
 import { FirstWeekNotice } from "./components/InputCheck";
+import { appVersion } from "./utils/version";
 import { InsightView, insightLabels, type InsightTab } from "./components/InsightView";
 import { useEffect, useRef, useState } from "react";
 import { api, listenActivityTick, listenFriendsUpdated } from "./api";
@@ -270,7 +271,7 @@ export function App() {
           <img src="/icon.png" alt="键鼠趣味榜" className="brand-icon" />
           <div>
             <div style={{ fontWeight: 700, fontSize: 13.5 }}>{t("键鼠趣味榜", "KeyMouseRank", lang)}</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Windows · v1.3.0</div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Windows · v{appVersion}</div>
           </div>
         </div>
 
