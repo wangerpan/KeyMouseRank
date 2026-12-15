@@ -7,8 +7,8 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.2.0/roadmap_and_spec.en.md)
-[![Version](https://img.shields.io/badge/Release-v1.4.0-success)](CHANGELOG.en.md)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.4.0/roadmap_and_spec.md)
+[![Version](https://img.shields.io/badge/Release-v1.4.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -16,6 +16,12 @@
 ---
 
 **KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
+
+**[Download v1.4.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank_1.4.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/SHA256SUMS.txt)
+
+If input counts stop after replacing the macOS app, quit and reopen it. If needed, remove and re-add the installed copy in **System Settings → Privacy & Security → Input Monitoring**. The Windows sidebar and Settings now show the installed version.
+
+The official leaderboard supports protocol 1.4. Client and server versions can differ. Custom challenges require the `custom_challenges` capability. For self-hosted groups, back up the database and upgrade the server before enabling scroll sharing on newer clients. [Release notes](CHANGELOG.en.md)
 
 ## Key Features
 

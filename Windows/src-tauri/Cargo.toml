@@ -1,6 +1,6 @@
 [package]
 name = "keymouserank-windows"
-version = "1.4.0"
+version = "1.4.1"
 description = "键鼠趣味榜 Windows 客户端：跨应用键鼠汇总统计与好友榜"
 authors = ["KeyMouseRank"]
 edition = "2021"

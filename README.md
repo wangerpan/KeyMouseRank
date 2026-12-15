@@ -7,8 +7,8 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.2.0/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.4.0-success)](CHANGELOG.md)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.4.0/roadmap_and_spec.md)
+[![Version](https://img.shields.io/badge/Release-v1.4.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -16,6 +16,12 @@
 ---
 
 **键鼠趣味榜（KeyMouseRank）** 是一款注重隐私的桌面应用，在 **macOS 13+**（AppKit + SwiftUI + WidgetKit）与 **Windows**（Tauri + Rust + React）上以只读方式实时汇总每天的敲击次数、鼠标移动距离、点击、滚轮与常用键帽分布，并可选择与好友组队参加每日排行榜和每周趣味挑战。
+
+**[下载 v1.4.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank_1.4.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/SHA256SUMS.txt)
+
+macOS 更新后若统计停止，请先退出并重新打开应用。仍无统计时，在**系统设置 → 隐私与安全性 → 输入监控**中移除并重新添加已安装的应用。Windows 侧栏与设置页现在显示实际安装版本。
+
+官方好友榜已支持协议 1.4。客户端与服务端可跨版本使用，自定义挑战需要服务端提供 `custom_challenges` 能力。自建小组建议先备份数据库并升级服务端，避免旧服务拒收新版滚轮汇总。[查看更新日志](CHANGELOG.md)
 
 ## 核心特性
 

@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: "版本号与系统版本 / App & OS Version"
-      placeholder: "e.g. v1.2.1 · macOS 15.2 / Windows 11 24H2 / Python 3.12"
+      placeholder: "e.g. v1.4.1 · macOS 15.2 / Windows 11 24H2 / Python 3.12"
     validations:
       required: true
   - type: textarea

@@ -1,5 +1,5 @@
 PackageIdentifier: KeyMouseRank.KeyMouseRank
-PackageVersion: 1.4.0
+PackageVersion: 1.4.1
 PackageLocale: zh-CN
 Publisher: KeyMouseRank Contributors
 PackageName: KeyMouseRank (键鼠趣味榜)
@@ -8,7 +8,7 @@ ShortDescription: Privacy-first cross-platform keyboard & mouse insights and fri
 Installers:
   - Architecture: x64
     InstallerType: nullsoft
-    InstallerUrl: https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.0/KeyMouseRank_1.4.0_x64-setup.exe
+    InstallerUrl: https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank_1.4.1_x64-setup.exe
     InstallerSha256: REPLACE_WITH_SHA256
 ManifestType: singleton
 ManifestVersion: 1.6.0

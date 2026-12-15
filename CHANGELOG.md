@@ -2,9 +2,26 @@
 
 # 更新日志 (Changelog)
 
-本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.4.0` 语义化版本，对应好友榜协议版本为 `v1.4`。
+本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.4.1` 语义化版本，对应好友榜协议版本为 `v1.4`。
 
 ---
+
+## [v1.4.1]
+
+### 修复
+
+- **macOS 输入监控提醒**。应用运行期间被更新或重新构建后，菜单栏、今日概览和设置页会提示权限可能失效。请先退出并重新打开应用，仍无统计时再到系统设置中重新授权。应用不会自动修改权限。
+- **Windows 版本显示**。侧栏和设置页改为读取实际打包版本，修复仍显示 v1.3.0 和把旧版误报为新版的问题。
+- **双端检查更新**。手动检查时，若官方更新地址返回 HTTP 404，客户端会向本项目的 GitHub Releases 查询最新正式版标签。请求不附带小组凭证或键鼠统计。
+- **Python 自建好友榜**。修复小组获得滚轮奖章后旧版 macOS 客户端可能无法解析周挑战的问题，改善多人同时刷新榜单和挑战时的连接稳定性。
+
+### 兼容性与下载
+
+官方好友榜已升级至协议 1.4，保留已有成员和成绩。自定义挑战逐场确认报名，群主取消活动时可正确处理托管网关转发的空请求体。自建服务建议先备份 SQLite 数据库，再升级服务端。
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank_1.4.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/SHA256SUMS.txt)
+
+[上一版 v1.4.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.0) · [查看代码差异](https://github.com/wangerpan/KeyMouseRank/compare/v1.4.0...v1.4.1) · [English](https://github.com/wangerpan/KeyMouseRank/blob/v1.4.1/CHANGELOG.en.md)
 
 ## [v1.4.0]
 

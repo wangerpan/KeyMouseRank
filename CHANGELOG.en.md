@@ -2,9 +2,26 @@
 
 # Changelog
 
-This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.4.0` targeting leaderboard server protocol `v1.4`.
+This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.4.1` targeting leaderboard server protocol `v1.4`.
 
 ---
+
+## [v1.4.1]
+
+### Fixes
+
+- **macOS** detects when the running app is replaced or rebuilt on disk. If Input Monitoring may be stale, the menu bar, Today and Settings explain how to restart and reauthorize the installed copy. No permissions change automatically.
+- **Windows** now displays the packaged version in the sidebar and Settings. Checking for updates only announces a newer stable release.
+- **Manual update checks** on both platforms now read the latest release tag from this GitHub repository if the official metadata endpoint returns HTTP 404. The request carries no group credentials or activity data.
+- **Self-hosted leaderboard** keeps older macOS clients working in groups that earned the Scroll Surfer medal. It also handles bursts of simultaneous board and challenge refreshes.
+
+### Compatibility and downloads
+
+The official leaderboard now runs protocol 1.4. Group challenges require explicit opt-in. Owners can cancel a challenge even when the hosting gateway forwards an empty request body. Existing memberships and scores carry over. Back up the SQLite database before upgrading the self-hosted server.
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank_1.4.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/SHA256SUMS.txt)
+
+[Previous release v1.4.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.0) · [Compare changes](https://github.com/wangerpan/KeyMouseRank/compare/v1.4.0...v1.4.1)
 
 ## [v1.4.0]
 
