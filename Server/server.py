@@ -20,6 +20,11 @@ from time import monotonic
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
 
+if __package__:
+    from . import pair_games
+else:
+    import pair_games
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups (
@@ -115,8 +120,7 @@ def week_start(day):
     return day - timedelta(days=day.weekday())
 
 
-def eligible_key(key, count, total):
-    return key is not None and total >= 80 and count >= 10 and count * 100 >= total * 8
+eligible_key = pair_games.eligible_key
 
 
 def accepts_scroll_award(user_agent):
@@ -382,7 +386,7 @@ def new_recovery_code():
 
 
 def ensure_schema(db):
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA + '\n' + pair_games.SCHEMA)
     score_cols = {row[1] for row in db.execute("PRAGMA table_info(challenge_scores)")}
     if "alt_key" not in score_cols:
         db.execute("ALTER TABLE challenge_scores ADD COLUMN alt_key TEXT")
@@ -433,6 +437,7 @@ class RankServer(ThreadingHTTPServer):
             with closing(self.connect()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 advance_custom(db, current)
+                pair_games.advance(db, current)
                 self.maybe_cleanup(db)
             self.last_settlement = current
 
@@ -514,20 +519,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             with closing(self.server.connect()) as db, db:
-                if self.command != "GET" or parsed.path.startswith("/v1/custom-challenges"):
+                if self.command != "GET" or parsed.path.startswith(("/v1/custom-challenges", "/v1/pair-games")):
                     db.execute("BEGIN IMMEDIATE")
                     self.request_day = today()
                     advance_custom(db, self.request_day)
+                    # Freeze completed predictions before accepting any late daily update.
+                    if self.server.last_settlement != self.request_day:
+                        pair_games.advance(db, self.request_day)
                 elif self.server.last_settlement != today():
                     self.server.maintain()
                 if self.command == "GET" and parsed.path == "/health":
                     result = {
                         "ready": True,
-                        "version": "1.4",
+                        "version": "1.5",
                         "capabilities": [
                             "nickname", "transfer_owner", "recovery", "landing_join",
                             "platform_badge", "kudos", "weekly_board", "monthly_board",
-                            "member_status", "scroll_challenge", "custom_challenges",
+                            "member_status", "scroll_challenge", "custom_challenges", "pair_guess_v1",
                         ],
                     }
                 else:
@@ -536,7 +544,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.maybe_cleanup(db)
             created = self.command == "POST" and parsed.path == "/v1/custom-challenges"
             self.send_json(201 if created else 200, result)
-        except Problem as error:
+        except (Problem, pair_games.PairError) as error:
             self.send_json(error.status, {"message": error.message})
         except (sqlite3.Error, OSError):
             self.send_json(503, {"message": "好友榜暂不可用，请稍后刷新。"})
@@ -561,6 +569,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.join(db, payload, path == "/v1/groups")
 
         member = self.member(db)
+        if path == "/v1/pair-games" or path.startswith("/v1/pair-games/"):
+            if urlsplit(self.path).query:
+                raise Problem(400, "不接受附加参数。")
+            if self.command in ("GET", "DELETE") and self.headers.get("Content-Length", "0") != "0":
+                raise Problem(400, "不接受附加内容。")
+            payload = self.body() if self.command in ("POST", "PUT") else {}
+            return pair_games.dispatch(db, member, self.command, path, payload, self.request_day)
         if path.startswith("/v1/custom-challenges"):
             if query:
                 raise Problem(400, "不接受附加参数。")
@@ -649,7 +664,6 @@ class Handler(BaseHTTPRequestHandler):
             enabled = self.body().get("enabled")
             if type(enabled) is not bool:
                 raise Problem(400, "共享状态无效。")
-            db.execute("UPDATE members SET sharing = ? WHERE id = ?", (enabled, member["id"]))
             if not enabled:
                 db.execute("DELETE FROM scores WHERE member_id = ?", (member["id"],))
                 db.execute("DELETE FROM kudos WHERE from_member_id = ? OR to_member_id = ?",
@@ -657,6 +671,8 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("UPDATE members SET platform = NULL, status = NULL, status_day = NULL WHERE id = ?",
                            (member["id"],))
                 self.withdraw_challenges(db, member["id"])
+            # Preserve replay protection before the disqualification trigger removes the game.
+            db.execute("UPDATE members SET sharing = ? WHERE id = ?", (enabled, member["id"]))
             return {}
         if route == ("PUT", "/v1/membership/nickname"):
             return self.update_nickname(db, member, self.body())
@@ -997,6 +1013,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def withdraw_challenges(db, member_id):
+        pair_games.cleanup(db, member_id)
         db.execute("DELETE FROM custom_participants WHERE member_id=?", (member_id,))
         db.execute("DELETE FROM challenge_members WHERE member_id = ?", (member_id,))
         db.execute("DELETE FROM challenge_scores WHERE member_id = ?", (member_id,))
@@ -1212,6 +1229,13 @@ class Handler(BaseHTTPRequestHandler):
                                                                     if row["day"] == current_key),
             "recaps": recaps,
             "ownMeters": own_meters,
+            # Private confirmation uses existing settled aggregates only. Never return the member's key.
+            "ownKeyParticipation": any(
+                row["member_id"] == member["id"] and row["day"] < current_key and (
+                    eligible_key(row["top_key"], row["key_count"], row["key_total"])
+                    or (row["alt_key"] is not None and eligible_key(row["alt_key"], row["alt_key_count"], row["key_total"]))
+                ) for row in weeks[start_key]
+            ),
             "ownScrollMeters": own_scroll_meters,
             "personalAwards": personal_awards,
             "participating": db.execute("SELECT 1 FROM challenge_members WHERE member_id = ?", (member["id"],)).fetchone() is not None,
@@ -1339,6 +1363,7 @@ class Handler(BaseHTTPRequestHandler):
         proto = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
         ua = (self.headers.get("User-Agent") or "").lower()
         is_windows = "windows" in ua
+        origin = ""
         scheme_url = f"keymouserank://join?invite={code}"
         if re.fullmatch(r"[A-Za-z0-9.-]+(?::\d{1,5})?", host):
             hostname = host.split(":", 1)[0].lower()
@@ -1362,6 +1387,9 @@ class Handler(BaseHTTPRequestHandler):
             "Download and open KeyMouseRank for macOS, then go to Friends → Join Group and enter the invite code above."
         )
         en_secondary = "Cross-platform leaderboards and weekly challenges work seamlessly across macOS 13+ and Windows 10/11."
+        if re.search(r"Android|iPhone|iPad|Mobile", self.headers.get("User-Agent", ""), re.I):
+            zh_primary = "复制邀请码，在电脑上打开键鼠趣味榜，在「好友榜 → 加入小组」中粘贴。"
+            en_primary = "Copy this code and paste it in Friends → Join Group on your computer."
         init_lang = "en" if default_en else "zh"
         return f"""<!doctype html>
 <html lang="{ 'en' if default_en else 'zh-CN' }">
@@ -1390,9 +1418,11 @@ body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Mic
 </div>
 <h1 id="title" style="font-size:22px;margin:12px 0 6px">{ 'You are invited to a group' if default_en else '邀请你加入好友小组' }</h1>
 <p id="sub" style="font-size:14px;color:#6e6e73;margin:0">{ 'Input counts are aggregated only in local memory; only opted-in daily summaries sync.' if default_en else '跨应用输入仅在本机内存聚合，只同步你授权的每日汇总。' }</p>
+<p class="hint" id="origin">{html.escape(origin)}</p>
 <div class="code" id="code">{safe_code}</div>
 <a class="btn" id="openBtn" href="{safe_url}">{ 'Open in KeyMouseRank' if default_en else '在键鼠趣味榜中打开' }</a>
 <button class="btn-sub" id="copyBtn" onclick="copyCode()">{ 'Copy 8-char Invite Code' if default_en else '复制 8 位邀请码' }</button>
+<p><a id="download" href="https://github.com/wangerpan/KeyMouseRank/releases/latest" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank">{'Download for Windows / macOS' if default_en else '下载 Windows / macOS 版'}</a></p>
 <p class="hint" id="hint">{ en_primary if default_en else zh_primary }</p>
 <p class="subhint" id="subhint">{ en_secondary if default_en else zh_secondary }</p>
 </div>
@@ -1405,6 +1435,7 @@ const COPY = {{
 function toggleLang(){{
   lang = lang === "zh" ? "en" : "zh";
   const c = COPY[lang];
+  document.getElementById("download").textContent = lang === "zh" ? "下载 Windows / macOS 版" : "Download for Windows / macOS";
   document.getElementById("badge").textContent = c.badge;
   document.getElementById("langBtn").textContent = c.btn;
   document.getElementById("title").textContent = c.title;
@@ -1414,8 +1445,18 @@ function toggleLang(){{
   document.getElementById("hint").textContent = c.hint;
   document.getElementById("subhint").textContent = c.subhint;
 }}
-function copyCode(){{
-  if (navigator.clipboard) navigator.clipboard.writeText("{safe_code}").then(()=>{{ document.getElementById("copyBtn").textContent = COPY[lang].copied; }});
+async function copyCode(){{
+  try {{
+    await navigator.clipboard.writeText("{safe_code}");
+    document.getElementById("copyBtn").textContent = COPY[lang].copied;
+  }} catch {{
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById("code"));
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.getElementById("copyBtn").textContent = lang === "zh" ? "已选中，请手动复制" : "Selected, please copy manually";
+  }}
 }}
 </script>
 </body>
