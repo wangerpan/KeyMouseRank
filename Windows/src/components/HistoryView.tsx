@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { viewedMetric } from "../utils/medalActions";
+import { useEffect, useMemo, useState } from "react";
 import type { DailyActivity, DashboardSnapshot } from "../types";
 import { computeFunSummary, cursorMeters, formatDayLabel, formatMeters, recentBeijingDays, scrollMeters, topKeys } from "../utils/metrics";
 import { KeyboardHeatmap } from "./KeyboardHeatmap";
@@ -8,6 +9,7 @@ type Metric = "presses" | "distance" | "scroll" | "left" | "right" | "middle" | 
 export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
   const [range, setRange] = useState<7 | 30 | 0>(30);
   const [metric, setMetric] = useState<Metric>("presses");
+  useEffect(() => viewedMetric(metric, snapshot.today), [metric, snapshot.today]);
   const [selectedDay, setSelectedDay] = useState<string>(snapshot.today);
 
   const allSortedDays = useMemo(

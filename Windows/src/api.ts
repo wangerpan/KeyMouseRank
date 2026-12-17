@@ -37,13 +37,13 @@ export function isLoopbackUrl(raw: string): boolean {
 
 export function serviceOriginLabel(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed || isOfficialUrl(trimmed)) return "官方托管服务";
+  if (!trimmed || isOfficialUrl(trimmed)) return "官方服务 · " + new URL(OFFICIAL_FRIENDS_ENDPOINT).host;
   try {
     const u = new URL(trimmed);
     if (u.hostname === "127.0.0.1" || u.hostname === "localhost") {
-      return `本机联调（${u.hostname}）`;
+      return `本机联调（${u.host}）`;
     }
-    return `自定义服务（${u.hostname}）`;
+    return `自定义服务（${u.host}）`;
   } catch {
     return "自定义 / 自建服务";
   }
@@ -125,6 +125,8 @@ export const api = {
     call<FriendsStateSnapshot>("friends_set_sharing", { groupId, enabled }),
   friendsEvent: (groupId: string, action: string, id: string, params?: object) =>
     call<FriendsStateSnapshot>("friends_event_action", { groupId, action, id, params }),
+  friendsPair: (groupId: string, action: string, id: string, params?: object) =>
+    call<FriendsStateSnapshot>("friends_pair_action", { groupId, action, id, params }),
   friendsSetChallengeSharing: (groupId: string, enabled: boolean) =>
     call<FriendsStateSnapshot>("friends_set_challenge_sharing", { groupId, enabled }),
   friendsSetSharePlatform: (groupId: string, enabled: boolean) =>

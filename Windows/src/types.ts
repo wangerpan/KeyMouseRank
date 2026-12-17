@@ -197,6 +197,7 @@ export interface GroupKeyMatch {
 }
 
 export interface GroupWeeklyRecap {
+  localMeters?: number;
   weekStart: string;
   weekEnd: string;
   keys: string[];
@@ -224,6 +225,7 @@ export interface GroupChallenge {
   todayMatch?: GroupKeyMatch | null;
   recaps?: GroupWeeklyRecap[] | null;
   ownMeters?: number | null;
+  ownKeyParticipation?: boolean | null;
   scrollMeters?: number | null;
   ownScrollMeters?: number | null;
   scrollGoal?: number | null;
@@ -254,6 +256,7 @@ export interface GroupEvent {
   canCancel: boolean;
 }
 export interface GroupSession {
+  pairRemovals?: {disable: boolean; ids: string[]};
   events?: {list?:{serverDay:string;items:GroupEvent[]}; legacyVersion?:string; stale:boolean; removals:Record<string,boolean>};
   membership: FriendMembership;
   url: string;
@@ -266,6 +269,7 @@ export interface GroupSession {
 }
 
 export interface FriendsStateSnapshot {
+  boardSyncedDay?: string | null;
   workspace: {
     groups: GroupSession[];
     activeGroupId?: string | null;
@@ -275,6 +279,7 @@ export interface FriendsStateSnapshot {
   monthlyBoardsByGroup?: Record<string, MonthlyBoardResponse>;
   weeklyBoardsByGroup?: Record<string, WeeklyBoardResponse>;
   myStatusByGroup?: Record<string, string>;
+  pairsByGroup?: Record<string, {list?:import("./components/PairGames").PairList | null; stale:boolean}>;
   offlineByGroup: Record<string, boolean>;
   managedMembersByGroup: Record<string, FriendRow[]>;
   notice?: string | null;

@@ -2,7 +2,28 @@
 
 # Changelog
 
-This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.4.1` targeting leaderboard server protocol `v1.4`.
+This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.5.0` targeting leaderboard server protocol `v1.5`.
+
+---
+
+## [v1.5.0]
+
+### Added & Improved
+
+- **Growth XP & 48 Personal Badges**. Computes growth XP from local history deduplicated by Beijing Time, awarding 10 XP per completed day with a separate preview for today and no new rewards when history cannot be read. Expands the collection to 48 badges across 7 series, with 31 derived from settled daily summaries and 17 requiring hands-on actions or personal participation, including badge #33 confirmed by server-side weekly participation. Supports pinning up to 3 badges and sharing the collection while preserving the original 8 badges' unlock dates and pin order.
+- **Desktop Companion & Floating Window**. Adds 102 original character-specific vector animations and 30 accessories with 7-group filtering, keyboard key-picker, silhouettes, signature outfits, and local recommendations where shared symbols on a keycap map to the same character and previews do not overwrite saved cards. The floating window remains off by default and offers compact counters, buddy only, or both, with dragging for either element, remembered positions, and automatic desktop display when saving an outfit. During active tracking, single-clicking greets, double-clicking opens the wardrobe, right-clicking opens quick options, and Reduce Motion is supported.
+- **Pair Guess & Friends Onboarding (Protocol v1.5)**. Adds opt-in two-player Pair Guess matches with invite, accept, withdraw, leave, delete, and replay actions, requiring per-match consent, keeping prior entries isolated, and hiding matches from third parties. Adds four weekly themes, historical medals, and graceful fallback when scroll metrics are unavailable (hideable in settings), plus first-run onboarding examples, local self-checks, host and group name verification, join confirmation, and sync status.
+- **17 Share Card Templates**. Unifies local layout and PNG export across 17 templates, including static badge artwork for collection cards. Exact time windows, nicknames, rankings, group names, and invite codes remain excluded by default.
+- **Window & Dialog Polish**. Uses an independent window with native color picker and `⌘W` support for the macOS Share Center, aligns independent windowing and task-scoped focus on Windows, and ensures destructive actions require explicit confirmation without binding to Enter by default.
+
+### Upgrade, Privacy & Downloads
+
+- **Privacy Guarantees**. No per-event data, raw keystroke sequences, or foreground app details are collected or uploaded, and personal badges are never awarded from team totals.
+- **Server Compatibility & Upgrades**. Both the hosted Worker and self-hosted Python server support protocol 1.5 with `pair_guess_v1` opt-in. Older servers degrade gracefully while preserving existing leaderboard and challenge features, and offline withdrawals remain queued until confirmed. Back up the SQLite database before upgrading `Server/server.py` and `Server/pair_games.py` together.
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank_1.5.0_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/SHA256SUMS.txt)
+
+[Previous release v1.4.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1) · [Compare changes](https://github.com/wangerpan/KeyMouseRank/compare/v1.4.1...v1.5.0)
 
 ---
 

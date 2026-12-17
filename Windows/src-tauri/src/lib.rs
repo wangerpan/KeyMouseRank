@@ -358,6 +358,19 @@ async fn friends_event_action(
 }
 
 #[tauri::command]
+async fn friends_pair_action(
+    state: State<'_, AppState>,
+    group_id: String,
+    action: String,
+    id: String,
+    params: Option<serde_json::Value>,
+) -> Result<FriendsStateSnapshot, String> {
+    let mut f = state.friends.lock().await;
+    f.pair_action(&group_id, &action, &id, params).await?;
+    Ok(f.snapshot())
+}
+
+#[tauri::command]
 async fn friends_set_challenge_sharing(
     state: State<'_, AppState>,
     group_id: String,
@@ -554,6 +567,54 @@ async fn friends_force_remove_group(
     Ok(f.snapshot())
 }
 
+// Only main can create this fixed, local route. The editor never receives account state or tokens.
+#[tauri::command]
+async fn present_share(app: tauri::AppHandle, english: bool) -> Result<(), String> {
+    let title = if english { "Share Center" } else { "分享中心" };
+    if let Some(window) = app.get_webview_window("share") {
+        window.set_title(title).map_err(|e| e.to_string())?;
+        window.unminimize().map_err(|e| e.to_string())?;
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
+        app.emit_to("share", "share-refresh", ()).map_err(|e| e.to_string())?;
+    } else {
+        // Tauri reports physical pixels, but its builder expects logical window sizes.
+        let parent = app.get_webview_window("main").and_then(|main| {
+            let scale = main.scale_factor().ok()?;
+            let size = main.inner_size().ok()?.to_logical::<f64>(scale);
+            let origin = main.outer_position().ok()?.to_logical::<f64>(scale);
+            Some((size, origin, main.is_minimized().unwrap_or(true)))
+        });
+        let (w, h) = parent.as_ref().map_or((980., 700.), |(size, _, _)| {
+            (size.width, size.height)
+        });
+        let width = (w * 0.9).floor().clamp(720., 960.);
+        let height = (h * 0.9).floor().clamp(480., 660.);
+        let builder = tauri::WebviewWindowBuilder::new(&app, "share", tauri::WebviewUrl::App("index.html".into()))
+            .title(title)
+            .decorations(true)
+            .resizable(true)
+            .inner_size(width, height)
+            .min_inner_size(720., 480.);
+        let builder = if let Some((_, origin, false)) = parent {
+            builder.position(origin.x + (w - width) / 2., origin.y + (h - height) / 2.)
+        } else {
+            builder.center()
+        };
+        builder
+            .build()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn dismiss_share(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("share") {
+        let _ = window.close();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let Some(_single_instance_guard) = win_system::acquire_single_instance() else {
@@ -676,10 +737,22 @@ pub fn run() {
 
             Ok(())
         })
+        .on_menu_event(|app, event| {
+            floating::handle_menu_event(app, event.id.as_ref());
+        })
         .on_window_event(|window, event| {
+            if window.label() == "share" {
+                if let WindowEvent::Destroyed = event {
+                    let _ = window.app_handle().emit_to("main", "share-closed", ());
+                }
+                return;
+            }
             if window.label() == "floating" {
-                if let WindowEvent::Moved(_) = event {
-                    floating::window_moved(window);
+                if let WindowEvent::Moved(pos) = event {
+                    floating::window_moved(window, *pos);
+                }
+                if let WindowEvent::ScaleFactorChanged { .. } = event {
+                    floating::scale_changed(window);
                 }
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -694,6 +767,7 @@ pub fn run() {
         })
         .invoke_handler({
           let main_commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+            present_share, dismiss_share,
             floating::floating_options,
             insight_sources, history_check, preview_restore, rollback_json,
             get_snapshot,
@@ -717,6 +791,7 @@ pub fn run() {
             friends_select_group,
             friends_set_sharing,
             friends_event_action,
+            friends_pair_action,
             friends_set_challenge_sharing,
             friends_set_share_platform,
             friends_set_status,
@@ -734,12 +809,23 @@ pub fn run() {
             sync_folder_now,
             check_updates,
           ]);
-          move |invoke:tauri::ipc::Invoke<tauri::Wry>| {
-              if invoke.message.webview_ref().label() != "main" {
+          let floating_commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+            floating::floating_control,
+            floating::floating_open_closet,
+          ]);
+          move |invoke: tauri::ipc::Invoke<tauri::Wry>| match invoke.message.webview_ref().label() {
+              "main" => main_commands(invoke),
+              "floating" => match invoke.message.command() {
+                  "floating_control" | "floating_open_closet" => floating_commands(invoke),
+                  _ => {
+                      invoke.resolver.reject("This window is read only");
+                      true
+                  }
+              },
+              _ => {
                   invoke.resolver.reject("This window is read only");
-                  return true;
+                  true
               }
-              main_commands(invoke)
           }
         })
         .run(tauri::generate_context!())

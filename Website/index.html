@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KeyMouseRank v1.5.0 — 本机键鼠统计与轻量化桌面排行</title>
+<style>
+:root {
+  --bg: #f6f9fc;
+  --surface: #ffffff;
+  --surface-2: #eef4fa;
+  --ink: #0f172a;
+  --muted: #475569;
+  --border: #d5e0ec;
+  --blue: #0369a1;
+  --blue-strong: #075985;
+  --blue-soft: #e0f2fe;
+  --green: #047857;
+  --green-soft: #d1fae5;
+  --focus: #0284c7;
+  --radius: 14px;
+  --shadow: 0 10px 30px rgba(15, 23, 42, .06);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  color: var(--ink);
+  background:
+    radial-gradient(900px 420px at 10% -5%, rgba(2, 132, 199, .09), transparent 60%),
+    radial-gradient(800px 380px at 92% 0%, rgba(4, 120, 87, .08), transparent 58%),
+    var(--bg);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--blue); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+a:hover { color: var(--blue-strong); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: .88em;
+  background: var(--surface-2);
+  padding: .15em .42em;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  word-break: break-all;
+}
+.skip-link {
+  position: absolute; left: -9999px; top: 8px;
+  background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 8px; z-index: 100;
+}
+.skip-link:focus { left: 12px; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+
+/* Header */
+header {
+  position: sticky; top: 0; z-index: 20;
+  background: rgba(246, 249, 252, .88);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+.nav {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; min-height: 62px; flex-wrap: wrap; padding: 8px 0;
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-weight: 700; font-size: 1.05rem; color: var(--ink); text-decoration: none;
+}
+.brand-mark {
+  width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--blue), var(--green));
+  color: #fff; font-size: .82rem; font-weight: 800; letter-spacing: -.02em;
+  box-shadow: 0 3px 0 #0f172a;
+}
+.ver-pill {
+  font-size: .75rem; font-weight: 700; color: var(--green);
+  background: var(--green-soft); padding: 2px 8px; border-radius: 999px;
+}
+.nav-links { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.nav-links a { font-size: .92rem; font-weight: 500; color: var(--muted); text-decoration: none; }
+.nav-links a:hover { color: var(--ink); }
+.lang-btn {
+  border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+  font: inherit; font-size: .85rem; font-weight: 600;
+  padding: 6px 12px; border-radius: 999px; cursor: pointer;
+}
+.lang-btn:hover { border-color: var(--blue); color: var(--blue); }
+
+/* Hero */
+.hero {
+  display: grid; grid-template-columns: 1.05fr .95fr; gap: 28px;
+  align-items: center; padding: 42px 0 32px;
+}
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: .82rem; font-weight: 700; color: var(--blue);
+  background: var(--blue-soft); padding: 4px 12px; border-radius: 999px;
+  margin-bottom: 14px;
+}
+h1 { font-size: clamp(1.75rem, 3.3vw, 2.5rem); line-height: 1.18; margin: 0 0 14px; letter-spacing: -.02em; }
+.lead { color: var(--muted); font-size: 1.03rem; margin: 0 0 22px; max-width: 52ch; }
+.cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 11px 18px; border-radius: 10px; font-weight: 650; font-size: .95rem;
+  text-decoration: none; border: 1px solid transparent; cursor: pointer;
+}
+.btn-primary { background: var(--blue); color: #fff; }
+.btn-primary:hover { background: var(--blue-strong); color: #fff; }
+.btn-ghost { background: var(--surface); color: var(--ink); border-color: var(--border); }
+.btn-ghost:hover { border-color: var(--blue); color: var(--blue); }
+.hero-note { margin-top: 12px; font-size: .84rem; color: var(--muted); }
+
+/* Product Overview Card */
+.overview-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 20px;
+}
+.overview-top {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+}
+.overview-tag {
+  font-size: .78rem; font-weight: 700; color: var(--green);
+  background: var(--green-soft); padding: 3px 10px; border-radius: 999px;
+}
+.overview-title { font-size: .92rem; font-weight: 700; color: var(--ink); }
+.highlight-list { display: grid; gap: 12px; margin-bottom: 14px; }
+.highlight-item {
+  display: grid; grid-template-columns: 32px 1fr; gap: 12px; align-items: start;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px;
+}
+.highlight-icon {
+  width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--blue-soft); color: var(--blue); flex-shrink: 0;
+}
+.highlight-icon svg { width: 18px; height: 18px; display: block; }
+.highlight-item strong { display: block; font-size: .95rem; margin-bottom: 2px; color: var(--ink); }
+.highlight-item span { display: block; font-size: .9rem; color: var(--muted); line-height: 1.48; }
+.overview-foot {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  padding-top: 12px; border-top: 1px solid var(--border); font-size: .88rem; color: var(--muted);
+}
+.platform-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.platform-pill {
+  font-size: .78rem; font-weight: 650; color: var(--blue);
+  background: var(--blue-soft); padding: 2px 9px; border-radius: 999px;
+}
+
+/* Sections */
+section { padding: 28px 0; }
+.sec-head { margin-bottom: 16px; }
+h2 { font-size: 1.35rem; margin: 0 0 6px; letter-spacing: -.015em; }
+.sec-sub { color: var(--muted); margin: 0; font-size: 1rem; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 18px;
+}
+.card h3 { margin: 0 0 8px; font-size: 1.06rem; }
+.card p, .card li { color: var(--muted); font-size: 1rem; }
+.card ul { margin: 8px 0 0; padding-left: 18px; }
+.card li + li { margin-top: 6px; }
+
+/* Download & OS Switcher */
+.dl-shell {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 20px; box-shadow: var(--shadow);
+}
+.os-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.os-tab {
+  border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+  font: inherit; font-weight: 650; font-size: .92rem;
+  padding: 9px 16px; border-radius: 10px; cursor: pointer;
+}
+.os-tab[aria-selected="true"] {
+  background: var(--blue); color: #fff; border-color: var(--blue);
+}
+.os-panel[hidden] { display: none; }
+.dl-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 14px; }
+.dl-item {
+  border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--bg);
+  display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+}
+.dl-meta { font-size: .83rem; color: var(--muted); }
+.verify-box {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px; font-size: 1rem; color: var(--ink);
+}
+.verify-box p { margin: 6px 0; color: var(--muted); font-size: 1rem; }
+.fallback-row {
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center;
+  font-size: .88rem; color: var(--muted);
+}
+
+/* Privacy split */
+.privacy-badge {
+  display: inline-block; font-size: .75rem; font-weight: 700;
+  padding: 2px 9px; border-radius: 999px; margin-bottom: 8px;
+}
+.badge-blue { background: var(--blue-soft); color: var(--blue); }
+.badge-green { background: var(--green-soft); color: var(--green); }
+
+/* FAQ */
+.faq-list { display: grid; gap: 10px; }
+details {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 13px 16px;
+}
+summary { font-weight: 650; cursor: pointer; list-style-position: outside; }
+details p { margin: 8px 0 0; color: var(--muted); font-size: 1rem; }
+
+/* Footer */
+footer {
+  margin-top: 24px; padding: 22px 0 34px; border-top: 1px solid var(--border);
+  font-size: .86rem; color: var(--muted);
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+}
+
+@media (max-width: 820px) {
+  .hero, .grid-2, .grid-3, .dl-list { grid-template-columns: 1fr; }
+  .hero { padding-top: 26px; }
+}
+@media (max-width: 480px) {
+  .wrap { padding: 0 14px; }
+  .nav-links { gap: 10px; }
+  .btn { width: 100%; }
+}
+.hash {display:block; margin-top:6px; line-height:1.5; overflow-wrap:anywhere}
+.hash code {white-space:normal; word-break:break-all}
+.dl-item > div {min-width:0}
+.dl-item p code {white-space:normal; overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true">KM</span>
+      <span>KeyMouseRank</span>
+      <span class="ver-pill">v1.5.0</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#features" data-i18n="nav_features">功能</a>
+      <a href="#download" data-i18n="nav_download">下载</a>
+      <a href="#privacy" data-i18n="nav_privacy">隐私边界</a>
+      <a href="#faq" data-i18n="nav_faq">常见问题</a>
+      <button type="button" class="lang-btn" id="langToggle" aria-label="Switch language to English">EN</button>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section id="top" class="hero" aria-labelledby="hero-title">
+    <div>
+      <span class="eyebrow" data-i18n="eyebrow">v1.5.0 · macOS 13+ 与 Windows x64</span>
+      <h1 id="hero-title" data-i18n="hero_title">你的键鼠统计和桌面伙伴</h1>
+      <p class="lead" data-i18n="hero_lead">每天按了多少次键，鼠标走了多远，都能在本机查看。选一位键帽伙伴，收集 48 枚徽章，也可以邀请好友一起挑战。</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#download" data-i18n="cta_download">选择系统并下载 v1.5.0</a>
+        <a class="btn btn-ghost" href="https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0" target="_blank" rel="noopener noreferrer" data-i18n="cta_release">GitHub v1.5.0 发布页</a>
+      </div>
+      <p class="hero-note" data-i18n="hero_note">无需账号即可使用全部本机统计功能，不保存输入字符、窗口文本或逐事件明细。</p>
+    </div>
+
+    <aside class="overview-card" aria-label="v1.5.0 product highlights">
+      <div class="overview-top">
+        <span class="overview-title" data-i18n="overview_title">v1.5.0 核心能力</span>
+        <span class="overview-tag" data-i18n="overview_tag">本地优先</span>
+      </div>
+      <div class="highlight-list">
+        <div class="highlight-item">
+          <div class="highlight-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8"/></svg>
+          </div>
+          <div>
+            <strong data-i18n="hl_1_h">本机计数与分享卡片</strong>
+            <span data-i18n="hl_1_p">每日按键与点击汇总，17 种本机 PNG 卡片，默认隐藏昵称与精确时段。</span>
+          </div>
+        </div>
+        <div class="highlight-item">
+          <div class="highlight-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.2L18 9l-4.1 1.8L12 15l-1.9-4.2L6 9l4.1-1.8L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
+          </div>
+          <div>
+            <strong data-i18n="hl_2_h">102 个桌面伙伴与 30 件配饰</strong>
+            <span data-i18n="hl_2_p">原创角色矢量动画，支持悬浮数字、伙伴或两者同显，拖拽记忆位置。</span>
+          </div>
+        </div>
+        <div class="highlight-item">
+          <div class="highlight-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M9 12.5L7.5 21l4.5-2.5L16.5 21 15 12.5"/></svg>
+          </div>
+          <div>
+            <strong data-i18n="hl_3_h">7 个系列 48 枚个人徽章</strong>
+            <span data-i18n="hl_3_p">本机历史按日去重计算成长值，最多置顶 3 枚徽章，支持减弱动态效果。</span>
+          </div>
+        </div>
+        <div class="highlight-item">
+          <div class="highlight-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <div>
+            <strong data-i18n="hl_4_h">可选好友小组与协议 1.5</strong>
+            <span data-i18n="hl_4_p">托管与自建服务均支持双人猜默契（每局单独同意），旧版服务自动降级兼容。</span>
+          </div>
+        </div>
+      </div>
+      <div class="overview-foot">
+        <span data-i18n="overview_foot_label">支持系统</span>
+        <div class="platform-pills">
+          <span class="platform-pill">macOS 13+ Universal</span>
+          <span class="platform-pill">Windows x64</span>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <section id="features" aria-labelledby="feat-title">
+    <div class="sec-head">
+      <h2 id="feat-title" data-i18n="feat_title">核心功能与版本边界</h2>
+      <p class="sec-sub" data-i18n="feat_sub">本地优先运行，是否加入好友小组或开启悬浮窗完全由你决定。</p>
+    </div>
+    <div class="grid-2">
+      <article class="card">
+        <h3 data-i18n="feat_local_h">本机统计与 48 枚徽章</h3>
+        <p data-i18n="feat_local_p">在本地统计每日按键次数与鼠标点击量，不保存逐事件明细或输入内容。历史记录按日去重计算成长值，提供 7 个系列共 48 枚个人徽章与最多 3 枚置顶（第 33 枚需服务端确认）。</p>
+      </article>
+      <article class="card">
+        <h3 data-i18n="feat_buddy_h">桌面伙伴与悬浮窗</h3>
+        <p data-i18n="feat_buddy_p">提供 102 个按键主题角色与原创矢量动画，搭配 30 件配饰。悬浮窗默认关闭，可选仅数字、仅伙伴或两者同显，支持拖拽并记忆位置、保存穿搭自动上屏、追踪时单击打招呼、双击打开衣橱、右键选项与减弱动态效果。</p>
+      </article>
+      <article class="card">
+        <h3 data-i18n="feat_share_h">17 种本机分享卡片</h3>
+        <p data-i18n="feat_share_p">全部卡片均在本机完成排版与 PNG 导出。精确时段、昵称、排名、组名与邀请码默认不带入，也可在导出前按需勾选展示字段。</p>
+      </article>
+      <article class="card">
+        <h3 data-i18n="feat_friend_h">好友小组与双人猜默契</h3>
+        <p data-i18n="feat_friend_p">通过独立邀请码加入熟人小组。托管 Worker 与自建 Python 服务均支持协议 1.5 的双人猜默契（每局单独同意），连接旧版服务时保留原有小组功能。本官网与邀请页完全隔离，不查询或展示好友数据。</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="download" aria-labelledby="dl-title">
+    <div class="sec-head">
+      <h2 id="dl-title" data-i18n="dl_title">选择系统与下载校验</h2>
+      <p class="sec-sub" data-i18n="dl_sub">以下链接均指向 GitHub v1.5.0 正式发布资产，安装前请对照官方 SHA256SUMS.txt 核对文件摘要。</p>
+    </div>
+
+    <div class="dl-shell">
+      <div class="os-tabs" role="tablist" aria-label="Platform selector">
+        <button type="button" class="os-tab" role="tab" id="tab-mac" aria-selected="true" aria-controls="panel-mac" data-os="mac">macOS (Universal)</button>
+        <button type="button" class="os-tab" role="tab" id="tab-win" aria-selected="false" aria-controls="panel-win" data-os="win">Windows (x64)</button>
+      </div>
+
+      <div id="panel-mac" class="os-panel" role="tabpanel" aria-labelledby="tab-mac">
+        <div class="dl-list">
+          <div class="dl-item">
+            <div>
+              <strong>macOS DMG</strong>
+              <div class="dl-meta" data-i18n="mac_dmg_meta">Universal（arm64 + x86_64）· 磁盘镜像安装包</div>
+              <p><code>KeyMouseRank-1.5.0-universal.dmg</code><small class="hash" data-i18n="hash_manifest_note">摘要请核对官方 SHA256SUMS.txt</small></p>
+            </div>
+            <a class="btn btn-primary" href="https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.dmg" target="_blank" rel="noopener noreferrer" data-i18n="dl_dmg">下载 DMG (v1.5.0)</a>
+          </div>
+          <div class="dl-item">
+            <div>
+              <strong>macOS ZIP</strong>
+              <div class="dl-meta" data-i18n="mac_zip_meta">Universal（arm64 + x86_64）· 便携压缩包</div>
+              <p><code>KeyMouseRank-1.5.0-universal.zip</code><small class="hash" data-i18n="hash_manifest_note">摘要请核对官方 SHA256SUMS.txt</small></p>
+            </div>
+            <a class="btn btn-ghost" href="https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.zip" target="_blank" rel="noopener noreferrer" data-i18n="dl_zip">下载 ZIP (v1.5.0)</a>
+          </div>
+        </div>
+        <p class="dl-meta" data-i18n="mac_req">适用于 macOS 13 及以上，支持 Apple 芯片与 Intel。首次统计需允许输入监控权限，构建与签名说明见发布页。</p>
+      </div>
+
+      <div id="panel-win" class="os-panel" role="tabpanel" aria-labelledby="tab-win" hidden>
+        <div class="dl-list">
+          <div class="dl-item">
+            <div>
+              <strong>Windows x64 安装程序</strong>
+              <div class="dl-meta" data-i18n="win_exe_meta">x64 · 标准安装程序</div>
+              <p><code>KeyMouseRank_1.5.0_x64-setup.exe</code><small class="hash" data-i18n="hash_manifest_note">摘要请核对官方 SHA256SUMS.txt</small></p>
+            </div>
+            <a class="btn btn-primary" href="https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank_1.5.0_x64-setup.exe" target="_blank" rel="noopener noreferrer" data-i18n="dl_win">下载 Windows x64 (v1.5.0)</a>
+          </div>
+          <div class="dl-item">
+            <div>
+              <strong data-i18n="win_note_h">Windows 要求与发布说明</strong>
+              <div class="dl-meta" data-i18n="win_req">适用于 Windows x64，界面运行依赖 WebView2。兼容性与安装说明见官方发布页。</div>
+            </div>
+            <a class="btn btn-ghost" href="https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0" target="_blank" rel="noopener noreferrer" data-i18n="view_release">查看 v1.5.0 发布说明</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="verify-box">
+        <strong data-i18n="verify_h">SHA-256 校验（v1.5.0 官方清单）</strong>
+        <p data-i18n="verify_p">请勿信任第三方转述的校验值。下载安装包后，请从同一发布页获取官方 SHA256SUMS.txt 并核对文件名与哈希完全一致。</p>
+        <p>
+          <a href="https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-i18n="verify_link">下载官方 SHA256SUMS.txt (v1.5.0)</a>
+          · macOS <code>shasum -a 256 KeyMouseRank-1.5.0-universal.dmg</code>
+          · Windows <code>Get-FileHash KeyMouseRank_1.5.0_x64-setup.exe -Algorithm SHA256</code>
+        </p>
+      </div>
+
+      <div class="fallback-row">
+        <span data-i18n="fallback_text">如需访问历史版本（包含 v1.4.1）或直链受限，可前往 GitHub Releases 手动选择。</span>
+        <div class="cta-row">
+          <a href="https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1" target="_blank" rel="noopener noreferrer" data-i18n="fallback_v141">v1.4.1 历史版本</a>
+          <a href="https://github.com/wangerpan/KeyMouseRank/releases" target="_blank" rel="noopener noreferrer" data-i18n="fallback_link">全部发布版本</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="privacy" aria-labelledby="priv-title">
+    <div class="sec-head">
+      <h2 id="priv-title" data-i18n="priv_title">隐私边界与权限控制</h2>
+      <p class="sec-sub" data-i18n="priv_sub">产品官网与带邀请码的落地页完全分开，各自保持清晰边界。</p>
+    </div>
+    <div class="grid-2">
+      <article class="card">
+        <span class="privacy-badge badge-blue" data-i18n="priv_site_tag">官网隐私</span>
+        <h3 data-i18n="priv_site_h">本介绍页做了什么、没做什么</h3>
+        <ul>
+          <li data-i18n="priv_site_1">不使用组员身份，不查询或展示好友排行榜。</li>
+          <li data-i18n="priv_site_2">不收集访问者的任何键盘或鼠标行为数据，不加载外部脚本、字体或统计追踪。</li>
+          <li data-i18n="priv_site_3">不嵌入包含真实昵称或真实统计的截图，页面图标均为本地内置矢量图形。</li>
+        </ul>
+      </article>
+      <article class="card">
+        <span class="privacy-badge badge-green" data-i18n="priv_app_tag">应用权限与控制</span>
+        <h3 data-i18n="priv_app_h">为什么需要输入权限、如何退出与删数据</h3>
+        <ul>
+          <li data-i18n="priv_app_1">输入权限仅用于在系统层面累计按键与点击次数，不读取或保存具体字符、剪贴板、密码或逐事件明细。</li>
+          <li data-i18n="priv_app_2">随时可在系统菜单栏或托盘中退出应用，并在系统设置中撤销输入监控权限。</li>
+          <li data-i18n="priv_app_3">卸载应用并清理本机应用数据目录即可移除本地统计。若曾加入小组，可在退出前停止同步。</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-title">
+    <div class="sec-head">
+      <h2 id="faq-title" data-i18n="faq_title">常见问题、更新故障处理与自建说明</h2>
+    </div>
+    <div class="faq-list">
+      <details>
+        <summary data-i18n="faq_1_q">1. 为什么必须授予输入监控权限？会记录密码吗？</summary>
+        <p data-i18n="faq_1_a">桌面系统要求应用获得输入监控或辅助功能权限才能感知全局键鼠事件。应用仅对事件做数量累加，不记录按键字符、输入内容、窗口文本或逐事件明细。</p>
+      </details>
+      <details>
+        <summary data-i18n="faq_2_q">2. 如何完全退出应用并删除本机数据？</summary>
+        <p data-i18n="faq_2_a">从状态栏或系统托盘退出程序后，在系统权限设置中取消授权，并删除应用本体及对应本机数据目录即可。</p>
+      </details>
+      <details>
+        <summary data-i18n="faq_3_q">3. 更新失败、下载中断或校验不一致怎么办？</summary>
+        <p data-i18n="faq_3_a">请先用官方 SHA256SUMS.txt 核对安装包哈希。若直链超时或新版出现兼容问题，可前往 GitHub Releases 页面重新下载或回退到历史版本 v1.4.1。</p>
+      </details>
+      <details>
+        <summary data-i18n="faq_4_q">4. 如何查看源码和自建好友榜？</summary>
+        <p><a href="https://github.com/wangerpan/KeyMouseRank/tree/v1.5.0" target="_blank" rel="noopener noreferrer" data-i18n="source">项目源码</a> · <a href="https://github.com/wangerpan/KeyMouseRank/tree/v1.5.0/Server" target="_blank" rel="noopener noreferrer" data-i18n="server">好友榜自建说明</a></p>
+        <p data-i18n="faq_4_a">可在自己的电脑或服务器运行 Python 好友榜服务（协议 1.5 支持双人猜默契），默认只在本机监听。远程小组使用 HTTPS，加入前请核对服务地址。</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <span data-i18n="footer_left">KeyMouseRank v1.5.0 · 零外部请求静态官网</span>
+  <a href="https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0" target="_blank" rel="noopener noreferrer" data-i18n="footer_link">GitHub Releases (v1.5.0)</a>
+</footer>
+
+<script>
+(function () {
+  var dict = {
+    en: {
+      skip: "Skip to main content",
+      nav_features: "Features",
+      nav_download: "Download",
+      nav_privacy: "Privacy",
+      nav_faq: "FAQ",
+      eyebrow: "v1.5.0 · macOS 13+ & Windows x64",
+      hero_title: "Your keyboard, mouse and desktop buddy",
+      hero_lead: "See your daily keystrokes and mouse travel on your device. Pick a keycap buddy, collect 48 badges, and invite friends to a challenge.",
+      cta_download: "Choose OS & Download v1.5.0",
+      cta_release: "GitHub v1.5.0 Release",
+      hero_note: "All local tracking works without an account. No typed characters, window text, or per-event logs are stored.",
+      overview_title: "v1.5.0 Highlights",
+      overview_tag: "Local-First",
+      hl_1_h: "Local Stats & Share Cards",
+      hl_1_p: "Daily key and click summaries with 17 local PNG card templates, hiding nicknames and exact hours by default.",
+      hl_2_h: "102 Desktop Buddies & 30 Accessories",
+      hl_2_p: "Original character vector animations with draggable floating counters, buddy, or both, remembering position.",
+      hl_3_h: "48 Badges Across 7 Series",
+      hl_3_p: "Deduplicated daily XP history, up to 3 pinned badges, and a reduce motion option.",
+      hl_4_h: "Optional Friend Groups & Protocol 1.5",
+      hl_4_p: "Hosted and self-hosted servers support opt-in pair guess games while older servers degrade gracefully.",
+      overview_foot_label: "Supported Platforms",
+      feat_title: "Core Features & Scope",
+      feat_sub: "Local-first by default, with optional friend groups and an opt-in floating window.",
+      feat_local_h: "Local Stats & 48 Badges",
+      feat_local_p: "Tracks daily keystroke and mouse click counts locally without storing per-event data or typed text. Deduplicated daily history awards XP alongside 48 personal badges across 7 series, with up to 3 pinned and badge #33 confirmed by the server.",
+      feat_buddy_h: "Desktop Buddy & Floating Window",
+      feat_buddy_p: "Includes 102 character-specific vector animations and 30 accessories. The floating window is off by default and can show compact counters, the buddy, or both, with remembered drag positions, auto-display on saving an outfit, single-click greet during active tracking, double-click wardrobe, right-click options, and reduce motion.",
+      feat_share_h: "17 Local Share Templates",
+      feat_share_p: "All 17 share card templates render and export to PNG locally. Exact hours, nicknames, ranks, group names, and invite codes are excluded by default.",
+      feat_friend_h: "Friend Groups & Pair Guess",
+      feat_friend_p: "Join groups via separate invite codes. Both the hosted Worker and self-hosted Python server support protocol 1.5 pair guess games (opt-in per game), while older servers degrade cleanly to existing group features. This product site stays separate from invite flows and queries no friend data.",
+      dl_title: "Choose Platform & Verify Checksums",
+      dl_sub: "All links below point to official v1.5.0 release assets on GitHub. Match filenames against SHA256SUMS.txt before installing.",
+      mac_dmg_meta: "Universal (arm64 + x86_64) · Disk Image",
+      mac_zip_meta: "Universal (arm64 + x86_64) · Portable Archive",
+      hash_manifest_note: "Verify digest in official SHA256SUMS.txt",
+      dl_dmg: "Download DMG (v1.5.0)",
+      dl_zip: "Download ZIP (v1.5.0)",
+      mac_req: "Requires macOS 13 or later on Apple silicon or Intel. Input monitoring permission is needed for counting. See the release page for build and signing details.",
+      win_exe_meta: "x64 · Standard Installer",
+      dl_win: "Download Windows x64 (v1.5.0)",
+      win_note_h: "Windows Requirements & Notes",
+      win_req: "Requires Windows x64 with WebView2. Check the official v1.5.0 release page for compatibility and install details.",
+      view_release: "View v1.5.0 Release Notes",
+      verify_h: "SHA-256 Verification (v1.5.0 Manifest)",
+      verify_p: "Never rely on unverified checksums. Download the official SHA256SUMS.txt from the same release and verify the exact filename and digest locally.",
+      verify_link: "Download Official SHA256SUMS.txt (v1.5.0)",
+      fallback_text: "Need an older release such as v1.4.1 or a manual download? Browse all versions on GitHub Releases.",
+      fallback_v141: "v1.4.1 Archive",
+      fallback_link: "All Releases",
+      priv_title: "Privacy Boundaries & Permission Control",
+      priv_sub: "The public product site and invite-code flows are kept strictly separate.",
+      priv_site_tag: "Website Privacy",
+      priv_site_h: "What this site does and does not do",
+      priv_site_1: "Uses no member identity and never queries or displays friend leaderboards.",
+      priv_site_2: "Collects zero visitor key/mouse data and loads zero external scripts, fonts, or analytics.",
+      priv_site_3: "Embeds no screenshots with real nicknames. All icons are local inline vector graphics.",
+      priv_app_tag: "App Permissions & Control",
+      priv_app_h: "Why input permission is needed, and how to quit or delete data",
+      priv_app_1: "Input monitoring is used solely to increment local key/click counters, never to read characters, clipboard, passwords, or per-event logs.",
+      priv_app_2: "Quit anytime from the menu bar or system tray and revoke input permission in system settings.",
+      priv_app_3: "Remove local data by uninstalling the app and deleting its local data folder.",
+      faq_title: "FAQ, Update Troubleshooting & Self-Hosting",
+      faq_1_q: "1. Why is input monitoring permission required? Are passwords logged?",
+      faq_1_a: "Desktop OSes require input permission to observe global key/mouse events. The app only increments counters and never stores characters, typed content, or per-event logs.",
+      faq_2_q: "2. How do I quit completely and delete all local data?",
+      faq_2_a: "Quit from the menu bar or tray, revoke input permission in OS settings, and remove the app along with its local data directory.",
+      faq_3_q: "3. What if an update fails, a link is blocked, or a checksum mismatches?",
+      faq_3_a: "Verify the file against official SHA256SUMS.txt. If a direct link fails or you need to roll back, use GitHub Releases or download v1.4.1 from history.",
+      source: "Source code", server: "Self-hosting",
+      faq_4_q: "4. How can I host my own group?",
+      faq_4_a: "The Python group server (protocol 1.5 with pair guess support) listens locally by default. Use HTTPS for remote groups and check the host before joining.",
+      footer_left: "KeyMouseRank v1.5.0 · Zero-External-Request Product Site",
+      footer_link: "GitHub Releases (v1.5.0)"
+    }
+  };
+
+  var zh = {};
+  var nodes = document.querySelectorAll("[data-i18n]");
+  for (var i = 0; i < nodes.length; i++) {
+    var k = nodes[i].getAttribute("data-i18n");
+    zh[k] = nodes[i].textContent;
+  }
+  var lang = "zh-CN";
+  var langBtn = document.getElementById("langToggle");
+  if (langBtn) {
+    langBtn.addEventListener("click", function () {
+      var toEn = lang === "zh-CN";
+      lang = toEn ? "en" : "zh-CN";
+      document.documentElement.lang = lang;
+      langBtn.textContent = toEn ? "中文" : "EN";
+      langBtn.setAttribute("aria-label", toEn ? "切换为中文" : "Switch language to English");
+      var src = toEn ? dict.en : zh;
+      for (var j = 0; j < nodes.length; j++) {
+        var key = nodes[j].getAttribute("data-i18n");
+        if (src[key]) nodes[j].textContent = src[key];
+      }
+    });
+  }
+
+  var tabs = document.querySelectorAll(".os-tab");
+  var panels = { mac: document.getElementById("panel-mac"), win: document.getElementById("panel-win") };
+  function selectOs(os) {
+    if (!panels[os]) return;
+    for (var t = 0; t < tabs.length; t++) {
+      var active = tabs[t].getAttribute("data-os") === os;
+      tabs[t].setAttribute("aria-selected", active ? "true" : "false");
+    }
+    panels.mac.hidden = os !== "mac";
+    panels.win.hidden = os !== "win";
+  }
+  for (var t = 0; t < tabs.length; t++) {
+    tabs[t].addEventListener("click", function (e) {
+      selectOs(e.currentTarget.getAttribute("data-os"));
+    });
+    tabs[t].addEventListener("keydown", function (e) {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        var next = e.currentTarget.getAttribute("data-os") === "mac" ? "win" : "mac";
+        selectOs(next);
+        document.getElementById("tab-" + next).focus();
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

@@ -47,25 +47,8 @@ fn valid(id: &str) -> bool {
 impl FriendsClient {
     async fn query_events(&mut self, idx: usize, token: &str) -> Result<(), ApiErr> {
         let url = self.workspace.groups[idx].url.clone();
-        if !self
-            .event_support
-            .get(&url)
-            .is_some_and(|(at, _, _)| at.elapsed().as_secs() < 600)
-        {
-            let h: HealthReply = self
-                .fetch_json(&url, "health", Method::GET, None, None)
-                .await?;
-            let supported = h
-                .capabilities
-                .unwrap_or_default()
-                .iter()
-                .any(|s| s == "custom_challenges");
-            self.event_support.insert(
-                url.clone(),
-                (Instant::now(), supported, h.version.unwrap_or_default()),
-            );
-        }
-        let (_, supported, version) = &self.event_support[&url];
+        self.pair_support(&url).await?;
+        let (_, supported, version, _) = &self.event_support[&url];
         if !supported {
             let events = &mut self.workspace.groups[idx].events;
             events.list = None;

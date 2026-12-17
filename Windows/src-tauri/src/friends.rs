@@ -113,6 +113,8 @@ pub struct GroupKeyMatch {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupWeeklyRecap {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub local_meters: Option<f64>,
     pub week_start: String,
     pub week_end: String,
     pub keys: Vec<String>,
@@ -146,6 +148,8 @@ pub struct GroupChallenge {
     pub recaps: Option<Vec<GroupWeeklyRecap>>,
     pub own_meters: Option<f64>,
     #[serde(default)]
+    pub own_key_participation: Option<bool>,
+    #[serde(default)]
     pub scroll_meters: Option<f64>,
     #[serde(default)]
     pub own_scroll_meters: Option<f64>,
@@ -170,6 +174,8 @@ pub struct ChallengeSyncReceipt {
 pub struct GroupSession {
     #[serde(default)]
     pub events: friends_events::EventState,
+    #[serde(default)]
+    pub pair_removals: friends_pairs::PairRemovals,
     pub membership: FriendMembership,
     pub url: String,
     pub sharing: bool,
@@ -385,12 +391,14 @@ fn github_release_only_accepts_stable_project_tags() {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendsStateSnapshot {
+    pub board_synced_day: Option<String>,
     pub workspace: FriendsWorkspace,
     pub active_group_id: Option<String>,
     pub challenges_by_group: HashMap<String, GroupChallenge>,
     pub monthly_boards_by_group: HashMap<String, MonthlyBoardResponse>,
     pub weekly_boards_by_group: HashMap<String, WeeklyBoardResponse>,
     pub my_status_by_group: HashMap<String, String>,
+    pub pairs_by_group: HashMap<String, friends_pairs::PairSession>,
     pub offline_by_group: HashMap<String, bool>,
     pub managed_members_by_group: HashMap<String, Vec<FriendRow>>,
     pub notice: Option<String>,
@@ -398,15 +406,19 @@ pub struct FriendsStateSnapshot {
 
 #[path = "friends_events.rs"]
 mod friends_events;
+#[path = "friends_pairs.rs"]
+mod friends_pairs;
 
 pub struct FriendsClient {
-    event_support: HashMap<String,(Instant,bool,String)>,
+    board_synced_day: Option<String>,
+    event_support: HashMap<String,(Instant,bool,String,bool)>,
     state_path: PathBuf,
     pub workspace: FriendsWorkspace,
     pub challenges_by_group: HashMap<String, GroupChallenge>,
     pub monthly_boards_by_group: HashMap<String, MonthlyBoardResponse>,
     pub weekly_boards_by_group: HashMap<String, WeeklyBoardResponse>,
     pub my_status_by_group: HashMap<String, String>,
+    pub pairs_by_group: HashMap<String, friends_pairs::PairSession>,
     pub offline_by_group: HashMap<String, bool>,
     pub managed_members_by_group: HashMap<String, Vec<FriendRow>>,
     pub notice: Option<String>,
@@ -430,11 +442,13 @@ impl FriendsClient {
         Self {
             state_path,
             workspace,
+            board_synced_day: None,
             event_support: HashMap::new(),
             challenges_by_group: HashMap::new(),
             monthly_boards_by_group: HashMap::new(),
             weekly_boards_by_group: HashMap::new(),
             my_status_by_group: HashMap::new(),
+            pairs_by_group: HashMap::new(),
             offline_by_group: HashMap::new(),
             managed_members_by_group: HashMap::new(),
             notice: None,
@@ -471,12 +485,14 @@ impl FriendsClient {
 
     pub fn snapshot(&self) -> FriendsStateSnapshot {
         FriendsStateSnapshot {
+            board_synced_day: self.board_synced_day.clone(),
             workspace: self.workspace.clone(),
             active_group_id: self.active_group_id(),
             challenges_by_group: self.challenges_by_group.clone(),
             monthly_boards_by_group: self.monthly_boards_by_group.clone(),
             weekly_boards_by_group: self.weekly_boards_by_group.clone(),
             my_status_by_group: self.my_status_by_group.clone(),
+            pairs_by_group: self.pairs_by_group.clone(),
             offline_by_group: self.offline_by_group.clone(),
             managed_members_by_group: self.managed_members_by_group.clone(),
             notice: self.notice.clone(),
@@ -517,12 +533,18 @@ impl FriendsClient {
                     if let Ok(health) = resp.json::<HealthReply>().await {
                         if health.ready {
                             let ver = health.version.clone().unwrap_or_else(|| "1.0".to_string());
+                            let capabilities = health.capabilities.unwrap_or_default();
+                            let pair_note = if capabilities.iter().any(|item| item == "pair_guess_v1") {
+                                "支持双人赛"
+                            } else {
+                                "此服务暂不支持双人赛"
+                            };
                             return ConnectionDiagnostic {
                                 ok: true,
                                 latency_ms: Some(ms),
                                 version: health.version,
-                                capabilities: health.capabilities.unwrap_or_default(),
-                                message: format!("连接成功 · 延迟 {ms} ms · 服务端 v{ver}"),
+                                capabilities,
+                                message: format!("连接成功 · 延迟 {ms} ms · 服务端 v{ver} · {pair_note}"),
                             };
                         }
                     }
@@ -580,7 +602,10 @@ impl FriendsClient {
             if status.as_u16() == 404 {
                 return Err(ApiErr::NotFound(msg));
             }
-            if status.is_server_error() || status.as_u16() == 429 {
+            if status.as_u16() == 429 {
+                return Err(ApiErr::Rejected("操作过于频繁，请稍后再试。".to_owned()));
+            }
+            if status.is_server_error() {
                 return Err(ApiErr::Network);
             }
             if path.starts_with("v1/custom-challenges") && !matches!(status.as_u16(), 403 | 409) {
@@ -615,6 +640,16 @@ impl FriendsClient {
         nickname: String,
     ) -> Result<GroupSession, String> {
         let url = validate_server_url(resolve_endpoint(endpoint))?;
+        if !create {
+            let code = invite.as_deref().unwrap_or_default().trim().to_ascii_uppercase();
+            if let Some(existing) = self.workspace.groups.iter().find(|g| {
+                !code.is_empty() && g.membership.invite.as_deref() == Some(code.as_str())
+                    && g.url.trim_end_matches('/') == url.as_str().trim_end_matches('/')
+            }).cloned() {
+                self.select_group(&existing.membership.id);
+                return Ok(existing);
+            }
+        }
         let path = if create { "v1/groups" } else { "v1/memberships" };
         let body = if create {
             serde_json::json!({ "title": title.unwrap_or_default(), "nickname": nickname })
@@ -624,11 +659,16 @@ impl FriendsClient {
         let reply: MembershipReply = self
             .fetch_json(url.as_str(), path, reqwest::Method::POST, None, Some(body))
             .await
-            .map_err(|e| e.into_message())?;
+            .map_err(|e| match e {
+                ApiErr::Network | ApiErr::Invalid =>
+                    "尚未确认是否加入。请先检查小组列表，或向群主核对昵称后再试。".to_string(),
+                other => other.into_message(),
+            })?;
 
         win_system::store_token(&reply.membership.id, &reply.token)?;
         let session = GroupSession {
             events: Default::default(),
+            pair_removals: Default::default(),
             membership: reply.membership.clone(),
             url: url.to_string(),
             sharing: reply.sharing.unwrap_or(true),
@@ -661,6 +701,7 @@ impl FriendsClient {
         win_system::store_token(&reply.membership.id, &reply.token)?;
         let session = GroupSession {
             events: Default::default(),
+            pair_removals: Default::default(),
             membership: reply.membership.clone(),
             url: url.to_string(),
             sharing: reply.sharing.unwrap_or(true),
@@ -717,6 +758,7 @@ impl FriendsClient {
                 Ok(_) => {
                     if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
                         g.pending = None;
+                        g.pair_removals = Default::default();
                     }
                     self.persist();
                 }
@@ -738,6 +780,7 @@ impl FriendsClient {
                 Ok(_) => {
                     if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
                         g.pending = None;
+                        g.pair_removals = Default::default();
                     }
                     self.persist();
                 }
@@ -745,6 +788,10 @@ impl FriendsClient {
             }
         }
 
+        // Withdrawals take priority. A downgraded server must not block regular group sync.
+        if let Err(ApiErr::Expired) = self.flush_pairs(idx, &token).await {
+            return self.handle_sync_err(group_id, ApiErr::Expired);
+        }
         if let Err(e) = self.flush_events(idx, &token).await {
             return self.handle_sync_err(group_id, e);
         }
@@ -769,6 +816,7 @@ impl FriendsClient {
             {
                 return self.handle_sync_err(group_id, e);
             }
+            self.board_synced_day = Some(crate::time_util::today_key());
         }
 
         if let Ok(challenge) = self
@@ -795,6 +843,7 @@ impl FriendsClient {
             if let Some(ch) = self.challenges_by_group.get(group_id).cloned() {
                 if !ch.participating {
                     if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
+                        self.pairs_by_group.remove(group_id);
                         g.challenge_sharing = Some(false);
                         g.challenge_receipt = None;
                     }
@@ -819,6 +868,21 @@ impl FriendsClient {
                             }
                         }
                         self.challenges_by_group.insert(group_id.to_string(), updated);
+                    }
+                }
+            }
+        }
+
+        // Project only the authenticated user's previously authorized counters for this group.
+        if let Some(challenge) = self.challenges_by_group.get_mut(group_id) {
+            if let Some(weeks) = &mut challenge.recaps {
+                for week in weeks {
+                    week.local_meters = None;
+                    if is_challenge_active && challenge.participating {
+                        let total: f64 = challenge_scores.iter()
+                            .filter(|r| r.day >= week.week_start && r.day <= week.week_end)
+                            .map(|r| r.meters).sum();
+                        if total > 0.0 { week.local_meters = Some(total); }
                     }
                 }
             }
@@ -854,6 +918,7 @@ impl FriendsClient {
                 self.offline_by_group.insert(group_id.to_string(), false);
                 self.notice = None;
                 self.load_events(idx,&token).await;
+                self.load_pairs(idx, &token).await;
                 Ok(false)
             }
             Err(e) => self.handle_sync_err(group_id, e),
@@ -866,6 +931,7 @@ impl FriendsClient {
         };
         if !enabled {
             g.sharing = false;
+            self.pairs_by_group.remove(group_id);
             g.challenge_sharing = Some(false);
             g.share_platform = Some(false);
             g.challenge_receipt = None;
@@ -990,6 +1056,7 @@ impl FriendsClient {
             return Err("未找到小组".to_string());
         };
         if !enabled {
+            self.pairs_by_group.remove(group_id);
             g.challenge_sharing = Some(false);
             g.challenge_receipt = None;
             g.pending = Some(PendingOp::DisableChallenge);
@@ -1206,6 +1273,7 @@ impl FriendsClient {
     pub fn request_leave(&mut self, group_id: &str) {
         if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
             g.sharing = false;
+            self.pairs_by_group.remove(group_id);
             g.challenge_sharing = Some(false);
             g.share_platform = Some(false);
             g.challenge_receipt = None;
@@ -1228,6 +1296,7 @@ impl FriendsClient {
     }
 
     fn reset_local_membership(&mut self, group_id: &str) {
+        self.pairs_by_group.remove(group_id);
         win_system::delete_token(group_id);
         self.workspace.groups.retain(|g| g.membership.id != group_id);
         if self.workspace.active_group_id.as_deref() == Some(group_id) {

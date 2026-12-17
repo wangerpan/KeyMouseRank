@@ -1,7 +1,8 @@
+import { ShareCard } from "./ShareCard";
 import { monday } from "../utils/insights";
 import { shiftDay } from "../utils/metrics";
-import { useMemo, useRef, useState } from "react";
-import { displayKeyName, t, type ResolvedLang } from "../i18n";
+import { useMemo, useState } from "react";
+import { t, type ResolvedLang } from "../i18n";
 import type { DailyActivity, DashboardSnapshot } from "../types";
 import { computeFunSummary, cursorMeters, formatMeters, recentBeijingDays, scrollMeters, topKeys } from "../utils/metrics";
 import { KeyboardHeatmap } from "./KeyboardHeatmap";
@@ -21,15 +22,7 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
   }, [sourceDays, currentYear]);
 
   const [year, setYear] = useState(currentYear);
-  const [includePeakDates, setIncludePeakDates] = useState(false);
-  const [includeChronotype, setIncludeChronotype] = useState(false);
-  const [includeDeviceLabel, setIncludeDeviceLabel] = useState(false);
-  const [includeScroll, setIncludeScroll] = useState(false);
-  const [includeMiddleClicks, setIncludeMiddleClicks] = useState(false);
-  const [showMultiDeviceBadge, setShowMultiDeviceBadge] = useState(false);
-  const [exportMsg, setExportMsg] = useState("");
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
+  const [sharing,setSharing] = useState(false);
   const yearPrefix = `${year}-`;
   const monthPrefix = snapshot.today.slice(0, 7);
   const weekSet = useMemo(() => new Set(recentBeijingDays(7,shiftDay(monday(snapshot.today),6))), [snapshot.today]);
@@ -53,7 +46,6 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
   const totalPresses = records.reduce((s, r) => s + r.presses, 0);
   const totalMeters = records.reduce((s, r) => s + cursorMeters(r, snapshot.estimatedMetersPerPoint), 0);
   const totalScroll = records.reduce((s, r) => s + scrollMeters(r), 0);
-  const totalMiddleClicks = records.reduce((s, r) => s + (r.mouseClicks?.middle ?? 0), 0);
   const combinedKeys = useMemo(() => {
     const out: Record<string, number> = {};
     for (const r of records) {
@@ -91,7 +83,7 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
     null
   );
 
-  const unlockedInYear = Object.values(snapshot.unlockedShortcuts).filter((d) => d.startsWith(yearPrefix)).length;
+  const unlockedInPeriod = Object.values(snapshot.unlockedShortcuts).filter(d => period==="week" ? weekSet.has(d) : d.startsWith(period==="month" ? monthPrefix : yearPrefix)).length;
 
   const persona = useMemo(() => {
     const night = hourly.slice(21).reduce((a, b) => a + b, 0) + hourly.slice(0, 5).reduce((a, b) => a + b, 0);
@@ -119,117 +111,6 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
     return weeks;
   }, [year]);
   const maxYearPress = Math.max(1, ...yearEntries.map(([, r]) => r.presses));
-
-  const exportLongPng = async () => {
-    const canvas = canvasRef.current ?? document.createElement("canvas");
-    const scale = 3;
-    const width = 460;
-    const periodHeading =
-      period === "week"
-        ? t("本周键鼠周报（周一至周日）", "This Week (Mon–Sun)", lang)
-        : period === "month"
-          ? t(`${monthPrefix} 键鼠月报`, `${monthPrefix} Monthly Report`, lang)
-          : t(`${year} 年度键鼠报告`, `${year} Year in Review`, lang);
-    const periodBadge =
-      period === "week"
-        ? `KEYMOUSERANK · WEEKLY REVIEW`
-        : period === "month"
-          ? `KEYMOUSERANK · ${monthPrefix} MONTHLY REVIEW`
-          : `KEYMOUSERANK · ${year} YEAR IN REVIEW`;
-
-    const rows: [string, string][] = [
-      [t("累计按键", "Total Keystrokes", lang), t(`${totalPresses.toLocaleString()} 次`, `${totalPresses.toLocaleString()} hits`, lang)],
-      [t("光标里程", "Cursor Distance", lang), formatMeters(totalMeters)],
-      [
-        t("常用按键", "Top Keys", lang),
-        top3.slice(0, 3).map((k) => `${displayKeyName(k.name, lang)}(${k.count})`).join("  ") || "—",
-      ],
-      [t("新解锁快捷键", "Unlocked Shortcuts", lang), `${unlockedInYear}`],
-    ];
-    if (includeScroll) rows.push([t("滚轮距离", "Scroll Distance", lang), formatMeters(totalScroll)]);
-    if (includeMiddleClicks) rows.push([t("中键点击", "Middle Clicks", lang), `${totalMiddleClicks.toLocaleString()}`]);
-    if (fun.fingerWeightText) rows.push([t("按压做功", "Finger Work", lang), fun.fingerWeightText]);
-    if (fun.trackLapsText) rows.push([t("操场换算", "Track Laps", lang), fun.trackLapsText]);
-    if (includeScroll && fun.scrollHeightText) rows.push([t("滚轮换算", "Scroll Eqv.", lang), fun.scrollHeightText]);
-    if (includePeakDates && busiest) {
-      rows.push([t("最拼的一天", "Busiest Day", lang), `${busiest[0]} (${busiest[1].presses.toLocaleString()})`]);
-    }
-    if (includeChronotype) {
-      const peakH = hourly.indexOf(Math.max(...hourly));
-      rows.push([
-        t("最高产时段", "Peak Hour", lang),
-        `${String(peakH).padStart(2, "0")}:00–${String((peakH + 1) % 24).padStart(2, "0")}:00`,
-      ]);
-    }
-
-    const height = Math.max(520, 175 + rows.length * 38 + 46);
-    canvas.width = width * scale;
-    canvas.height = height * scale;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.scale(scale, scale);
-
-    const grad = ctx.createLinearGradient(0, 0, width, height);
-    grad.addColorStop(0, "#0f172a");
-    grad.addColorStop(1, "#1e3a5f");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 12px monospace";
-    ctx.fillText(periodBadge, 28, 38);
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 25px 'Segoe UI', sans-serif";
-    ctx.fillText(periodHeading, 28, 72);
-
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "13px 'Segoe UI', sans-serif";
-    const subParts = [
-      t(`有效记录 ${yearEntries.length} 天`, `${yearEntries.length} active days`, lang),
-      `${persona}`,
-      includeDeviceLabel ? snapshot.settings.deviceLabel : null,
-      showMultiDeviceBadge && mergeExternal && snapshot.externalDevices.length > 0
-        ? t(`已合并 ${snapshot.externalDevices.length + 1} 台设备`, `Merged ${snapshot.externalDevices.length + 1} devices`, lang)
-        : null,
-    ].filter(Boolean);
-    ctx.fillText(subParts.join(" · "), 28, 96);
-
-    let y = 144;
-    for (const [label, value] of rows) {
-      ctx.fillStyle = "rgba(255,255,255,0.08)";
-      ctx.fillRect(28, y - 20, width - 56, 32);
-      ctx.fillStyle = "#cbd5e1";
-      ctx.font = "12px 'Segoe UI', sans-serif";
-      ctx.fillText(label, 40, y);
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = "bold 13px 'Segoe UI', sans-serif";
-      ctx.textAlign = "right";
-      ctx.fillText(value, width - 40, y);
-      ctx.textAlign = "left";
-      y += 38;
-    }
-
-    ctx.fillStyle = "#64748b";
-    ctx.font = "11px monospace";
-    ctx.fillText(
-      t("零原始按键 · 纯本机汇总生成 · 3x PNG", "Zero raw keystrokes · Local aggregation · 3x PNG", lang),
-      28,
-      height - 22
-    );
-
-    const slug = period === "week" ? snapshot.today : period === "month" ? monthPrefix : String(year);
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `keymouserank-report-${period}-${slug}.png`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setExportMsg(t("已导出 3x 报告长图", "Exported 3x PNG report", lang));
-    }, "image/png");
-  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -269,36 +150,23 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
               ))}
             </select>
           )}
-          <button className="btn btn-primary" disabled={yearEntries.length === 0} onClick={exportLongPng}>
-            {t("导出 3x 长图", "Export 3x PNG", lang)}
+          <button className="btn btn-primary" disabled={yearEntries.length === 0} onClick={()=>setSharing(true)}>
+            {t("分享报告", "Share report", lang)}
           </button>
         </div>
       </div>
 
-      {exportMsg && <div style={{ fontSize: 12, color: "#15803d" }}>{exportMsg}</div>}
-
-      <div className="card row-bar" style={{ fontSize: 12.5, flexWrap: "wrap", gap: 8 }}>
-        <span style={{ color: "var(--text-muted)" }}>{t("导出长图可选字段：", "Export options:", lang)}</span>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <label><input type="checkbox" checked={includeScroll} onChange={(e) => setIncludeScroll(e.target.checked)} /> {t("包含滚轮", "Include Scroll", lang)}</label>
-          <label><input type="checkbox" checked={includeMiddleClicks} onChange={(e) => setIncludeMiddleClicks(e.target.checked)} /> {t("包含中键", "Include Middle Click", lang)}</label>
-          {snapshot.externalDevices.length > 0 && (
-            <label><input type="checkbox" checked={showMultiDeviceBadge} onChange={(e) => setShowMultiDeviceBadge(e.target.checked)} /> {t("标注多设备合并", "Multi-Device Badge", lang)}</label>
-          )}
-          <label><input type="checkbox" checked={includePeakDates} onChange={(e) => setIncludePeakDates(e.target.checked)} /> {t("最拼具体日期", "Peak Date", lang)}</label>
-          <label><input type="checkbox" checked={includeChronotype} onChange={(e) => setIncludeChronotype(e.target.checked)} /> {t("最高产时段", "Peak Hour", lang)}</label>
-          <label><input type="checkbox" checked={includeDeviceLabel} onChange={(e) => setIncludeDeviceLabel(e.target.checked)} /> {t("设备名称", "Device Label", lang)}</label>
-        </div>
-      </div>
+      {sharing && <ShareCard snapshot={snapshot} template={period==="year"?"annual":period} year={String(year)}
+        merged={mergeExternal} close={()=>setSharing(false)}/>}
 
       <div className="grid-4">
         <div className="kpi-card">
-          <div className="kpi-title">全年按键</div>
+          <div className="kpi-title">区间按键</div>
           <div className="kpi-value">{totalPresses.toLocaleString()}</div>
           <div className="kpi-sub">{fun.fingerWeightText ?? `${yearEntries.length} 个活跃日`}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-title">全年光标里程</div>
+          <div className="kpi-title">区间光标里程</div>
           <div className="kpi-value">{formatMeters(totalMeters)}</div>
           <div className="kpi-sub">{fun.trackLapsText ?? "物理尺寸换算"}</div>
         </div>
@@ -309,7 +177,7 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
         </div>
         <div className="kpi-card">
           <div className="kpi-title">全年解锁快捷键</div>
-          <div className="kpi-value">{unlockedInYear} 个</div>
+          <div className="kpi-value">{unlockedInPeriod} 个</div>
           <div className="kpi-sub">最长工作日连胜 {snapshot.streak.longestStreak} 天</div>
         </div>
       </div>
@@ -374,7 +242,6 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
         </div>
       </div>
 
-      <canvas ref={canvasRef} style={{ display: "none" }} />
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { markAction } from "../utils/medalActions";
+import { ShareCard } from "./ShareCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { displayKeyName, t as translate, type ResolvedLang } from "../i18n";
@@ -16,7 +18,7 @@ import {
   type Metric,
   type Period,
 } from "../utils/insights";
-import { GrowthShare, PracticeView, Radar, type Card, type Translate } from "./GrowthTools";
+import { PracticeView, Radar, type Card, type Translate } from "./GrowthTools";
 
 export type InsightTab = "profile" | "compare" | "records" | "practice" | "devices";
 export const insightLabels = (t: Translate) => ({
@@ -151,6 +153,11 @@ type Props = {
   initialDays: number;
   close: () => void;
 };
+function Compared({today}: {today:string}) {
+  useEffect(() => markAction(29, today), [today]);
+  return null;
+}
+
 export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, close }: Props) {
   const t: Translate = (zh, en) => translate(zh, en, lang);
   const names = insightLabels(t),
@@ -180,12 +187,8 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
       return [];
     }
   });
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
+  const page = useRef<HTMLElement>(null);
+  useEffect(() => { page.current?.focus(); }, []);
   useEffect(() => {
     let alive = true;
     setCard(null);
@@ -267,7 +270,7 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
       </div>
     ) : null;
   function openCompare(n: number, from?: number | null) {
-    dialog.current?.scrollTo(0, 0);
+    page.current?.scrollTo(0, 0);
     setTab("compare");
     setPreset(n);
     setSwapped(false);
@@ -449,6 +452,7 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
           a.sample(metric).n !== b.sample(metric).n));
     const controls = (
       <section className="card card-tinted">
+        {a.usable.length > 0 && b.usable.length > 0 && <Compared today={today} />}
         <div className="grow-row">
           <select
             className="select"
@@ -601,6 +605,7 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
                     setCard({
                       title: t("键盘磨损对比", "Key wear"),
                       kind: "wear",
+                      scores: top.map(v=>v.d/100),
                       summary:
                         top[0].d === 0
                           ? t("两期键位占比相同", "Key shares were unchanged")
@@ -895,7 +900,7 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
                   onClick={() => {
                     setScope(id(d));
                     setTab("profile");
-                    dialog.current?.scrollTo(0, 0);
+                    page.current?.scrollTo(0, 0);
                   }}
                 >
                   {names.profile}
@@ -938,8 +943,11 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
     );
   }
   return (
-    <dialog ref={dialog} className="insights" onCancel={close}>
+    <section ref={page} tabIndex={-1} className="insights" onKeyDown={e => {
+      if(e.key === "Escape" && !e.defaultPrevented && !card) close();
+    }}>
       <div className="grow-row">
+        <button className="btn" onClick={close}>‹ {t("返回", "Back")}</button>
         <div className="segmented">
           {(Object.keys(names) as InsightTab[]).map((k) => (
             <button
@@ -947,16 +955,13 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
               key={k}
               onClick={() => {
                 setTab(k);
-                dialog.current?.scrollTo(0, 0);
+                page.current?.scrollTo(0, 0);
               }}
             >
               {names[k]}
             </button>
           ))}
         </div>
-        <button className="btn" onClick={close}>
-          {t("关闭", "Close")}
-        </button>
       </div>
       <div className="grow-row">
         {(tab === "profile" || tab === "devices") && (
@@ -997,7 +1002,7 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
       ) : (
         devicesView()
       )}
-      {card && <GrowthShare card={card} t={t} close={() => setCard(null)} />}
-    </dialog>
+      {card && <ShareCard card={card} snapshot={s} catalog={catalog} close={() => setCard(null)} />}
+    </section>
   );
 }

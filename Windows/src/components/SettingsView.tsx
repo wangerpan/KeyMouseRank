@@ -1,3 +1,6 @@
+import { TaskDialog, confirmAction } from "./TaskDialog";
+import { clearActions } from "../utils/medalActions";
+import { clearJourneyPreferences } from "../utils/journey";
 import { FloatingSettings } from "./Floating";
 import { appVersion, isNewerRelease } from "../utils/version";
 import { clearProgress, recorded } from "../utils/insights";
@@ -57,7 +60,6 @@ export function SettingsView({
   const [importMode, setImportMode] = useState<BackupImportMode>("externalDevice");
   const [externalLabel, setExternalLabel] = useState("");
   const [notice, setNotice] = useState("");
-  const [confirmClear, setConfirmClear] = useState(false);
   const [language, setLanguage] = useState(s.language ?? "system");
   const [syncFolder, setSyncFolder] = useState(s.syncFolder ?? "");
   const [goals, setGoals] = useState<DailyGoalsConfig>(
@@ -146,7 +148,7 @@ export function SettingsView({
       const heading =
         t("恢复预览", "Restore preview", lang) + " · " + (preview.source || "Backup") + " v" + preview.version;
       if (
-        !window.confirm(
+        !await confirmAction(
           [
             heading,
             preview.first + " – " + preview.last,
@@ -156,19 +158,10 @@ export function SettingsView({
               ? t("冲突日保留本机记录。", "Conflicts keep the local day.", lang)
               : mode === "externalDevice"
                 ? t("替换此设备整份快照。", "Replace this device snapshot.", lang)
-                : t("即将覆盖本机历史。", "Replace local history.", lang),
+                : t("覆盖本机历史前将先创建回滚副本。", "Replace local history after saving a rollback copy.", lang),
           ].join("\n"),
-        )
-      )
-        return;
-      if (
-        mode === "replace" &&
-        !window.confirm(
-          t(
-            "确认覆盖全部本机历史？将先创建回滚副本。",
-            "Replace all local history after saving a rollback copy?",
-            lang,
-          ),
+          mode === "replace" ? t("覆盖本机历史", "Replace local history", lang) : t("导入", "Import", lang),
+          t("取消", "Cancel", lang), mode !== "merge",
         )
       )
         return;
@@ -234,6 +227,11 @@ export function SettingsView({
         {snapshot.storageWarning && <p role="alert">{snapshot.storageWarning}</p>}
         {snapshot.syncWarning && <p role="alert">{snapshot.syncWarning}</p>}
       </section>
+      <label className="card">
+        <input type="checkbox" defaultChecked={localStorage.getItem("weeklyTheme.visible.v1") !== "false"}
+          onChange={e => localStorage.setItem("weeklyTheme.visible.v1", String(e.target.checked))} />
+        {t("显示小组每周主题与纪念册", "Show weekly group theme and history", lang)}
+      </label>
       <FloatingSettings en={lang === "en"} />
       {notice && (
         <div className="card" style={{ padding: 10, fontSize: 13, color: "var(--primary)" }}>
@@ -699,7 +697,7 @@ export function SettingsView({
                 <button
                   className="btn btn-danger"
                   onClick={async () => {
-                    if(!window.confirm(t("只移除本机展示，目录同步可能再次导入。","Remove from this view? Folder sync can import this device again.",lang)))return;
+                    if(!await confirmAction(t("只移除本机展示，目录同步可能再次导入。","Remove from this view? Folder sync can import this device again.",lang), t("移除合账","Remove device",lang), t("取消","Cancel",lang)))return;
                     await api.removeExternalDevice(ext.deviceId);
                     onSnapshotChange(await api.getSnapshot());
                     setNotice(`已移除外部设备「${ext.label}」的合账数据`);
@@ -713,38 +711,32 @@ export function SettingsView({
         )}
 
         <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-          {!confirmClear ? (
-            <button className="btn btn-danger" onClick={() => setConfirmClear(true)}>
-              清除本机历史记录…
-            </button>
-          ) : (
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <span style={{ fontSize: 13, color: "#ef4444" }}>清空本机历史、归档、回滚副本、已读、解锁与往期计划？本周进度归零，保留收藏、本周选择、外部设备与导出文件。</span>
-              <button
-                className="btn btn-danger"
-                onClick={async () => {
-                  try {
-                    onSnapshotChange(await api.clearLocalHistory());
-                    clearProgress(snapshot.today);
-                  } catch (e) {
-                    setNotice(String(e));
-                    return;
-                  }
-                  setConfirmClear(false);
-                  setNotice("已清除本机历史记录");
-                }}
-              >
-                确认清除
-              </button>
-              <button className="btn" onClick={() => setConfirmClear(false)}>取消</button>
-            </div>
-          )}
+          <button className="btn btn-danger" onClick={async () => {
+            if (!await confirmAction(
+              t("将清除本机历史、归档、回滚副本、成就进度、伙伴装扮和往期计划。本周进度归零，保留快捷键收藏、本周选择、外部设备与导出文件。",
+                "This removes local history, archives, rollback copies, achievement progress, companion outfits and past plans. This week’s progress resets. Favorites, current choices, external devices and exported files stay.",
+                lang),
+              t("清除本机历史", "Clear local history", lang), t("取消", "Cancel", lang),
+            )) return;
+            try {
+              onSnapshotChange(await api.clearLocalHistory());
+              clearProgress(snapshot.today);
+              clearJourneyPreferences();
+              clearActions();
+              localStorage.removeItem("buddy.v1");
+              localStorage.removeItem("buddy.visible.v1");
+              localStorage.removeItem("buddy.only.v1");
+            } catch (e) {
+              setNotice(String(e));
+              return;
+            }
+            setNotice(t("已清除本机历史记录", "Local history cleared", lang));
+          }}>{t("清除本机历史记录…", "Clear local history…", lang)}</button>
         </div>
       </div>
 
       {leavingGroup && (
-        <div className="modal-backdrop" onClick={() => setLeavingGroup(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <TaskDialog label="退出或解散小组" cancel={()=>setLeavingGroup(null)}>
             <strong>{leavingGroup.membership.owner ? "解散或退出小组？" : "退出小组？"}</strong>
             <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
               {leavingGroup.membership.owner
@@ -752,9 +744,7 @@ export function SettingsView({
                 : `你从「${leavingGroup.membership.title}」退出后，服务端榜单记录会被移除，本机个人历史继续保留。`}
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={() => setLeavingGroup(null)}>
-                取消
-              </button>
+
               <button
                 className="btn btn-danger"
                 onClick={() => {
@@ -765,22 +755,21 @@ export function SettingsView({
               >
                 {leavingGroup.membership.owner ? "直接解散小组" : "确认退出"}
               </button>
+              <button data-safe className="btn" onClick={() => setLeavingGroup(null)}>
+                取消
+              </button>
             </div>
-          </div>
-        </div>
+        </TaskDialog>
       )}
 
       {forceRemovingGroup && (
-        <div className="modal-backdrop" onClick={() => setForceRemovingGroup(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <TaskDialog label="移除本机小组" cancel={()=>setForceRemovingGroup(null)}>
             <strong>仅从本机移除小组？</strong>
             <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
               将清除本机对「{forceRemovingGroup.membership.title}」的连接与本地缓存，服务端小组与成员记录不受影响；本机个人历史数据继续保留。
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={() => setForceRemovingGroup(null)}>
-                取消
-              </button>
+
               <button
                 className="btn btn-danger"
                 onClick={() => {
@@ -791,9 +780,11 @@ export function SettingsView({
               >
                 仅从本机移除
               </button>
+              <button data-safe className="btn" onClick={() => setForceRemovingGroup(null)}>
+                取消
+              </button>
             </div>
-          </div>
-        </div>
+        </TaskDialog>
       )}
     </div>
   );

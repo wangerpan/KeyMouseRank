@@ -236,10 +236,13 @@ jobs:
           (assets_dir / "SHA256SUMS.txt").write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
 
           dmg_name = f"KeyMouseRank-{ver}-universal.dmg"
-          exe_name = next((name for name in hashes if name.endswith(".exe")), f"KeyMouseRank_{ver}_x64-setup.exe")
+          exe_name = f"KeyMouseRank_{ver}_x64-setup.exe"
 
-          dmg_sha = hashes.get(dmg_name, "MISSING_DMG_SHA256")
-          exe_sha = hashes.get(exe_name, "MISSING_EXE_SHA256")
+          expected = {dmg_name, exe_name, f"KeyMouseRank-{ver}-universal.zip"}
+          if set(hashes) != expected:
+              raise SystemExit(f"Unexpected installers: {sorted(hashes)}")
+          dmg_sha = hashes[dmg_name]
+          exe_sha = hashes[exe_name]
 
           # Render Homebrew Cask
           rb = pathlib.Path("packaging/homebrew/keymouserank.rb").read_text(encoding="utf-8")
@@ -265,10 +268,14 @@ jobs:
           (assets_dir / "latest.json").write_text(json.dumps(latest, indent=2) + "\n", encoding="utf-8")
 
           # Extract changelog section for release notes
-          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           pattern = re.compile(rf"^## \[(?:{re.escape(tag)}|{re.escape(ver)})\]\s*\n(.*?)(?=^## \[|\Z)", re.MULTILINE | re.DOTALL)
-          match = pattern.search(changelog)
-          notes = match.group(1).strip() if match else f"KeyMouseRank {tag} release."
+          sections = []
+          for language, filename in (("简体中文", "CHANGELOG.md"), ("English", "CHANGELOG.en.md")):
+              match = pattern.search(pathlib.Path(filename).read_text(encoding="utf-8"))
+              if not match:
+                  raise SystemExit(f"Missing {tag} in {filename}")
+              sections.append(f"## {language}\n\n" + match.group(1).strip().removesuffix("---").rstrip())
+          notes = "\n\n".join(sections)
           (assets_dir / "RELEASE_NOTES.md").write_text(notes + "\n", encoding="utf-8")
 
           print(pathlib.Path("release-assets/SHA256SUMS.txt").read_text(encoding="utf-8"))

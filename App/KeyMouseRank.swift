@@ -57,6 +57,8 @@ enum MainTab: String, CaseIterable, Identifiable {
     case history = "历史趋势"
     case report = "个人报告"
     case atlas = "图鉴成就"
+    case journey = "成长与收藏"
+    case companions = "桌面伙伴"
     case friends = "好友榜"
     case settings = "设置"
 
@@ -69,6 +71,8 @@ enum MainTab: String, CaseIterable, Identifiable {
         case .history: return L10n.t("历史趋势", "History")
         case .report: return L10n.t("个人报告", "Reports")
         case .atlas: return L10n.t("图鉴成就", "Atlas")
+        case .journey: return L10n.t("成长与收藏", "Growth & medals")
+        case .companions: return L10n.t("桌面伙伴", "Companions")
         case .friends: return L10n.t("好友榜", "Friends")
         case .settings: return L10n.t("设置", "Settings")
         }
@@ -81,6 +85,8 @@ enum MainTab: String, CaseIterable, Identifiable {
         case .history: return "calendar"
         case .report: return "chart.bar.doc.horizontal"
         case .atlas: return "trophy"
+        case .journey: return "medal"
+        case .companions: return "pawprint"
         case .friends: return "person.2"
         case .settings: return "gearshape"
         }
@@ -97,8 +103,7 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class MainWorkspaceModel: ObservableObject {
-    @Published var selectedTab: MainTab = .today
-    @Published var showsShareSheet = false
+    @Published var selectedTab: MainTab = .today { didSet { insight = nil } }
     @Published var insight: InsightTab?
     var insightDays = 30
 }
@@ -129,7 +134,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     ) ?? .iconOnly {
         didSet { UserDefaults.standard.set(menuBarDisplayMode.rawValue, forKey: "menuBarDisplayMode") }
     }
-    private var mainWindow: NSWindow?
+    private(set) var mainWindow: NSWindow?
     private var auxiliaryWindows: [Screen: NSWindow] = [:]
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
@@ -158,6 +163,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         updateStatusItem()
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(revealMainWindow),
                                                             name: revealTodayNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleOpenCompanions),
+                                               name: SavedBuddy.openCompanionsNotification, object: nil)
         if friends.incomingInvitation == nil,
            !activity.onboardingFinished || CommandLine.arguments.contains("--show-today") {
             revealMainWindow()
@@ -336,8 +343,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         case .share:
-            showMainWindow()
-            workspace.showsShareSheet = true
+            ShareWindow.present(ShareView(activity: activity, theme: theme.current, friends: friends))
         case .today: showMainWindow(tab: .today)
         case .rhythm: showMainWindow(tab: .rhythm)
         case .history: showMainWindow(tab: .history)
@@ -347,6 +353,9 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         case .settings: showMainWindow(tab: .settings)
         }
     }
+
+    func openCompanions() { showMainWindow(tab: .companions) }
+    @objc private func handleOpenCompanions() { openCompanions() }
 
     func close(_ screen: Screen) {
         guard let window = auxiliaryWindows.removeValue(forKey: screen) else { return }
@@ -364,17 +373,24 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     private func makeMainWindow() -> NSWindow {
         let root = MainWorkspaceView(activity: activity, friends: friends, workspace: workspace,
                                      theme: theme, language: language, controller: self)
-        let window = NSWindow(contentViewController: NSHostingController(rootView: root))
+        let host = NSHostingController(rootView: root)
+        // The user owns the window size. Changing a tab must not resize it to its ideal content width.
+        host.sizingOptions = []
+        let window = NSWindow(contentViewController: host)
         window.title = L10n.t("键鼠趣味榜", "KeyMouseRank")
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.contentMinSize = NSSize(width: 880, height: 600)
-        let visible = (statusItem?.button?.window?.screen ?? NSScreen.main)?.visibleFrame.size
-        let width = min(1_100, (visible?.width ?? 1_100) - 40)
-        let height = min(730, (visible?.height ?? 770) - 40)
-        window.setContentSize(NSSize(width: max(880, width), height: max(600, height)))
+        let screen = statusItem?.button?.window?.screen ?? NSScreen.main
+        window.setContentSize(Self.defaultContentSize(on: screen))
         window.isReleasedWhenClosed = false
         window.center()
         return window
+    }
+
+    static func defaultContentSize(on screen: NSScreen?) -> NSSize {
+        let visible = screen?.visibleFrame.size ?? NSSize(width: 1140, height: 802)
+        return NSSize(width: min(1100, max(880, visible.width - 40)),
+                      height: min(730, max(600, visible.height - 72)))
     }
 
     private func makeAuxiliaryWindow(_ screen: Screen) -> NSWindow {
@@ -387,6 +403,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                     .preferredColorScheme(theme.appearance.colorScheme)
             )
         case .example:
+            let size = AuxiliaryWindowLayout.contentSize(parent: mainWindow, screen: mainWindow?.screen ?? NSScreen.main)
             content = AnyView(
                 ZStack {
                     ThemeAmbientBackground(theme: theme.current)
@@ -394,7 +411,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                 }
                 .tint(theme.current.primary)
                 .preferredColorScheme(theme.appearance.colorScheme)
-                .frame(width: 920, height: 680)
+                .frame(width: size.width, height: size.height)
             )
         default:
             content = AnyView(EmptyView())
@@ -403,7 +420,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         window.title = screen.rawValue
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
-        window.center()
+        AuxiliaryWindowLayout.position(window, relativeTo: mainWindow)
         return window
     }
 }
@@ -606,20 +623,6 @@ struct MainWorkspaceView: View {
         .navigationSplitViewStyle(.balanced)
         .tint(theme.current.primary)
         .preferredColorScheme(theme.appearance.colorScheme)
-        .sheet(item: $workspace.insight) { tab in
-            InsightView(store: activity, theme: theme.current, tab: tab, length: workspace.insightDays)
-                .preferredColorScheme(theme.appearance.colorScheme)
-        }
-        .sheet(isPresented: $workspace.showsShareSheet) {
-            ShareView(day: activity.today, stats: activity.current,
-                      nickname: friends.membership?.nickname, rank: friends.todayPressRank,
-                      tags: activity.tags(for: activity.today).confirmed,
-                      estimatedMetersPerPoint: activity.estimatedMetersPerPoint,
-                      theme: theme.current,
-                      onClose: { workspace.showsShareSheet = false })
-            .tint(theme.current.primary)
-            .preferredColorScheme(theme.appearance.colorScheme)
-        }
     }
 
     private var sidebar: some View {
@@ -632,7 +635,7 @@ struct MainWorkspaceView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    sidebarGroup(language.t("个人统计", "Personal"), tabs: [.today, .rhythm, .history, .report, .atlas])
+                    sidebarGroup(language.t("个人统计", "Personal"), tabs: [.today, .rhythm, .history, .report, .atlas, .journey, .companions])
                     sidebarGroup(language.t("社交挑战", "Social"), tabs: [.friends])
                     sidebarGroup(language.t("系统", "System"), tabs: [.settings])
                 }
@@ -725,19 +728,27 @@ struct MainWorkspaceView: View {
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(statusColor.opacity(0.14), in: Capsule())
 
-            ForEach(insightEntries) { destination in
+            ForEach(workspace.insight == nil ? insightEntries : []) { destination in
                 Button(destination.label) {
                     workspace.insightDays = 30; workspace.insight = destination
                 }
             }
+            if workspace.selectedTab == .journey && workspace.insight == nil {
+                Button(language.t("成长名片", "Growth card")) {
+                    ShareWindow.present(ShareView(activity: activity, theme: theme.current, template: "growth"))
+                }
+                .disabled(activity.storageWarning != nil || activity.archiveWarning != nil)
+            }
+            if workspace.selectedTab == .companions {
+                CompanionDisplayControl(panel: controller.floating)
+            }
             themeMenu
 
-            Button { workspace.showsShareSheet = true } label: {
-                Label(language.t("生成分享卡", "Share Card"), systemImage: "square.and.arrow.up")
+            Button { controller.open(.share) } label: {
+                Label(language.t("分享中心", "Share Center"), systemImage: "square.and.arrow.up")
                     .font(.callout.weight(.medium))
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!activity.canShareToday)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -779,7 +790,22 @@ struct MainWorkspaceView: View {
 
     @ViewBuilder
     private var detailContent: some View {
+        if let tab = workspace.insight {
+            InsightView(store: activity, theme: theme.current, tab: tab, length: workspace.insightDays,
+                        back: { workspace.insight = nil })
+        } else {
+            selectedPage
+        }
+    }
+
+    @ViewBuilder
+    private var selectedPage: some View {
         switch workspace.selectedTab {
+        case .journey:
+            JourneyScreen(activity: activity, theme: theme.current)
+        case .companions:
+            ShareView(activity: activity, theme: theme.current, template: "closet")
+                .id(theme.current)
         case .today:
             TodayDashboardView(activity: activity, theme: theme, controller: controller)
         case .rhythm:
@@ -870,6 +896,9 @@ private struct SidebarTabButton: View {
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .white : .primary)
                 Spacer(minLength: 0)
+                if tab == .companions {
+                    SavedCompanionIcon()
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -882,6 +911,19 @@ private struct SidebarTabButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+    }
+}
+
+private struct SavedCompanionIcon: View {
+    @AppStorage(SavedBuddy.imageKey) private var image = Data()
+
+    var body: some View {
+        if let portrait = NSImage(data: image) {
+            Image(nsImage: portrait).resizable().scaledToFit()
+                .frame(width: 26, height: 26)
+                .padding(.vertical, -5)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -1043,6 +1085,12 @@ struct TodayDashboardView: View {
     }
 
     var body: some View {
+        GeometryReader { viewport in
+            dashboard(wide: viewport.size.width >= 804)
+        }
+    }
+
+    private func dashboard(wide: Bool) -> some View {
         let stats = stats
         let meters = stats.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
         let fun = FunMetrics(activity: stats, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
@@ -1051,8 +1099,10 @@ struct TodayDashboardView: View {
             : activity.tags(for: activity.today)
         let shortcutReport = ShortcutReport(stats.shortcuts)
         let activeTheme = theme.current
+        let columns = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                           : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
 
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if example {
                     Text("以下为示例数据。关闭窗口后点击「开启统计」即可开始记录本机键鼠。")
@@ -1093,8 +1143,10 @@ struct TodayDashboardView: View {
                         Button {
                             dismissedRecapKey = recap.key
                         } label: {
-                            Image(systemName: "xmark")
+                            Label(L10n.t("暂时隐藏回顾", "Dismiss recap"), systemImage: "xmark")
+                                .labelStyle(.iconOnly)
                         }
+                        .help(L10n.t("暂时隐藏回顾", "Dismiss recap"))
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                     }
@@ -1171,8 +1223,7 @@ struct TodayDashboardView: View {
                     )
                 }
 
-                // Row 2: Balanced 2-Column Bento Grid
-                HStack(alignment: .top, spacing: 14) {
+                columns {
                     // Left Wide Column
                     VStack(alignment: .leading, spacing: 14) {
                         dashboardCard {
@@ -1254,7 +1305,8 @@ struct TodayDashboardView: View {
                             openAtlas: { controller.open(.atlas) }
                         )
                     }
-                    .frame(width: 340)
+                    .frame(width: wide ? 340 : nil)
+                    .frame(maxWidth: wide ? 340 : .infinity)
                 }
             }
             .padding(18)
@@ -1580,15 +1632,15 @@ struct WelcomeView: View {
         VStack(spacing: 16) {
             Image(systemName: "keyboard")
                 .font(.system(size: 54, weight: .light)).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text("开启键鼠统计").font(.largeTitle.bold())
-            Text("按键、快捷键和光标距离在本机累计。\n请在系统设置中允许「输入监控」。")
+            Text(L10n.t("开启键鼠统计", "Track keyboard and mouse activity")).font(.title.bold())
+            Text(L10n.t("开启输入监控后，只在本机累计按键、快捷键、点击、滚动和光标距离，不保存输入内容。随时从菜单栏暂停。", "Allow Input Monitoring for local totals. Typed text is never saved. Pause anytime in the menu bar."))
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Button("查看示例") { controller.open(.example) }.buttonStyle(.link)
+            Button(L10n.t("查看示例", "See an example")) { controller.open(.example) }.buttonStyle(.link)
             HStack(spacing: 12) {
-                Button("暂时跳过") {
+                Button(L10n.t("暂时跳过", "Skip")) {
                     controller.completeOnboarding(requestPermission: false)
                 }
-                Button("开启统计") {
+                Button(L10n.t("开始本机统计", "Start locally")) {
                     controller.completeOnboarding(requestPermission: true)
                 }
                 .buttonStyle(.borderedProminent)
@@ -1597,7 +1649,7 @@ struct WelcomeView: View {
             .padding(.top, 6)
         }
         .padding(32)
-        .frame(width: 440, height: 300)
+        .frame(width: 460, height: 340)
     }
 }
 
@@ -1816,6 +1868,7 @@ struct ShortcutRows: View {
 }
 
 struct SettingsView: View {
+    @AppStorage("weeklyTheme.visible.v1") private var showWeeklyTheme = true
     @ObservedObject var activity: ActivityStore
     @ObservedObject var friends: FriendsStore
     @ObservedObject var health: HealthReminderController
@@ -1871,8 +1924,8 @@ struct SettingsView: View {
         } message: {
             Text(
                 L10n.t(
-                    "将清除本机每日记录、归档、回滚副本、纪录已读标记、快捷键解锁与历史练习进度。本周进度归零，保留本周计划、快捷键收藏、其他设备快照及自行导出的备份。好友榜授权和累计不变。",
-                    "Removes local history, archives, rollback copies, read markers, unlocks and practice history. Weekly progress resets. This week’s selection, favorites, other devices, exported backups and group sharing stay intact."
+                    "将清除本机每日记录、归档、回滚副本、成就进度、伙伴装扮、纪录已读标记、快捷键解锁与历史练习进度。本周进度归零，保留本周计划、快捷键收藏、其他设备快照及自行导出的备份。好友榜授权和累计不变。",
+                    "Removes local history, archives, rollback copies, achievement progress, companion outfits, read markers, unlocks and practice history. Weekly progress resets. This week’s selection, favorites, other devices, exported backups and group sharing stay intact."
                 ))
         }
         .sheet(
@@ -1949,6 +2002,7 @@ struct SettingsView: View {
                     .foregroundStyle(.orange)
             }
 
+            Toggle(L10n.t("显示小组每周主题与纪念册", "Show weekly group theme and history"), isOn: $showWeeklyTheme)
             FloatingSettings(panel: controller.floating)
             InputCheck(store: activity) {
                 controller.workspace.insightDays = 7
@@ -2406,8 +2460,11 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        activity.configureSyncFolder(url: url, saveBookmark: true)
+        guard let parent = NSApp.keyWindow, parent.attachedSheet == nil else { return }
+        panel.beginSheetModal(for: parent) { response in
+            guard response == .OK, let url = panel.url else { return }
+            activity.configureSyncFolder(url: url, saveBookmark: true)
+        }
     }
 
     private func exportJSONBackup() {
@@ -2418,10 +2475,18 @@ struct SettingsView: View {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.json]
             panel.nameFieldStringValue = "KeyMouseRank-backup-\(activity.today).json"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            try data.write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            backupNotice = "已导出备份：\(url.lastPathComponent)"
+            guard let parent = NSApp.keyWindow, parent.attachedSheet == nil else { return }
+            panel.beginSheetModal(for: parent) { response in
+                guard response == .OK, let url = panel.url else { return }
+                do {
+                    try data.write(to: url, options: .atomic)
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    backupNotice = "已导出备份：\(url.lastPathComponent)"
+                } catch {
+                    backupNoticeIsError = true
+                    backupNotice = error.localizedDescription
+                }
+            }
         } catch {
             backupNoticeIsError = true
             backupNotice = "导出失败：\(error.localizedDescription)"
@@ -2434,13 +2499,16 @@ struct SettingsView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            prepareImport(data)
-        } catch {
-            backupNoticeIsError = true
-            backupNotice = "无法读取备份文件。"
+        guard let parent = NSApp.keyWindow, parent.attachedSheet == nil else { return }
+        panel.beginSheetModal(for: parent) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                let data = try Data(contentsOf: url)
+                prepareImport(data)
+            } catch {
+                backupNoticeIsError = true
+                backupNotice = "无法读取备份文件。"
+            }
         }
     }
 
@@ -2474,13 +2542,16 @@ struct SettingsView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.nameFieldStringValue = "KeyMouseRank-summary-\(activity.today).csv"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try Data(csv.utf8).write(to: url, options: .atomic)
-            backupNotice = "已导出 CSV：\(url.lastPathComponent)"
-        } catch {
-            backupNoticeIsError = true
-            backupNotice = "导出失败：\(error.localizedDescription)"
+        guard let parent = NSApp.keyWindow, parent.attachedSheet == nil else { return }
+        panel.beginSheetModal(for: parent) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try Data(csv.utf8).write(to: url, options: .atomic)
+                backupNotice = "已导出 CSV：\(url.lastPathComponent)"
+            } catch {
+                backupNoticeIsError = true
+                backupNotice = "导出失败：\(error.localizedDescription)"
+            }
         }
     }
 

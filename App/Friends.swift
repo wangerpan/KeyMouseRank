@@ -216,6 +216,7 @@ struct GroupChallenge: Decodable {
     let todayMatch: GroupKeyMatch?
     let recaps: [GroupWeeklyRecap]?
     let ownMeters: Double?
+    let ownKeyParticipation: Bool?
     let scrollMeters: Double?
     let ownScrollMeters: Double?
     let scrollGoal: Double?
@@ -450,6 +451,9 @@ final class FriendsStore: ObservableObject {
         var challengeSharing: Bool?
         var sharePlatform: Bool?
         var challengeReceipt: ChallengeSyncReceipt?
+        var pairDisable: Bool?
+        var pairRemovals: [String]?
+        var pairWaiting: Bool { pairDisable == true || pairRemovals?.isEmpty == false }
         var events: CustomEventList?
         var eventRemovals: [String: Bool]?
         var legacyVersion: String?
@@ -639,7 +643,7 @@ final class FriendsStore: ObservableObject {
 
     var todayPressRank: Int? {
         guard !offline, sharing, let membership, let board = board(RankDay.key()),
-              Date.now.timeIntervalSince(board.refreshed) < 600 else { return nil }
+              (0..<600).contains(Date.now.timeIntervalSince(board.refreshed)) else { return nil }
         return ranked(RankDay.key()).first { $0.row.id == membership.id }?.rank
     }
 
@@ -655,16 +659,7 @@ final class FriendsStore: ObservableObject {
             persist()
             return true
         }
-        if let endpoint = invitation.endpoint {
-            if let official = groupServerURL(FriendsServiceConfig.officialEndpoint), sameEndpoint(endpoint, official) {
-                serviceMode = .official
-            } else {
-                serviceMode = .custom
-                self.endpoint = endpoint.absoluteString
-            }
-        } else if FriendsServiceConfig.hasOfficialEndpoint {
-            serviceMode = .official
-        }
+        // A link is untrusted. Stage it without rewriting the user's preferred server.
         incomingInvitation = invitation
         return true
     }
@@ -693,9 +688,12 @@ final class FriendsStore: ObservableObject {
                 )
             }
             let versionNote = reply.version.map { " · 服务端 v\($0)" } ?? ""
+            let pairNote = reply.capabilities?.contains("pair_guess_v1") == true
+                ? L10n.t("支持双人赛", "Pair games supported")
+                : L10n.t("此服务暂不支持双人赛", "Pair games unavailable on this server")
             return ConnectionDiagnostic(
                 ok: true, latencyMs: ms, version: reply.version, capabilities: reply.capabilities ?? [],
-                message: "连接正常 · \(ms) ms\(versionNote)"
+                message: "连接正常 · \(ms) ms\(versionNote) · \(pairNote)"
             )
         } catch {
             return ConnectionDiagnostic(
@@ -705,23 +703,40 @@ final class FriendsStore: ObservableObject {
         }
     }
 
-    func groupTitle(invite: String) async -> String? {
+    func openExisting(invite: String, endpoint: URL) -> Bool {
+        guard let existing = groups.first(where: {
+            $0.membership.invite?.uppercased() == invite.uppercased() && sameEndpoint($0.url, endpoint)
+        }) else { return false }
+        selectGroup(existing.id)
+        incomingInvitation = nil
+        notice = L10n.t("已打开已加入的小组。", "Opened your existing group.")
+        return true
+    }
+
+    func groupTitle(invite: String, server: String? = nil) async -> String? {
         var title: String?
         await perform(trackGroupID: nil) {
-            let data = try await self.fetch(self.configuredURL(), "v1/invitations/lookup", method: "POST",
+            guard let url = groupServerURL(server ?? self.activeEndpointText) else { throw FriendsError.endpoint }
+            let data = try await self.fetch(url, "v1/invitations/lookup", method: "POST",
                                             body: try JSONEncoder().encode(InviteLookup(invite: invite)))
             title = try JSONDecoder().decode(GroupTitle.self, from: data).title
         }
         return title
     }
 
-    func join(invite: String, title: String, nickname: String, create: Bool) async -> Bool {
+    func join(invite: String, title: String, nickname: String, create: Bool, server: String? = nil) async -> Bool {
         var succeeded = false
         await perform(trackGroupID: nil) {
-            let base = try self.configuredURL()
+            guard let base = groupServerURL(server ?? self.activeEndpointText) else { throw FriendsError.endpoint }
+            if !create, self.openExisting(invite: invite, endpoint: base) { succeeded = true; return }
             let payload = JoinRequest(title: create ? title : nil, invite: create ? nil : invite, nickname: nickname)
-            let data = try await self.fetch(base, create ? "v1/groups" : "v1/memberships", method: "POST",
+            let data: Data
+            do {
+                data = try await self.fetch(base, create ? "v1/groups" : "v1/memberships", method: "POST",
                                             body: try JSONEncoder().encode(payload))
+            } catch is URLError {
+                throw FriendsError.rejected(L10n.t("尚未确认是否加入。请先检查小组列表，或向群主核对昵称后再试。", "Membership not confirmed. Check your groups or ask the owner before retrying."))
+            }
             let result = try JSONDecoder().decode(MembershipReply.self, from: data)
             do {
                 try self.storeToken(result.token, for: result.membership.id)
@@ -735,8 +750,18 @@ final class FriendsStore: ObservableObject {
             self.incomingInvitation = nil
             self.syncActivityFlags()
             self.persist()
-            try await self.synchronize(groupID: newSession.id, day: RankDay.key())
+            // Membership is durable at this point. Never submit a second join for a failed first read.
             succeeded = true
+            do {
+                try await self.synchronize(groupID: newSession.id, day: RankDay.key())
+                self.notice = L10n.t("已加入小组。", "Joined group.")
+            } catch FriendsError.expired {
+                self.resetLocalMembership(for: newSession.id)
+                throw FriendsError.expired
+            } catch {
+                self.offlineByGroup[newSession.id] = true
+                self.notice = L10n.t("已加入，首次同步等待重试。请刷新榜单。", "Joined. Refresh to retry the first sync.")
+            }
         }
         return succeeded
     }
@@ -1169,6 +1194,7 @@ final class FriendsStore: ObservableObject {
     }
 
     private func stopChallengeSharing(for groupID: String) {
+        clearPair(groupID)
         if let idx = index(of: groupID) {
             workspace.groups[idx].challengeSharing = false
             workspace.groups[idx].challengeReceipt = nil
@@ -1177,7 +1203,131 @@ final class FriendsStore: ObservableObject {
         activity.clearChallengeScores(for: groupID)
     }
 
-    private var eventSupport: [URL: (Date, Bool, String)] = [:]
+    // Only pending removals persist with membership. Predictions expire with the in-memory response.
+    @Published private(set) var pairs: [String: PairState] = [:]
+    @Published private(set) var pairSupported: Set<String> = []
+    @Published private(set) var pairStale: Set<String> = []
+    private var pairGeneration: [String: UUID] = [:]
+    private var pairUpdates: Set<String> = []
+    private let pairPath = "v1/pair-games"
+
+    private func clearPair(_ id: String) {
+        pairGeneration[id] = UUID()
+        pairs[id] = nil
+        pairStale.remove(id)
+    }
+
+    private func supportsPair(_ url: URL, force: Bool = false) async throws -> Bool {
+        if !force, let cached = eventSupport[url], Date().timeIntervalSince(cached.0) < 600 { return cached.3 }
+        let data = try await fetch(url, "health")
+        let health = try JSONDecoder().decode(HealthReply.self, from: data)
+        let supported = health.capabilities?.contains("pair_guess_v1") == true
+        eventSupport[url] = (.now, health.capabilities?.contains("custom_challenges") == true, health.version ?? "—", supported)
+        return supported
+    }
+
+    private func loadPairs(_ id: String, _ token: String) async {
+        guard let group = session(for: id), group.pending == nil, !group.pairWaiting else { return }
+        let generation = UUID()
+        pairGeneration[id] = generation
+        do {
+            let supported = try await supportsPair(group.url)
+            guard generation == pairGeneration[id] else { return }
+            guard supported else { pairSupported.remove(id); clearPair(id); return }
+            pairSupported.insert(id)
+            guard group.sharing, group.challengeSharing == true else { clearPair(id); return }
+            let data = try await fetch(group.url, pairPath, token: token)
+            guard generation == pairGeneration[id], session(for: id)?.url == group.url else { return }
+            let state = try PairState.decode(data)
+            pairs[id] = state
+            pairStale.remove(id)
+            if state.serverDay == RankDay.key(), state.games.contains(where: { $0.status == "finished" && $0.validDays >= 2 }) {
+                MedalActions.mark(35, day: state.serverDay)
+            }
+        } catch {
+            guard generation == pairGeneration[id] else { return }
+            pairStale.insert(id)
+            if case FriendsError.notFound = error {
+                eventSupport[group.url] = nil
+                if (try? await supportsPair(group.url, force: true)) == false {
+                    pairSupported.remove(id); clearPair(id)
+                }
+            }
+        }
+    }
+
+    private func flushPairRemovals(_ id: String, _ token: String) async throws {
+        guard let group = session(for: id), group.pairWaiting else { return }
+        guard try await supportsPair(group.url) else { pairStale.insert(id); return }
+        let targets = group.pairDisable == true ? [""] : group.pairRemovals ?? []
+        for target in targets {
+            guard target.isEmpty || CustomEvent.valid(target) else { throw FriendsError.invalidResponse }
+            do {
+                let path = pairPath + (target.isEmpty ? "/preference" : "/" + target)
+                let data = try await fetch(group.url, path, method: target.isEmpty ? "PUT" : "DELETE", token: token,
+                    body: target.isEmpty ? Data(#"{"enabled":false,"consentVersion":1}"#.utf8) : nil)
+                let state = try PairState.decode(data)
+                guard !state.games.contains(where: { $0.id == target }), !target.isEmpty || !state.enabled,
+                      let i = index(of: id), workspace.groups[i].url == group.url else { throw FriendsError.invalidResponse }
+                if target.isEmpty { workspace.groups[i].pairDisable = nil; workspace.groups[i].pairRemovals = nil }
+                else { workspace.groups[i].pairRemovals?.removeAll { $0 == target } }
+                persist()
+            } catch FriendsError.notFound {
+                eventSupport[group.url] = nil
+                _ = try? await supportsPair(group.url, force: true)
+                pairStale.insert(id)
+                return
+            }
+        }
+    }
+
+    func changePair(groupID id: String, action: String, gameID: String = "", body: Data? = nil) async {
+        guard !busy, id == activeGroupID, let i = index(of: id), pairUpdates.insert(id).inserted else { return }
+        defer { pairUpdates.remove(id) }
+        let group = workspace.groups[i]
+        guard group.sharing, group.challengeSharing == true, group.pending == nil else { return }
+        if action == "disable" || action == "remove" {
+            if action == "disable" { workspace.groups[i].pairDisable = true }
+            else if CustomEvent.valid(gameID), pairs[id]?.games.contains(where: { $0.id == gameID }) == true {
+                workspace.groups[i].pairRemovals = Array(Set((group.pairRemovals ?? []) + [gameID]))
+            } else { return }
+            clearPair(id)
+            persist()
+            await perform(trackGroupID: id) {
+                let token = try self.token(for: id)
+                try await self.flushPairRemovals(id, token)
+                await self.loadPairs(id, token)
+            }
+            return
+        }
+        guard pairSupported.contains(id), !pairStale.contains(id), !group.pairWaiting,
+              !offline, let state = pairs[id], state.eligible else { return }
+        let path: String, method: String
+        switch action {
+        case "enable": path = pairPath + "/preference"; method = "PUT"
+        case "invite" where state.enabled: path = pairPath; method = "POST"
+        case "accept" where state.enabled && CustomEvent.valid(gameID):
+            path = pairPath + "/" + gameID + "/accept"; method = "PUT"
+        default: return
+        }
+        let generation = UUID()
+        pairGeneration[id] = generation
+        await perform(trackGroupID: id) {
+            let token = try self.token(for: id)
+            do {
+                let data = try await self.fetch(group.url, path, method: method, token: token,
+                    body: action == "enable" ? Data(#"{"enabled":true,"consentVersion":1}"#.utf8) : body)
+                guard self.pairGeneration[id] == generation, self.session(for: id)?.url == group.url else { return }
+                self.pairs[id] = try PairState.decode(data)
+            } catch {
+                if case FriendsError.notFound = error { self.eventSupport[group.url] = nil }
+                await self.loadPairs(id, token)
+                throw error
+            }
+        }
+    }
+
+    private var eventSupport: [URL: (Date, Bool, String, Bool)] = [:]
     private let eventPath = "v1/custom-challenges"
 
     // The queue lives inside the original endpoint/member session. Only removals are queued.
@@ -1211,12 +1361,8 @@ final class FriendsStore: ObservableObject {
         guard let idx = index(of: groupID) else { return }
         let url = workspace.groups[idx].url
         do {
-            if eventSupport[url].map({ Date().timeIntervalSince($0.0) >= 600 }) ?? true {
-                let data = try await fetch(url, "health")
-                let health = try JSONDecoder().decode(HealthReply.self, from: data)
-                eventSupport[url] = (.now, health.capabilities?.contains("custom_challenges") == true, health.version ?? "—")
-            }
-            guard let (_, supported, version) = eventSupport[url], let i = index(of: groupID) else { return }
+            _ = try await supportsPair(url)
+            guard let (_, supported, version, _) = eventSupport[url], let i = index(of: groupID) else { return }
             workspace.groups[i].legacyVersion = supported ? nil : version
             guard supported else { workspace.groups[i].events = nil; return }
             let data = try await fetch(url, eventPath, token: token)
@@ -1226,6 +1372,12 @@ final class FriendsStore: ObservableObject {
             else { return }
             workspace.groups[i].events = list
             workspace.groups[i].eventsStale = false
+            if list.serverDay == RankDay.key(), workspace.groups[i].eventRemovals?.isEmpty != false {
+                let finished = list.items.filter { $0.joined && ["completed","expired"].contains($0.status) }
+                if Dictionary(grouping: finished, by: \.kind).values.contains(where: { Set($0.map(\.id)).count >= 2 }) {
+                    MedalActions.mark(36, day: list.serverDay)
+                }
+            }
         } catch {
             if case FriendsError.notFound = error { eventSupport[url] = nil }
             if let i = index(of: groupID) { workspace.groups[i].eventsStale = true }
@@ -1285,6 +1437,8 @@ final class FriendsStore: ObservableObject {
                                 body: try JSONEncoder().encode(SharingRequest(enabled: false)))
             if let latest = index(of: groupID) {
                 workspace.groups[latest].pending = nil
+                workspace.groups[latest].pairDisable = nil
+                workspace.groups[latest].pairRemovals = nil
                 state = workspace.groups[latest]
             }
             persist()
@@ -1294,10 +1448,15 @@ final class FriendsStore: ObservableObject {
                                 body: try JSONEncoder().encode(SharingRequest(enabled: false)))
             if let latest = index(of: groupID) {
                 workspace.groups[latest].pending = nil
+                workspace.groups[latest].pairDisable = nil
+                workspace.groups[latest].pairRemovals = nil
                 state = workspace.groups[latest]
             }
             persist()
         }
+        do { try await flushPairRemovals(groupID, token) }
+        catch FriendsError.expired { throw FriendsError.expired }
+        catch { pairStale.insert(groupID) }
         try await flushEventRemovals(groupID, token)
         guard let fresh = index(of: groupID), workspace.groups[fresh].pending == nil else { return }
         state = workspace.groups[fresh]
@@ -1306,6 +1465,7 @@ final class FriendsStore: ObservableObject {
             if !scores.isEmpty {
                 _ = try await fetch(state.url, "v1/scores", method: "PUT", token: token,
                                     body: try JSONEncoder().encode(ScoreRequest(scores: scores)))
+                MedalActions.mark(31, day: RankDay.key())
             }
         }
         do {
@@ -1341,6 +1501,10 @@ final class FriendsStore: ObservableObject {
                         workspace.groups[latest].membership = latestMembership
                     }
                 }
+                if let confirmed = challengesByGroup[groupID], let i = index(of: groupID),
+                   workspace.groups[i].challengeSharing == true && workspace.groups[i].pending == nil {
+                    MedalActions.team(confirmed, day: RankDay.key())
+                }
                 if let latestChallenge = challengesByGroup[groupID],
                    let meters = latestChallenge.ownMeters,
                    let latest = index(of: groupID) {
@@ -1351,6 +1515,7 @@ final class FriendsStore: ObservableObject {
             }
         }
         await loadEvents(groupID, token)
+        if !pairUpdates.contains(groupID) { await loadPairs(groupID, token) }
         let data = try await fetch(state.url, "v1/board", token: token, day: day)
         let members = try JSONDecoder().decode([FriendRow].self, from: data)
         if let latest = index(of: groupID) {
@@ -1436,6 +1601,9 @@ final class FriendsStore: ObservableObject {
     }
 
     private func resetLocalMembership(for groupID: String) {
+        clearPair(groupID)
+        pairGeneration[groupID] = nil
+        pairSupported.remove(groupID)
         SecItemDelete(keychainQuery(groupID) as CFDictionary)
         activity.clearSharedScores(for: groupID)
         workspace.groups.removeAll { $0.id == groupID }

@@ -148,13 +148,13 @@ class RankServerTests(unittest.TestCase):
         status, payload = self.request("GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ready"])
-        self.assertEqual(payload["version"], "1.4")
+        self.assertEqual(payload["version"], "1.5")
         self.assertEqual(
             set(payload["capabilities"]),
             {
                 "nickname", "transfer_owner", "recovery", "landing_join",
                 "platform_badge", "kudos", "weekly_board", "monthly_board",
-                "member_status", "scroll_challenge", "custom_challenges",
+                "member_status", "scroll_challenge", "custom_challenges", "pair_guess_v1",
             },
         )
 
