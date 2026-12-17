@@ -7,8 +7,8 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.4.0/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.4.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.0/roadmap_and_spec.md)
+[![Version](https://img.shields.io/badge/Release-v1.5.0-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,11 +17,11 @@
 
 **键鼠趣味榜（KeyMouseRank）** 是一款注重隐私的桌面应用，在 **macOS 13+**（AppKit + SwiftUI + WidgetKit）与 **Windows**（Tauri + Rust + React）上以只读方式实时汇总每天的敲击次数、鼠标移动距离、点击、滚轮与常用键帽分布，并可选择与好友组队参加每日排行榜和每周趣味挑战。
 
-**[下载 v1.4.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank_1.4.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/SHA256SUMS.txt)
+**[下载 v1.5.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank_1.5.0_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/SHA256SUMS.txt)
 
-macOS 更新后若统计停止，请先退出并重新打开应用。仍无统计时，在**系统设置 → 隐私与安全性 → 输入监控**中移除并重新添加已安装的应用。Windows 侧栏与设置页现在显示实际安装版本。
+v1.5.0 在 macOS 13+ 与 Windows x64 上带来成长等级、48 枚个人徽章、102 个原创桌面伙伴矢量动画、17 种分享卡片以及协议 1.5 的双人「猜默契」玩法。
 
-官方好友榜已支持协议 1.4。客户端与服务端可跨版本使用，自定义挑战需要服务端提供 `custom_challenges` 能力。自建小组建议先备份数据库并升级服务端，避免旧服务拒收新版滚轮汇总。[查看更新日志](CHANGELOG.md)
+官方托管 Worker 与自建 Python 服务端已支持协议 1.5，双人「猜默契」（`pair_guess_v1`）需逐局主动加入，旧版服务端会自动降级并保留原有榜单与挑战功能。自建服务请先备份 SQLite 数据库，再同步升级 `Server/server.py` 与 `Server/pair_games.py`。[查看更新日志](CHANGELOG.md)
 
 ## 核心特性
 
@@ -31,11 +31,12 @@ macOS 更新后若统计停止，请先退出并重新打开应用。仍无统�
 - **丰富的日常洞察与年度报告**
   - 今日实时面板、历史趋势与活跃热力图、物理趣味换算（操场圈数 / 按键做功）、节律 15 分钟峰值、快捷键图鉴、个人键帽馆、年度总结以及多风格分享卡片。
   - **个人成长与探索（v1.4）**：本地派生个人键鼠档案与五维雷达图、历史数据双区间自由对比、个人纪录与里程碑时间轴、按平台隔离的快捷键养成计划、多设备贡献分析，以及 5 套隐私优先 3× PNG 分享卡模板。
-  - **可选桌面实时悬浮窗（v1.4）**：默认关闭的轻量只读悬浮窗，支持尺寸/透明度/置顶/非持久化鼠标穿透及菜单栏或托盘快捷恢复。
+  - **成长与收藏（v1.5）**。基于北京时间去重的本机历史每日计 10 XP、7 个系列共 48 枚个人徽章（支持最多 3 枚置顶，第 33 枚需服务端周参与确认）以及 17 种本机排版 PNG 分享卡片（含静态徽章插图，敏感字段默认不带入）。
+  - **桌面伙伴与可选悬浮窗（v1.5）**。提供 102 个原创角色专属矢量动画与 30 件配饰，悬浮窗默认关闭并支持紧凑数字、仅伙伴或两者显示，可拖动伙伴或数字并记住位置，保存穿搭后自动桌面展示，追踪开启时支持单击打招呼、双击打开衣橱、右键菜单选项及减弱动态效果。
   - **macOS 桌面小组件**（WidgetKit Small / Medium）实时展示今日按键、鼠标距离、连续工作日与好友榜摘要。
 - **跨平台好友榜与小组挑战**
   - 支持多小组并行、8 位邀请码（`/join/<CODE>` 落地页）、小组内昵称修改、群主转让，以及**跨设备 7 天一次性恢复口令（`KMR-REC-...`）**。
-  - 支持可选展示跨平台设备标识（`macOS` / `Windows`）、每日好友点赞互动、10 秒前后台自动刷新，以及基于协议 v1.4 的**小组自定义挑战**（`key_set` / `cursor_relay` / `scroll_climb` / `everyone` / `matching`，含 24 小时补传结算与逐场确认报名）。
+  - 支持可选展示跨平台设备标识（`macOS` / `Windows`）、每日好友点赞互动、10 秒前后台自动刷新、协议 v1.4 小组自定义挑战（`key_set` / `cursor_relay` / `scroll_climb` / `everyone` / `matching`），以及协议 v1.5 双人「猜默契」（`pair_guess_v1` 逐局单独同意、第三人不可见、旧服务自动降级）、四周主题、历史奖章与初次使用引导。
   - 默认仅同步日期、当日按键总数与光标逻辑距离；挑战扩展指标、平台标识均需单独开启，关闭共享立即撤回服务端个人记录。
 - **个人备份 v2、同步目录与数据可靠性**
   - 支持导出 JSON 个人历史备份，在同一份历史数据上进行「仅增量合并」或「覆盖导入」，兼容多设备同步目录自动合账；v1.4 升级 5 步原子跨年归档校验、只读数据体检及覆盖恢复前可预览回滚副本。
@@ -113,6 +114,7 @@ python3 -m unittest discover -s Server -v
 ## 文档导航
 
 - **版本变更记录**：[CHANGELOG.md](CHANGELOG.md)（[English](CHANGELOG.en.md)）
+- **V1.5 需求规范、原型与验收记录** — [docs/v1.5.0/roadmap_and_spec.md](docs/v1.5.0/roadmap_and_spec.md)、[交互 UI 原型](docs/v1.5.0/ui_design.html)、[伙伴动效原型](docs/v1.5.0/companion_motion.html)、[开发与验收记录](docs/v1.5.0/implementation.md)
 - **V1.4 需求规范与 UI 原型**：[docs/v1.4.0/roadmap_and_spec.md](docs/v1.4.0/roadmap_and_spec.md)（[交互 UI 原型](docs/v1.4.0/ui_design.html)）
 - **V1.3 需求规范与 UI 原型**：[docs/v1.3.0/roadmap_and_spec.md](docs/v1.3.0/roadmap_and_spec.md)（[交互 UI 原型](docs/v1.3.0/ui_design.html)）
 - **V1.2 统一规范与双端架构**：[docs/v1.2.0/roadmap_and_spec.md](docs/v1.2.0/roadmap_and_spec.md)（[English](docs/v1.2.0/roadmap_and_spec.en.md)）

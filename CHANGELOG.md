@@ -2,7 +2,28 @@
 
 # 更新日志 (Changelog)
 
-本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.4.1` 语义化版本，对应好友榜协议版本为 `v1.4`。
+本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.5.0` 语义化版本，对应好友榜协议版本为 `v1.5`。
+
+---
+
+## [v1.5.0]
+
+### 新增与改进
+
+- **成长等级与 48 枚个人徽章**。基于北京时间去重的本机历史计算成长经验，已结束的记录日每天计 10 XP，今日进度单独预览，历史无法读取时不发新奖励。7 个系列共提供 48 枚个人徽章，其中 31 枚可从已结算日汇总回算，17 枚需实际操作或本人参与确认，第 33 枚「拼齐一排」需服务端返回本人当周有效参与确认。支持最多 3 枚徽章置顶与收藏分享，旧版 8 枚徽章的达成日期与置顶顺序保持不变。
+- **桌面伙伴与悬浮窗**。新增 102 个原创角色专属矢量动画与 30 件配饰，支持七组筛选、键盘选角、剪影、招牌搭配与本机推荐，同一颗键帽的多个符号共用角色，试穿不改动已保存名片。悬浮窗默认关闭，可切换紧凑数字、仅伙伴或两者同时显示，支持拖动伙伴或数字并记住位置，保存穿搭后自动在桌面展示。追踪开启时支持单击打招呼、双击打开衣橱、右键快捷选项及减弱动态效果。
+- **双人「猜默契」与好友榜引导（协议 v1.5）**。新增好友双人「猜默契」玩法，支持邀请、接受、撤销、退出、删除与复玩，每局均需单独同意，新活动不带入旧报名或成绩，第三人不可见对局。好友榜新增四周主题、历史奖章与缺少滚轮能力时的回退（可在设置中隐藏），并补齐初次使用与入组引导、本机自检、主机与组名核对及同步状态展示。
+- **17 种分享卡片模板**。统一 17 种分享卡片的本机排版与 PNG 导出流程，新增与徽章收藏馆对应的静态徽章插图。精确时段、昵称、排名、组名与邀请码默认不带入分享图。
+- **双端窗口与交互细节**。macOS 分享中心使用独立窗口并支持原生配色选择器与 `⌘W` 关闭，Windows 端同步独立窗口与任务焦点控制，破坏性操作均需明确确认且不绑定默认回车。
+
+### 升级、隐私与下载
+
+- **隐私边界**。不采集或上传逐次输入事件、原始按键序列或前台应用信息，不根据团队成绩补发个人徽章。
+- **服务兼容与升级**。官方托管 Worker 与自建 Python 服务端均已升级至协议 1.5，`pair_guess_v1` 需逐局主动加入。旧版服务端缺少新能力时客户端自动降级并保留原有榜单与挑战功能，未收到服务端确认前保留离线撤回。自建服务需先备份 SQLite 数据库，再同步更新 `Server/server.py` 与 `Server/pair_games.py`。
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank_1.5.0_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/SHA256SUMS.txt)
+
+[上一版 v1.4.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1) · [查看代码差异](https://github.com/wangerpan/KeyMouseRank/compare/v1.4.1...v1.5.0) · [English](https://github.com/wangerpan/KeyMouseRank/blob/v1.5.0/CHANGELOG.en.md)
 
 ---
 

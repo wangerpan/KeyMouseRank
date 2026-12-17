@@ -7,8 +7,8 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.4.0/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.4.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.0/roadmap_and_spec.md)
+[![Version](https://img.shields.io/badge/Release-v1.5.0-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,11 +17,11 @@
 
 **KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
 
-**[Download v1.4.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.4.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank-1.4.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/KeyMouseRank_1.4.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.4.1/SHA256SUMS.txt)
+**[Download v1.5.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank-1.5.0-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/KeyMouseRank_1.5.0_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.0/SHA256SUMS.txt)
 
-If input counts stop after replacing the macOS app, quit and reopen it. If needed, remove and re-add the installed copy in **System Settings → Privacy & Security → Input Monitoring**. The Windows sidebar and Settings now show the installed version.
+v1.5.0 brings growth XP, 48 personal badges, 102 original character-specific desktop companion vector animations, 17 share card templates, and protocol 1.5 Pair Guess matches on macOS 13+ and Windows x64.
 
-The official leaderboard supports protocol 1.4. Client and server versions can differ. Custom challenges require the `custom_challenges` capability. For self-hosted groups, back up the database and upgrade the server before enabling scroll sharing on newer clients. [Release notes](CHANGELOG.en.md)
+Both the hosted Worker and self-hosted Python server support protocol 1.5 with `pair_guess_v1` opt-in, and older servers degrade gracefully while keeping existing leaderboard and challenge features. For self-hosted groups, back up the SQLite database before upgrading `Server/server.py` and `Server/pair_games.py` together. [Release notes](CHANGELOG.en.md)
 
 ## Key Features
 
@@ -31,11 +31,12 @@ The official leaderboard supports protocol 1.4. Client and server versions can d
 - **Playful Daily Insights & Annual Report**
   - Today live dashboard, history heatmaps & streaks, real-world physical conversions (running-track laps & key press force), 15-minute rhythm peaks, shortcut atlas, keycap collection, annual reports, and themed share cards.
   - **Personal Growth & Exploration (v1.4)**: Locally derived personal profile with 5-axis radar, freeform dual-range historical comparison, personal records & milestone timelines, per-platform shortcut practice plans, multi-device contribution analytics, and 5 privacy-first 3× PNG share templates.
-  - **Optional Live Floating Window (v1.4)**: Off-by-default read-only desktop readout with size, opacity, pinning, non-persisted click-through, and menu bar / tray recovery actions.
+  - **Growth & Badge Collection (v1.5)**. Awards 10 XP per completed Beijing Time day from local history, tracks 48 personal badges across 7 series with up to 3 pinned badges (badge #33 confirmed by server-side weekly participation), and exports 17 PNG share card templates with static badge artwork and privacy-first defaults.
+  - **Desktop Companion & Floating Window (v1.5)**. Adds 102 original character-specific vector animations and 30 accessories. The floating window defaults to off with compact counters, buddy only, or both, remembers dragged positions, shows automatically when saving an outfit, greets on single click during active tracking, opens the wardrobe on double click, provides right-click options, and respects Reduce Motion.
   - **macOS Desktop Widgets** (WidgetKit Small & Medium) showing daily totals, streak, and friends rank summaries.
 - **Cross-Platform Friends Leaderboard & Group Challenges**
   - Supports multiple groups, 8-character invite codes (with `/join/<CODE>` web landing page), nickname updates, owner transfer, and **single-use 7-day recovery codes (`KMR-REC-...`)** for cross-device migration.
-  - Supports opt-in cross-platform device badges (`macOS` / `Windows`), daily friend kudos, automatic 10-second foreground polling, and protocol v1.4 **custom group challenges** (`key_set`, `cursor_relay`, `scroll_climb`, `everyone`, `matching`) with 24-hour settling and per-event explicit consent.
+  - Supports opt-in cross-platform device badges (`macOS` / `Windows`), daily friend kudos, automatic 10-second foreground polling, protocol v1.4 custom group challenges (`key_set`, `cursor_relay`, `scroll_climb`, `everyone`, `matching`), and protocol v1.5 opt-in Pair Guess (`pair_guess_v1`, hidden from third parties with graceful degradation on older servers), four weekly themes, historical medals, and first-run onboarding.
   - By default, only the calendar day, daily keystroke count, and logical cursor distance are synced. Challenge stats and platform badges require explicit opt-in, and disabling sharing immediately withdraws the member's server records.
 - **Personal Backup v2, Sync Folder & Data Reliability**
   - Export and import personal JSON backups with additive merge or full replacement modes, plus decentralized Sync Folder multi-device merging; v1.4 adds 5-step atomic annual archive commits, read-only history health checks, and rollback preview before destructive restores.
@@ -113,6 +114,7 @@ For multi-device LAN HTTPS (Caddy), Docker deployment, consistent SQLite WAL bac
 ## Documentation Index
 
 - **Changelog**: [CHANGELOG.en.md](CHANGELOG.en.md) ([简体中文](CHANGELOG.md))
+- **V1.5 Spec, Prototypes & Implementation Notes** — [docs/v1.5.0/roadmap_and_spec.md](docs/v1.5.0/roadmap_and_spec.md), [UI Prototype](docs/v1.5.0/ui_design.html), [Companion Motion](docs/v1.5.0/companion_motion.html), [Implementation Notes](docs/v1.5.0/implementation.md)
 - **V1.4 Spec & UI Prototype**: [docs/v1.4.0/roadmap_and_spec.md](docs/v1.4.0/roadmap_and_spec.md) ([Interactive Prototype](docs/v1.4.0/ui_design.html))
 - **V1.3 Spec & UI Prototype**: [docs/v1.3.0/roadmap_and_spec.md](docs/v1.3.0/roadmap_and_spec.md) ([Interactive Prototype](docs/v1.3.0/ui_design.html))
 - **V1.2 Spec & Cross-Platform Alignment**: [docs/v1.2.0/roadmap_and_spec.en.md](docs/v1.2.0/roadmap_and_spec.en.md) ([简体中文](docs/v1.2.0/roadmap_and_spec.md))
