@@ -1,16 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { DashboardSnapshot } from "../types";
 import { t, type ResolvedLang } from "../i18n";
 import { cursorMeters, shiftDay } from "../utils/metrics";
 import { combine, recorded, recent } from "../utils/insights";
 
-type Props = { snapshot: DashboardSnapshot; lang: ResolvedLang; onFirstWeek: () => void };
+type Props = { start?: () => void; snapshot: DashboardSnapshot; lang: ResolvedLang; onFirstWeek: () => void };
 export function InputCheck({ snapshot: s, lang }: Pick<Props, "snapshot" | "lang">) {
   const [baseline, setBaseline] = useState<{ day: string; revision?: number; k: number; m: number }>();
+  useEffect(() => setBaseline(undefined), [s.status, s.today, s.historyRevision]);
   const row = s.localDays[s.today],
     k = row?.presses ?? 0,
     m = row ? cursorMeters(row, s.estimatedMetersPerPoint) : 0;
-  const checking = s.status === "active" && baseline?.day === s.today && baseline.revision === s.historyRevision;
+  const checking =
+    s.status === "active" && baseline?.day === s.today && baseline.revision === s.historyRevision;
   return (
     <div className="grow-row">
       <button
@@ -29,17 +31,29 @@ export function InputCheck({ snapshot: s, lang }: Pick<Props, "snapshot" | "lang
                 ? t("已收到本机输入", "Local input received", lang)
                 : t("请按键或移动鼠标", "Press a key or move the mouse", lang)}{" "}
               · +{Math.max(0, k - baseline.k)} / +{Math.max(0, m - baseline.m).toFixed(2)} m
+              {(k > baseline.k || m > baseline.m) &&
+                !Object.keys(s.localDays).some((d) => d < s.today && recorded(s.localDays[d])) && (
+                  <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <img alt="" src="/medals/Medal0.png" width={44} />
+                    {t(
+                      "初次见面 · 预览。北京零点结算后可收藏。",
+                      "Hello there · Preview. Collect after Beijing midnight.",
+                      lang,
+                    )}
+                  </span>
+                )}
             </span>
           )}
     </div>
   );
 }
-export function FirstWeekNotice({ snapshot: s, lang, onFirstWeek }: Props) {
+export function FirstWeekNotice({ snapshot: s, lang, onFirstWeek, start }: Props) {
+  const [sample, setSample] = useState(false);
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("firstWeek.seen.v1")));
   const [later, setLater] = useState(() => localStorage.getItem("firstWeek.later.v1"));
   if (seen >= 7 || later === s.today) return null;
   const dates = Object.keys(s.localDays)
-    .filter((d) => d <= s.today && recorded(s.localDays[d]))
+    .filter((d) => d < s.today && recorded(s.localDays[d]))
     .sort();
   const step = dates.length && shiftDay(dates[0], 7) <= s.today ? 7 : dates.length >= 3 ? 3 : 1;
   if (step <= seen) return null;
@@ -58,6 +72,39 @@ export function FirstWeekNotice({ snapshot: s, lang, onFirstWeek }: Props) {
       {step === 1 ? (
         <>
           {t("只统计本机汇总，可在托盘暂停。", "Local totals only. Pause from the tray.", lang)}
+          <p>
+            {t(
+              "只累计按键、快捷键、点击、滚动和光标距离，不保存输入内容。好友榜需自行加入。",
+              "Only local totals are recorded. Typed text is never saved. Groups are optional.",
+              lang,
+            )}
+          </p>
+          <div className="grow-row">
+            <button className="btn" onClick={() => setSample(!sample)} aria-expanded={sample}>
+              {sample ? t("收起示例", "Hide example", lang) : t("查看示例", "See an example", lang)}
+            </button>
+            {s.status === "paused" && start && (
+              <button className="btn btn-primary" onClick={start}>
+                {t("开始本机统计", "Start locally", lang)}
+              </button>
+            )}
+          </div>
+          {sample && (
+            <div className="card" style={{ maxWidth: 440, marginBlock: 12 }}>
+              <strong>{t("示例 · 今日最常用的键", "Example · Most used key", lang)}</strong>
+              <p style={{ fontSize: 22 }}>{t("空格", "Space", lang)} × 514</p>
+              {t("示例不计入成长、排行或分享。", "Excluded from growth, groups and sharing.", lang)}
+            </div>
+          )}
+          {s.status === "unavailable" && (
+            <p role="status">
+              {t(
+                "请在当前桌面会话重开应用，再到设置检查 Raw Input。",
+                "Reopen in this desktop session and check Raw Input in Settings.",
+                lang,
+              )}
+            </p>
+          )}
           <InputCheck snapshot={s} lang={lang} />
         </>
       ) : (

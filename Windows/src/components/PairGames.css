@@ -1,0 +1,142 @@
+.pair-games {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  color: inherit;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pair-games__row,
+.pair-games__actions,
+.pair-games__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pair-games__row {
+  justify-content: space-between;
+}
+.pair-games__title {
+  margin: 0;
+  font-size: 0.98em;
+  font-weight: 600;
+}
+.pair-games__muted {
+  margin: 0;
+  font-size: 0.86em;
+  opacity: 0.78;
+  line-height: 1.45;
+}
+.pair-games__score {
+  font-size: 1.05em;
+  font-weight: 700;
+}
+
+.pair-games__notice {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, currentColor 34%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 0.86em;
+  line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pair-games__card {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pair-games__badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78em;
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.pair-games__btn,
+.pair-games__select {
+  color: inherit;
+  font: inherit;
+  font-size: 0.86em;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  cursor: pointer;
+}
+
+.pair-games__btn:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.pair-games__btn--active {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  font-weight: 600;
+}
+.pair-games__btn--ghost {
+  background: transparent;
+}
+.pair-games__btn:disabled,
+.pair-games__select:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.pair-games__picks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pair-games__pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  font-size: 0.86em;
+}
+
+.pair-games__consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.84em;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.pair-games__consent input {
+  margin-top: 2px;
+  accent-color: currentColor;
+}
+.pair-games__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84em;
+}
+.pair-games__table th,
+.pair-games__table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}

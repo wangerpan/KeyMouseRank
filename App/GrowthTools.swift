@@ -153,6 +153,7 @@ struct GrowthCard: Identifiable {
     let summary: String
     var illustration: GrowthIllustration = .record
     var scores: [Int?] = []
+    var changes: [Double] = []
     var details: [(String, String)] = []
     func poster(_ allowed: Set<Int>, theme: AppTheme) -> some View {
         GrowthPoster(
@@ -161,42 +162,6 @@ struct GrowthCard: Identifiable {
     }
     func selected(_ allowed: Set<Int>) -> [String] {
         details.indices.filter { allowed.contains($0) }.map { details[$0].1 }
-    }
-}
-
-struct GrowthShareView: View {
-    let card: GrowthCard
-    let theme: AppTheme
-    @Environment(\.dismiss) var dismiss
-    @State private var allowed = Set<Int>()
-    @State private var notice = ""
-    var body: some View {
-        let image = card.poster(allowed, theme: theme)
-        HStack(spacing: 22) {
-            image.shadow(radius: 4)
-            VStack(alignment: .leading, spacing: 14) {
-                Text(L10n.t("可选分享字段", "Optional details")).font(.headline)
-                ForEach(card.details.indices, id: \.self) { i in
-                    Toggle(
-                        card.details[i].0,
-                        isOn: Binding(
-                            get: { allowed.contains(i) },
-                            set: { enabled in
-                                if enabled { allowed.insert(i) } else { allowed.remove(i) }
-                            }))
-                }
-                Text(L10n.t("仅保存在本机 · 1080 × 1440", "Local PNG · 1080 × 1440")).foregroundStyle(.secondary)
-                Button(L10n.t("保存 3× PNG", "Save 3× PNG")) {
-                    if let bytes = CardImage.png(image) {
-                        notice = CardImage.save(bytes, filename: "KeyMouseRank.png") ?? ""
-                    } else {
-                        notice = L10n.t("生成失败", "Export failed")
-                    }
-                }.buttonStyle(.borderedProminent)
-                Button(L10n.t("关闭", "Close")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Text(notice)
-            }.frame(width: 220)
-        }.padding(24)
     }
 }
 
@@ -343,23 +308,21 @@ struct RestorePreview: View {
             HStack {
                 Spacer()
                 Button(L10n.t("取消", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L10n.t("导入", "Import")) {
-                    if mode == .replace {
-                        confirm = true
-                    } else {
-                        submit(mode)
+                if mode == .replace && confirm {
+                    Button(L10n.t("返回", "Back")) { confirm = false }
+                    Button(L10n.t("确认覆盖本机历史", "Replace local history"), role: .destructive) {
+                        submit(.replace)
                         dismiss()
                     }
-                }.buttonStyle(.borderedProminent)
-            }
-        }.padding(22).frame(width: 510)
-            .alert(L10n.t("确认覆盖本机历史？", "Replace all local history?"), isPresented: $confirm) {
-                Button(L10n.t("取消", "Cancel"), role: .cancel) {}
-                Button(L10n.t("覆盖", "Replace"), role: .destructive) {
-                    submit(.replace)
-                    dismiss()
+                } else {
+                    Button(mode == .replace ? L10n.t("继续", "Continue") : L10n.t("导入", "Import")) {
+                        if mode == .replace { confirm = true }
+                        else { submit(mode); dismiss() }
+                    }.keyboardShortcut(.defaultAction)
                 }
             }
+        }.padding(22).frame(width: 510)
+        .onChange(of: mode) { _ in confirm = false }
     }
 }
 
@@ -369,7 +332,7 @@ struct InputCheck: View {
     @State private var baseline: (Int, Double)?
     var body: some View {
         let current = store.localToday
-        let days = store.localPersonalDays().filter { $0.value.hasRecordedInput }
+        let days = store.localPersonalDays().filter { $0.key < store.today && $0.value.hasRecordedInput }
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.t("本机计数自检", "Local counter check")).bold()
             if let (keys, distance) = baseline, store.status == .active {
@@ -378,6 +341,13 @@ struct InputCheck: View {
                 Text(
                     pressed > 0 || moved > 0
                         ? L10n.t("已收到本机输入", "Local input received") : L10n.t("请按键或移动鼠标", "Press a key or move your mouse"))
+                if (pressed > 0 || moved > 0) && days.isEmpty {
+                    HStack {
+                        Image("Medal0").resizable().frame(width: 38, height: 38)
+                        Text(L10n.t("初次见面 · 预览。北京零点结算后可收藏。", "Hello there · Preview. Earn it after Beijing midnight."))
+                            .font(.caption)
+                    }
+                }
                 Text(
                     "+\(max(0,pressed)) " + L10n.t("键", "keys")
                         + "  ·  +\(moved.formatted(.number.precision(.fractionLength(2)))) m")
@@ -413,7 +383,7 @@ struct FirstWeekNotice: View {
 
     var body: some View {
         if seen < 7 && later != store.today {
-            let local = store.localPersonalDays().filter { $0.key <= store.today && $0.value.hasRecordedInput }
+            let local = store.localPersonalDays().filter { $0.key < store.today && $0.value.hasRecordedInput }
             let first = local.keys.min()
             let week = first.map { HistoryTimeline.shift($0, by: 7) <= store.today } ?? false
             let step = week ? 7 : local.count >= 3 ? 3 : 1

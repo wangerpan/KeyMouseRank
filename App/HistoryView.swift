@@ -168,6 +168,17 @@ struct HistoryView: View {
         .onChange(of: activity.today) { previous in
             if selectedDay == previous || selectedDay > activity.today { selectedDay = activity.today }
         }
+        .onAppear { recordView(metric) }
+        .onChange(of: metric, perform: recordView)
+    }
+
+    private func recordView(_ metric: HistoryMetric) {
+        switch metric {
+        case .presses: MedalActions.view("keys", day: activity.today)
+        case .clicks, .left, .right, .middle: MedalActions.view("clicks", day: activity.today)
+        case .scroll, .notches: MedalActions.view("scroll", day: activity.today)
+        default: break
+        }
     }
 
     private func header(_ timeline: HistoryTimeline) -> some View {
@@ -429,15 +440,18 @@ private struct HistoryTrend: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 12) {
                 Text(L10n.t("每日趋势", "Daily Trend")).font(.headline)
-                Spacer()
-                Picker(L10n.t("趋势指标", "Trend Metric"), selection: $metric) {
-                    ForEach(HistoryMetric.allCases) { option in Text(option.displayName).tag(option) }
+                Spacer(minLength: 8)
+                ViewThatFits(in: .horizontal) {
+                    metricPicker
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+
+                    metricPicker
+                        .pickerStyle(.menu)
+                        .fixedSize()
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
             }
             HStack(alignment: .top, spacing: 14) {
                 chart
@@ -446,6 +460,13 @@ private struct HistoryTrend: View {
         }
         .onChange(of: dates) { _ in hoveredDay = nil }
         .onChange(of: metric) { _ in hoveredDay = nil }
+    }
+
+    private var metricPicker: some View {
+        Picker(L10n.t("趋势指标", "Trend Metric"), selection: $metric) {
+            ForEach(HistoryMetric.allCases) { option in Text(option.displayName).tag(option) }
+        }
+        .labelsHidden()
     }
 
     private func day(_ key: String) -> HistoryDay? {

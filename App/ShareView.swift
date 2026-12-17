@@ -1,568 +1,584 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+import WebKit
+
+// Only local aggregate data crosses this boundary. The web view has no navigation or network access.
+enum SavedBuddy {
+  static let key = "buddy.outfit.v1"
+  static let imageKey = "buddy.image.v1"
+  static let joyKey = "buddy.joy.v1"
+  static let helloKey = "buddy.hello.v1"
+  static let legendKey = "buddy.legend.v1"
+  static let modeKey = "buddy.only.v1"
+  static let visibleKey = "buddy.visible.v1"
+  static let didSaveNotification = Notification.Name("com.opc.keymouserank.buddyDidSave")
+  static let didClearNotification = Notification.Name("com.opc.keymouserank.buddyDidClear")
+  static let openCompanionsNotification = Notification.Name("com.opc.keymouserank.openCompanions")
+
+  static func clear() {
+    for field in [key, imageKey, joyKey, helloKey, legendKey, modeKey, visibleKey] { UserDefaults.standard.removeObject(forKey: field) }
+    NotificationCenter.default.post(name: didClearNotification, object: nil)
+  }
+}
+
+private struct ShareContainer<Content: View>: View {
+  @ObservedObject var settings: ThemeStore
+  let content: Content
+  var body: some View {
+    content.tint(settings.current.primary)
+      .preferredColorScheme(settings.appearance.colorScheme)
+  }
+}
+
+@MainActor
+enum AuxiliaryWindowLayout {
+  static func contentSize(parent: NSWindow?, screen: NSScreen?) -> NSSize {
+    let fallback = AppController.defaultContentSize(on: screen)
+    let available = parent?.contentLayoutRect.size ?? fallback
+    // Measure the content of both titled windows so their title bars are accounted for.
+    return NSSize(width: min(960, max(720, floor(min(available.width, fallback.width) * 0.90))),
+                  height: min(660, max(480, floor(min(available.height, fallback.height) * 0.90))))
+  }
+
+  static func position(_ window: NSWindow, relativeTo parent: NSWindow?) {
+    guard let parent, parent.isVisible, !parent.isMiniaturized else {
+      window.center()
+      return
+    }
+    var frame = window.frame
+    frame.origin.x = floor(parent.frame.midX - frame.width / 2)
+    frame.origin.y = floor(parent.frame.midY - frame.height / 2)
+    window.setFrame(window.constrainFrameRect(frame, to: parent.screen), display: false)
+  }
+}
+
+// A single document-style window. The parent stays interactive while the user edits a card.
+@MainActor
+final class ShareWindow: NSWindow, NSWindowDelegate {
+  private static var editor: ShareWindow?
+
+  static func present<Content: View>(_ view: Content) {
+    let parent = (NSApp.delegate as? AppController)?.mainWindow
+    let screen = parent?.screen ?? NSApp.keyWindow?.screen ?? NSScreen.main
+    let size = AuxiliaryWindowLayout.contentSize(parent: parent, screen: screen)
+    let window: ShareWindow
+    if let existing = editor {
+      window = existing
+      guard existing.attachedSheet == nil else {
+        existing.makeKeyAndOrderFront(nil)
+        return
+      }
+      if let parent, parent.isVisible,
+         existing.frame.width >= parent.frame.width || existing.frame.height >= parent.frame.height {
+        existing.setContentSize(size)
+        AuxiliaryWindowLayout.position(existing, relativeTo: parent)
+      }
+    } else {
+      let rect = NSRect(origin: .zero, size: size)
+      window = ShareWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                           backing: .buffered, defer: false, screen: screen)
+      window.isReleasedWhenClosed = false
+      window.delegate = window
+      window.contentMinSize = NSSize(width: min(720, rect.width), height: min(480, rect.height))
+      AuxiliaryWindowLayout.position(window, relativeTo: parent)
+      editor = window
+    }
+    window.title = L10n.t("分享中心", "Share Center")
+    let settings = (NSApp.delegate as? AppController)?.theme ?? ThemeStore()
+    let frame = window.frame
+    let host = NSHostingController(rootView: ShareContainer(settings: settings, content: view))
+    host.sizingOptions = []
+    window.contentViewController = host
+    window.setFrame(frame, display: false)
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  static func closeEditor() { editor?.performClose(nil) }
+  func windowWillClose(_ notification: Notification) {
+    contentViewController = nil
+    if Self.editor === self { Self.editor = nil }
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if attachedSheet == nil, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+       event.charactersIgnoringModifiers == "w" {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
+@MainActor
+private final class StudioControls: ObservableObject {
+  weak var web: WKWebView?
+  @Published var page = "loading"
+  @Published var available = false
+
+  func run(_ name: String, _ value: String = "") {
+    web?.callAsyncJavaScript("window.editor.command(name, value)",
+      arguments: ["name": name, "value": value], in: nil, in: .page, completionHandler: nil)
+  }
+}
 
 struct ShareView: View {
-    private enum Style: String, CaseIterable, Identifiable {
-        case classic = "经典海报"
-        case receipt = "收工小票"
-        case heatmap = "键盘热力图"
-        var id: Self { self }
-        var displayName: String {
-            switch self {
-            case .classic: return L10n.t("经典海报", "Classic Poster")
-            case .receipt: return L10n.t("收工小票", "Daily Receipt")
-            case .heatmap: return L10n.t("键盘热力图", "Key Heatmap")
-            }
+  @ObservedObject var activity: ActivityStore
+  let theme: AppTheme
+  var friends: FriendsStore? = nil
+  var template = "classic"
+  var selected: [String] = []
+  var card: GrowthCard?
+  var recap: GroupWeeklyRecap?
+  var reportDays: [String: DailyActivity]?
+  var reportRange: [String] = []
+  @Environment(\.colorScheme) private var scheme
+  @AppStorage("appTheme") private var appTheme = ""
+  @StateObject private var controls = StudioControls()
+  @State private var palette: AppTheme?
+  @State private var generation = UUID()
+  @State private var snapshot: Data?
+  @State private var revision: String?
+  @State private var failed = false
+  @State private var saveNotice: UUID?
+
+  private var appearance: String {
+    String(describing: AppTheme(rawValue: appTheme) ?? theme) + (scheme == .dark ? "/dark" : "/light")
+  }
+
+  private var groupChanges: AnyPublisher<Void, Never> {
+    friends?.objectWillChange.eraseToAnyPublisher() ?? Empty(completeImmediately: false).eraseToAnyPublisher()
+  }
+
+  private var version: String {
+    let member = friends?.membership
+    return [
+      activity.today, String(activity.historyRevision), String(describing: activity.status),
+      String(activity.storageWarning != nil), String(activity.archiveWarning != nil),
+      friends?.activeSession?.url.absoluteString, member?.id, member?.nickname, member?.invite, member?.title,
+      friends?.challenge?.weekStart, String(friends?.challenge?.participating == true),
+      friends?.pending == nil ? "" : "pending",
+      String(friends?.challengeSharing == true), String(friends?.sharing == true),
+      String(friends?.offline == true),
+    ].compactMap { $0 }.joined(separator: "|")
+  }
+
+  private func reload() {
+    controls.page = "loading"
+    controls.available = false
+    palette = nil
+    revision = version
+    do {
+      snapshot = try project()
+      failed = false
+      generation = UUID()
+    } catch { failed = true }
+  }
+
+  private func finish() {
+    if template == "closet" { reload() } else { ShareWindow.closeEditor() }
+  }
+
+  private var toolbar: some View {
+    HStack {
+      if controls.page == "detail" || controls.page == "zoom" {
+        Button { controls.run("back") } label: {
+          Label(L10n.t("返回", "Back"), systemImage: "chevron.backward")
+        }.keyboardShortcut(.cancelAction)
+        Spacer()
+      } else {
+        Picker(L10n.t("配色", "Palette"), selection: Binding(
+          get: { palette ?? theme },
+          set: { palette = $0; controls.run("palette", String(describing: $0)) }
+        )) {
+          ForEach(AppTheme.allCases) { color in Text(color.displayName).tag(color) }
+        }.fixedSize()
+        Spacer()
+        Button { controls.run("browse") } label: {
+          Label(L10n.t("全部模板", "All templates"), systemImage: "square.grid.2x2")
         }
-    }
+      }
+    }.disabled(controls.page == "loading").padding(.horizontal, 18).padding(.vertical, 10)
+  }
 
-    let day: String
-    let stats: DailyActivity
-    let nickname: String?
-    let rank: Int?
-    let onClose: (() -> Void)?
-    private let report: ShortcutReport
-    private let tags: [DayTagMatch]
-    private let distanceMeters: Double
-    private let rhythmInsight: RhythmInsight?
-    private let fun: FunMetrics
+  private var exportControls: some View {
+    HStack(spacing: 12) {
+      Label(L10n.t("只在本机生成，不会自动发送", "Local only. Nothing is sent."),
+            systemImage: "lock").font(.callout).foregroundStyle(.secondary)
+      Spacer()
+      if controls.page == "editor" {
+        Button(L10n.t("恢复默认", "Reset")) { controls.run("default") }
+      }
+      Button(L10n.t("保存 PNG…", "Save PNG…")) { controls.run("save") }
+        .keyboardShortcut("s", modifiers: .command).disabled(!controls.available)
+      Button(L10n.t("复制图片", "Copy Image")) { controls.run("copy") }
+        .buttonStyle(.borderedProminent).disabled(!controls.available)
+    }.padding(.horizontal, 18).padding(.vertical, 12)
+  }
 
-    @State private var style = Style.classic
-    @State private var selectedTheme: AppTheme
-    @State private var selectedKey = ""
-    @State private var selectedTagIDs: Set<DayTag> = []
-    @State private var showKey = true
-    @State private var showDarkHorse = false
-    @State private var showTagReasons = false
-    @State private var showShortcut = false
-    @State private var showNickname = false
-    @State private var showPresses = false
-    @State private var showDistance = false
-    @State private var showLeftClicks = false
-    @State private var showRightClicks = false
-    @State private var showMiddleClicks = false
-    @State private var showScroll = false
-    @State private var showRank = false
-    @State private var showRhythm = false
-    @State private var showRhythmDetail = false
-    @State private var showBackspaceRate = false
-    @State private var showCopyPaste = false
-    @State private var showPeakBurst = false
-    @State private var showHeatmapTotals = true
-    @State private var feedback = ""
-
-    init(day: String, stats: DailyActivity, nickname: String?, rank: Int?, tags: [DayTagMatch],
-         estimatedMetersPerPoint: Double, theme: AppTheme = .ocean, onClose: (() -> Void)? = nil) {
-        self.day = day
-        self.stats = stats
-        self.nickname = nickname
-        self.rank = rank
-        self.onClose = onClose
-        _selectedTheme = State(initialValue: theme)
-        report = ShortcutReport(stats.shortcuts)
-        self.tags = tags.filter(\.confirmed)
-        distanceMeters = stats.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint)
-        rhythmInsight = RhythmDay(stats.rhythm).insight
-        fun = FunMetrics(activity: stats, estimatedMetersPerPoint: estimatedMetersPerPoint)
-    }
-
-    private var key: String { selectedKey.isEmpty ? (stats.favoriteKeys.first ?? "") : selectedKey }
-    private var selectedTags: [DayTagMatch] { tags.filter { selectedTagIDs.contains($0.id) } }
-    private var includesKey: Bool { showKey && !key.isEmpty }
-    private var includesDarkHorse: Bool { showDarkHorse && fun.darkHorseKey != nil }
-    private var includesRhythm: Bool { showRhythm && rhythmInsight != nil }
-    private var includesClicks: Bool {
-        stats.mouseClicks != nil && (showLeftClicks || showRightClicks || (showMiddleClicks && (stats.mouseClicks?.middleCount ?? 0) > 0))
-    }
-    private var includesScroll: Bool {
-        showScroll && stats.scroll?.hasScroll == true
-    }
-    private var includesFunExtra: Bool {
-        (showBackspaceRate && fun.backspaceSummary != nil) ||
-            (showCopyPaste && fun.copyPasteSummary != nil) ||
-            (showPeakBurst && fun.peakBurst != nil)
-    }
-    private var includesHero: Bool {
-        switch style {
-        case .classic:
-            return includesKey || includesDarkHorse || !selectedTags.isEmpty ||
-                (showShortcut && !report.uses.isEmpty) || includesRhythm || includesClicks || includesScroll || includesFunExtra
-        case .receipt:
-            return stats.presses > 0 || distanceMeters > 0 || includesClicks || includesScroll
-        case .heatmap:
-            return !stats.keys.isEmpty
+  var body: some View {
+    Group {
+      if failed {
+        VStack(spacing: 16) {
+          Text(L10n.t("无法载入内容。", "Unable to open the editor."))
+          Button(L10n.t("重试", "Retry"), action: reload)
+        }.padding()
+      } else if let snapshot {
+        VStack(spacing: 0) {
+          if template != "closet" || controls.page == "detail" { toolbar }
+          LocalStudio(
+            controls: controls, data: snapshot, valid: { revision == version && activity.today == RankDay.key() },
+            close: finish,
+            failure: { failed = true },
+            savedOutfit: {
+              saveNotice = UUID()
+              finish()
+            },
+            openCard: { ShareWindow.present(ShareView(activity: activity, theme: theme, template: "buddy")) },
+            openCloset: {
+              if let controller = NSApp.delegate as? AppController {
+                controller.openCompanions()
+              } else {
+                NotificationCenter.default.post(name: SavedBuddy.openCompanionsNotification, object: nil)
+              }
+            })
+            .id(generation)
+          if template != "closet" && controls.page != "detail" {
+            Divider()
+            exportControls
+          }
         }
+      } else {
+        ProgressView()
+      }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .overlay(alignment: .bottom) {
+      if let saveNotice {
+        Label(L10n.t("搭配已保存，桌面与侧栏已更新", "Outfit saved. Desktop and sidebar updated."), systemImage: "checkmark.circle.fill")
+          .font(.callout.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 8)
+          .background(.regularMaterial, in: Capsule()).padding(.bottom, 16)
+          .allowsHitTesting(false)
+          .task(id: saveNotice) {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled, self.saveNotice == saveNotice { self.saveNotice = nil }
+          }
+      }
+    }
+    .onAppear { if snapshot == nil { reload() } }
+    .onChange(of: version) { _ in finish() }
+    .onReceive(groupChanges.receive(on: RunLoop.main)) { _ in
+      if let revision, revision != version { finish() }
+    }
+    .onChange(of: appearance) { controls.run("appearance", $0) }
+    .onChange(of: controls.page) { page in
+      if page != "loading" { controls.run("appearance", appearance) }
+    }
+  }
 
-    private var details: [String] {
-        var items: [String] = []
-        if showNickname, let nickname { items.append(nickname) }
-        if showPresses { items.append(L10n.t("总按键 \(stats.presses.formatted()) 次", "\(stats.presses.formatted()) keys")) }
-        if showDistance { items.append(L10n.t("光标移动 \(CursorDistance.formatted(meters: distanceMeters))", "Cursor \(CursorDistance.formatted(meters: distanceMeters))")) }
-        if let scroll = stats.scroll, includesScroll {
-            items.append(L10n.t("滚轮 \(CursorDistance.formatted(meters: scroll.totalMeters))", "Scroll \(CursorDistance.formatted(meters: scroll.totalMeters))"))
+  private func day(_ id: String, _ a: DailyActivity) -> [String: Any] {
+    var value: [String: Any] = [
+      "day": id, "presses": a.presses, "keys": a.keys,
+      "meters": a.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint),
+      "shortcuts": a.shortcutTotal,
+    ]
+    value["left"] = a.mouseClicks?.left
+    value["right"] = a.mouseClicks?.right
+    value["middle"] = a.mouseClicks?.middle
+    value["scroll"] = a.scroll?.totalMeters
+    value["notches"] = a.scroll?.notches
+    if a.rhythm != nil { value["hourly"] = RhythmDay(a.rhythm).hourly.map(\.presses) }
+    return value
+  }
+
+  private func highlights(_ a: DailyActivity) -> [String: Any] {
+    let fun = FunMetrics(activity: a, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
+    var value: [String: Any] = [:]
+    if let key = fun.darkHorseKey {
+      value["rising"] = "\(LocalizedKeyName.display(key.name)) × \(key.count)"
+    }
+    if let first = ShortcutReport(a.shortcuts).uses.first {
+      value["shortcut"] = "\(first.shortcut.keys) × \(first.count)"
+    }
+    value["undo"] = fun.backspaceSummary
+    value["paste"] = fun.copyPasteSummary
+    value["peak"] = fun.peakBurst?.presses
+    value["peakTime"] = fun.peakBurst?.intervalLabel
+    let rhythm = RhythmDay(a.rhythm).insight
+    value["rhythm"] = rhythm?.title
+    value["when"] = rhythm?.detail
+    return value
+  }
+
+  private func project() throws -> Data {
+    let today = activity.today
+    var local = activity.localPersonalDays()
+    local[today] = activity.localToday
+    let reliable = activity.storageWarning == nil && activity.archiveWarning == nil
+    let state = JourneyState.calculate(days: reliable ? local : [:], today: today, actions: reliable ? MedalActions.earned : [:])
+    let days = reportDays ?? local
+    var extras = highlights(activity.current)
+    extras["tags"] = activity.tags(for: today).confirmed.map {
+      ["label": $0.title, "reason": $0.reason]
+    }
+    var totals: [String: Int] = [:]
+    for id in state.dates {
+      for (key, count) in local[id]?.keys ?? [:] { totals[key, default: 0] += count }
+    }
+    var src: [String: Any] = [
+      "today": today, "en": L10n.isEnglish, "dark": scheme == .dark,
+      "theme": String(describing: theme), "template": template, "platform": "mac", "nativeControls": true,
+      "current": day(today, activity.current), "days": days.filter { $0.key <= today }.map(day),
+      "reliable": reliable, "level": state.level, "dates": state.dates, "earned": state.earned,
+      "levelTitle": JourneyState.title(state.level), "pins": JourneyState.pins,
+      "unlocks": Array(activity.unlockedShortcuts.values), "selected": selected,
+      "extras": extras, "keyTotals": totals,
+      "tracking": activity.status == .active && (activity.goals.handCarePressCap <= 0
+          || activity.localToday.presses < activity.goals.handCarePressCap),
+      "suggestions": UserDefaults.standard.object(forKey: "buddy.suggestions.v1") as? Bool ?? true,
+      "localDays": local.filter { $0.key < today && $0.key >= HistoryTimeline.shift(today, by: -7) }
+        .map(day), "merged": reportDays != nil && !activity.externalDevices.isEmpty,
+      "deviceName": activity.deviceLabel,
+    ]
+    if let first = reportRange.first, let end = reportRange.last {
+      src["periodRange"] = ["template": template, "first": first, "last": min(end, today)]
+    }
+    if reliable {
+      src["records"] = PersonalRecord.build(InsightSource(activity).index(scope: "local")).map(
+        \.day)
+    }
+    if let outfit = UserDefaults.standard.data(forKey: SavedBuddy.key) {
+      src["outfit"] = try? JSONSerialization.jsonObject(with: outfit)
+    }
+    if let card {
+      var details: [String: Any] = [
+        "title": card.title, "summary": card.summary,
+        "details": card.details.map { ["label": $0.0, "value": $0.1] },
+      ]
+      let id: String
+      switch card.illustration {
+      case .profile:
+        id = "profile"
+        if card.scores.allSatisfy({ $0 != nil }) {
+          details["scores"] = card.scores.compactMap { $0 }
         }
-        if let clicks = stats.mouseClicks {
-            if showLeftClicks { items.append(L10n.t("左键 \(clicks.left.formatted()) 次", "Left \(clicks.left.formatted())")) }
-            if showRightClicks { items.append(L10n.t("右键 \(clicks.right.formatted()) 次", "Right \(clicks.right.formatted())")) }
-            if showMiddleClicks, clicks.middleCount > 0 { items.append(L10n.t("中键 \(clicks.middleCount.formatted()) 次", "Middle \(clicks.middleCount.formatted())")) }
+      case .record: id = "record"
+      case .year: id = "year"
+      case .wear:
+        id = "wear"
+        details["scores"] = card.changes
+      case .devices(let ratio):
+        id = "devices"
+        details["share"] = ratio
+      }
+      details["id"] = id
+      src["insight"] = details
+      src["template"] = id
+    }
+    if let friends, let member = friends.membership, friends.pending == nil {
+      src["nickname"] = member.nickname
+      if friends.sharing && !friends.offline { src["rank"] = friends.todayPressRank }
+      if let group = friends.challenge, !friends.offline {
+        var team: [String: Any] = [
+          "name": member.title, "progress": "\(group.keys.count) / 6 · \(Int(group.meters)) m",
+        ]
+        team["code"] = friends.invitation?.code
+        team["match"] = group.keyMatch(on: today)?.keys.joined(separator: " · ")
+        if let week = recap ?? group.recaps?.first {
+          team["when"] = week.weekStart + " – " + week.weekEnd
+          team["amount"] = week.meters
+          team["target"] = 1000
+          team["unit"] = " m"
+          team["label"] = L10n.t("光标接力", "Cursor relay")
+          team["match"] = week.match?.keys.joined(separator: " · ")
+          team["medal"] = group.awards.filter { $0.weekStart == week.weekStart }.map(\.kind.title)
+            .joined(separator: " · ")
+          if friends.challengeSharing && group.participating {
+            let mine = activity.challengeMeters(
+              for: member.id, from: week.weekStart, through: week.weekEnd)
+            if mine > 0 { team["mine"] = mine }
+          }
         }
-        if showRank, let rank { items.append(L10n.t("按键榜第 \(rank) 名", "Rank #\(rank)")) }
-        return items
+        src["team"] = team
+      }
+    }
+    return try JSONSerialization.data(withJSONObject: src)
+  }
+}
+
+private struct LocalStudio: NSViewRepresentable {
+  let controls: StudioControls
+  let data: Data
+  let valid: () -> Bool
+  let close: () -> Void
+  let failure: () -> Void
+  let savedOutfit: () -> Void
+  var openCard: () -> Void = {}
+  var openCloset: () -> Void = {}
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+  func makeNSView(context: Context) -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.userContentController.add(context.coordinator, name: "studio")
+    let web = WKWebView(frame: .zero, configuration: config)
+    controls.web = web
+    web.navigationDelegate = context.coordinator
+    func file(_ name: String, _ type: String) -> String? {
+      guard let url = Bundle.main.url(forResource: name, withExtension: type) else { return nil }
+      return try? String(contentsOf: url, encoding: .utf8)
+    }
+    guard let css = file("studio", "css"), let art = file("art", "js"),
+      let studio = file("studio", "js")
+    else {
+      DispatchQueue.main.async { failure() }
+      return web
+    }
+    let source = art + "\n;\n" + studio
+    config.userContentController.addUserScript(
+      WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    web.loadHTMLString(
+      """
+      <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+      <style>\(css)</style><body><div id="studio"></div></body>
+      """, baseURL: nil)
+    return web
+  }
+  func updateNSView(_ web: WKWebView, context: Context) { context.coordinator.owner = self }
+  static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+    web.configuration.userContentController.removeScriptMessageHandler(forName: "studio")
+    web.navigationDelegate = nil
+    web.stopLoading()
+  }
+
+  @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    var owner: LocalStudio
+    init(_ owner: LocalStudio) { self.owner = owner }
+
+    func webView(
+      _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+      decisionHandler(
+        navigationAction.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
     }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    Picker(L10n.t("卡片风格", "Card Style"), selection: $style) {
-                        ForEach(Style.allCases) { Text($0.displayName).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      guard let json = String(data: owner.data, encoding: .utf8) else {
+        owner.failure()
+        return
+      }
+      webView.callAsyncJavaScript(
+        """
+        const send = (action,png='',extra='') => window.webkit.messageHandlers.studio.postMessage({action,png,extra});
+        window.editor = mountKMRStudio(document.getElementById('studio'),JSON.parse(json),send);
+        """, arguments: ["json": json], in: nil, in: .page
+      ) { [weak self] result in
+        if case .failure = result { self?.owner.failure() }
+      }
+    }
 
-                    Menu {
-                        ForEach(AppTheme.allCases) { item in
-                            Button {
-                                selectedTheme = item
-                            } label: {
-                                if selectedTheme == item {
-                                    Label(item.displayName, systemImage: "checkmark")
-                                } else {
-                                    Text(item.displayName)
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(selectedTheme.displayName, systemImage: "paintpalette.fill")
-                            .font(.caption)
-                    }
-                    .fixedSize()
-                }
-
-                if style == .classic, includesKey, stats.favoriteKeys.count > 1 {
-                    Picker(L10n.t("选择并列按键", "Tied Top Key"), selection: Binding(get: { key }, set: { selectedKey = $0 })) {
-                        ForEach(stats.favoriteKeys, id: \.self) { Text(LocalizedKeyName.display($0)).tag($0) }
-                    }
-                }
-
-                activeCard
-                    .frame(maxWidth: .infinity)
-
-                controls
-
-                Divider()
-                HStack {
-                    if let onClose {
-                        Button(L10n.t("关闭", "Close"), action: onClose).keyboardShortcut(.cancelAction)
-                    }
-                    Text(feedback).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L10n.t("保存图片", "Save PNG"), action: save)
-                        .disabled(!includesHero)
-                    Button(L10n.t("复制图片", "Copy Image"), action: copy).buttonStyle(.borderedProminent)
-                        .disabled(!includesHero)
-                }
-            }
-            .padding(20)
+    func userContentController(
+      _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+    ) {
+      guard message.frameInfo.isMainFrame, let fields = message.body as? [String: Any],
+        let action = fields["action"] as? String
+      else { return }
+      if action == "close" || !owner.valid() {
+        owner.close()
+        return
+      }
+      if action == "controls", let page = fields["extra"] as? String {
+        owner.controls.page = page
+        owner.controls.available = (fields["png"] as? String) == "ready"
+        return
+      }
+      if action == "openCard" { owner.openCard(); return }
+      if action == "openCloset" { owner.openCloset(); return }
+      if action == "viewBuddy" { MedalActions.mark(42, day: RankDay.key()); return }
+      let prefix = "data:image/png;base64,"
+      guard let raw = fields["png"] as? String, raw.hasPrefix(prefix), raw.utf8.count < 48_000_000,
+        let png = Data(base64Encoded: String(raw.dropFirst(prefix.count))),
+        png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+      else { return }
+      let notice: String?
+      switch action {
+      case "outfit":
+        guard let text = fields["extra"] as? String, text.utf8.count < 1_000_000, png.count < 1_000_000,
+          let values = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+          let gear = values["gear"] as? [String: Any], let gearID = gear["id"] as? String, !gearID.isEmpty,
+          let encoded = try? JSONSerialization.data(withJSONObject: gear), encoded.count < 1024,
+          let hello = values["hello"] as? [String], hello.count == 2,
+          let legend = values["legend"] as? String,
+          let url = values["joy"] as? String, url.hasPrefix(prefix),
+          let joy = Data(base64Encoded: String(url.dropFirst(prefix.count))),
+          joy.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+        else { return }
+        let keepBuddyOnly = (UserDefaults.standard.object(forKey: SavedBuddy.modeKey) as? Bool == true)
+          && (UserDefaults.standard.object(forKey: SavedBuddy.visibleKey) as? Bool != false)
+        UserDefaults.standard.set(encoded, forKey: SavedBuddy.key)
+        UserDefaults.standard.set(joy, forKey: SavedBuddy.joyKey)
+        UserDefaults.standard.set(hello, forKey: SavedBuddy.helloKey)
+        UserDefaults.standard.set(legend, forKey: SavedBuddy.legendKey)
+        UserDefaults.standard.set(png, forKey: SavedBuddy.imageKey)
+        UserDefaults.standard.set(true, forKey: SavedBuddy.visibleKey)
+        UserDefaults.standard.set(keepBuddyOnly, forKey: SavedBuddy.modeKey)
+        MedalActions.outfit(gear, day: RankDay.key())
+        NotificationCenter.default.post(name: SavedBuddy.didSaveNotification, object: nil)
+        owner.savedOutfit()
+        return
+      case "save":
+        guard let web = message.webView, let parent = web.window, parent.attachedSheet == nil else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "KeyMouseRank.png"
+        panel.beginSheetModal(for: parent) { [weak self, weak web] response in
+          guard response == .OK, let url = panel.url, self?.owner.valid() == true else { return }
+          let result = CardImage.save(png, to: url)
+          web?.callAsyncJavaScript("window.editor.feedback(text)", arguments: ["text": result],
+            in: nil, in: .page, completionHandler: nil)
         }
-        .frame(width: 520, height: 620)
-        .tint(selectedTheme.primary)
+        return
+      case "copy": notice = CardImage.copy(png)
+      default: return
+      }
+      if let notice {
+        message.webView?.callAsyncJavaScript(
+          "window.editor.feedback(text)", arguments: ["text": notice],
+          in: nil, in: .page, completionHandler: nil)
+      }
     }
-
-    @ViewBuilder
-    private var activeCard: some View {
-        switch style {
-        case .classic: classicCard
-        case .receipt: receiptCard
-        case .heatmap: heatmapCard
-        }
-    }
-
-    @ViewBuilder
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if style == .heatmap {
-                HStack(spacing: 16) {
-                    Toggle(L10n.t("显示总量汇总", "Show Totals"), isOn: $showHeatmapTotals)
-                    Toggle(L10n.t("黑马键（除退格/空格）", "Dark Horse Key"), isOn: $showDarkHorse).disabled(fun.darkHorseKey == nil)
-                    Toggle(L10n.t("昵称", "Nickname"), isOn: $showNickname).disabled(nickname == nil)
-                }
-                .toggleStyle(.checkbox)
-            } else {
-                HStack(spacing: 16) {
-                    Toggle(L10n.t("单键与次数", "Top Key & Count"), isOn: $showKey).disabled(key.isEmpty)
-                    Toggle(L10n.t("黑马键", "Dark Horse Key"), isOn: $showDarkHorse).disabled(fun.darkHorseKey == nil)
-                    Toggle(L10n.t("快捷键与次数", "Top Shortcut"), isOn: $showShortcut).disabled(report.uses.isEmpty)
-                }
-                .toggleStyle(.checkbox)
-
-                HStack(spacing: 16) {
-                    Toggle(L10n.t("退格悔改率", "Backspace Rate"), isOn: $showBackspaceRate).disabled(fun.backspaceSummary == nil)
-                    Toggle(L10n.t("复制粘贴比", "Copy/Paste Ratio"), isOn: $showCopyPaste).disabled(fun.copyPasteSummary == nil)
-                    Toggle(L10n.t("最忙 15 分钟", "Peak 15m Burst"), isOn: $showPeakBurst).disabled(fun.peakBurst == nil)
-                }
-                .toggleStyle(.checkbox)
-
-                if !tags.isEmpty { tagOptions }
-                if style == .classic, rhythmInsight != nil {
-                    HStack(spacing: 16) {
-                        Toggle(L10n.t("节奏发现", "Rhythm Insight"), isOn: $showRhythm)
-                        Toggle(L10n.t("附上具体时段与说明", "Include Details"), isOn: $showRhythmDetail).disabled(!showRhythm)
-                    }
-                    .toggleStyle(.checkbox)
-                }
-                HStack(spacing: 16) {
-                    Toggle(L10n.t("昵称", "Nickname"), isOn: $showNickname).disabled(nickname == nil)
-                    if style == .classic {
-                        Toggle(L10n.t("按键总次数", "Total Presses"), isOn: $showPresses)
-                        Toggle(L10n.t("光标移动", "Cursor Distance"), isOn: $showDistance)
-                    }
-                    Toggle(L10n.t("群排名", "Group Rank"), isOn: $showRank).disabled(rank == nil)
-                }
-                .toggleStyle(.checkbox)
-                HStack(spacing: 16) {
-                    Toggle(L10n.t("左键次数", "Left Clicks"), isOn: $showLeftClicks).disabled(stats.mouseClicks == nil)
-                    Toggle(L10n.t("右键次数", "Right Clicks"), isOn: $showRightClicks).disabled(stats.mouseClicks == nil)
-                    Toggle(L10n.t("中键次数", "Middle Clicks"), isOn: $showMiddleClicks).disabled((stats.mouseClicks?.middleCount ?? 0) == 0)
-                    Toggle(L10n.t("滚轮距离", "Scroll Distance"), isOn: $showScroll).disabled(stats.scroll?.hasScroll != true)
-                }
-                .toggleStyle(.checkbox)
-            }
-        }
-    }
-
-    private var tagOptions: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(L10n.t("今日标签", "Today's Tags")).font(.subheadline.weight(.semibold))
-                Spacer()
-                if style == .classic {
-                    Toggle(L10n.t("附上触发原因", "Include Reason"), isOn: $showTagReasons).disabled(selectedTagIDs.isEmpty)
-                }
-            }
-            HStack(spacing: 12) {
-                ForEach(tags) { tag in
-                    Toggle(tag.title, isOn: Binding(get: {
-                        selectedTagIDs.contains(tag.id)
-                    }, set: { selected in
-                        if selected { selectedTagIDs.insert(tag.id) } else { selectedTagIDs.remove(tag.id) }
-                    }))
-                }
-            }
-        }
-        .toggleStyle(.checkbox)
-    }
-
-    // MARK: - Classic Card
-
-    private var classicCard: some View {
-        VStack(spacing: 10) {
-            if includesHero {
-                let displayTopKey = LocalizedKeyName.display(key)
-                Text(cardTitle).font(.title2.weight(.bold))
-                if includesKey {
-                    keyHighlight(displayTopKey)
-                    Text(L10n.t("\(stats.keys[key, default: 0].formatted()) 次", "\(stats.keys[key, default: 0].formatted()) hits"))
-                        .font(.largeTitle.bold()).monospacedDigit()
-                }
-                if includesDarkHorse, let horse = fun.darkHorseKey {
-                    let horseName = LocalizedKeyName.display(horse.name)
-                    if !includesKey {
-                        keyHighlight(horseName)
-                        Text(L10n.t("\(horse.count.formatted()) 次", "\(horse.count.formatted()) hits"))
-                            .font(.largeTitle.bold()).monospacedDigit()
-                    } else {
-                        Label(L10n.t("今日黑马键：\(horseName)（\(horse.count.formatted()) 次）",
-                                     "Dark Horse: \(horseName) (\(horse.count.formatted()))"), systemImage: "sparkles")
-                            .font(.callout.weight(.semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 5)
-                            .background(selectedTheme.primary.opacity(0.14), in: Capsule())
-                            .foregroundStyle(selectedTheme.primary)
-                    }
-                }
-                ForEach(selectedTags) { tag in
-                    Label(tag.title, systemImage: "tag.fill")
-                        .font(includesKey ? .headline : .title2.bold())
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.white.opacity(0.65), in: Capsule())
-                    if showTagReasons {
-                        Text(tag.reason).font(.caption).multilineTextAlignment(.center)
-                    }
-                }
-                if showShortcut, let first = report.uses.first {
-                    Text(L10n.t("\(first.shortcut.keys)  \(first.shortcut.title) · \(first.count.formatted()) 次",
-                                "\(first.shortcut.keys)  \(first.shortcut.title) · \(first.count.formatted())×"))
-                        .font(includesKey || !selectedTags.isEmpty ? .callout.weight(.medium) : .title2.bold())
-                        .multilineTextAlignment(.center)
-                }
-                if showBackspaceRate, let text = fun.backspaceSummary {
-                    Text(text).font(.caption.weight(.medium))
-                }
-                if showCopyPaste, let text = fun.copyPasteSummary {
-                    Text(text).font(.caption.weight(.medium))
-                }
-                if showPeakBurst, let burst = fun.peakBurst {
-                    Text(L10n.t("最忙 15 分钟 · \(burst.summary)", "Peak 15m · \(burst.summary)")).font(.caption.weight(.medium)).monospacedDigit()
-                }
-                if includesRhythm, let insight = rhythmInsight {
-                    VStack(spacing: 4) {
-                        Label(insight.title, systemImage: "waveform")
-                            .font(.callout.weight(.semibold))
-                        if showRhythmDetail {
-                            Text(insight.detail).font(.caption)
-                        }
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-                }
-                Text(RankDay.label(day)).font(.subheadline)
-                Text(cardPrompt).font(.callout)
-                if !details.isEmpty {
-                    Text(details.joined(separator: "  ·  ")).font(.caption).multilineTextAlignment(.center)
-                }
-            } else {
-                Text(L10n.t("请选择要放进卡片的内容。", "Select items to include on the card.")).font(.subheadline)
-            }
-        }
-        .foregroundStyle(Color(red: 0.08, green: 0.16, blue: 0.3))
-        .padding(22)
-        .frame(width: 440)
-        .background(
-            LinearGradient(colors: [selectedTheme.lightPosterBackground, .white],
-                           startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 13)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 13)
-                .strokeBorder(selectedTheme.primary.opacity(0.28), lineWidth: 1.5)
-        }
-    }
-
-    // MARK: - Receipt Card (收工小票)
-
-    private var receiptCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 4) {
-                Text("KEYMOUSERANK")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(2)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 9).padding(.vertical, 3)
-                    .background(selectedTheme.primary, in: RoundedRectangle(cornerRadius: 4))
-                Text(L10n.t("今日收工小票", "DAILY RECEIPT"))
-                    .font(.title3.bold())
-                Text(RankDay.label(day) + (showNickname && nickname != nil ? " · \(nickname!)" : ""))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-
-            receiptDivider
-
-            receiptLine(L10n.t("总按键次数", "TOTAL KEYS"), L10n.t("\(stats.presses.formatted()) 次", "\(stats.presses.formatted())"))
-            receiptLine(L10n.t("光标移动里程", "CURSOR DIST"), CursorDistance.formatted(meters: distanceMeters))
-            if let laps = fun.trackLapsText {
-                receiptLine(L10n.t("操场换算", "TRACK LAPS"), laps)
-            }
-            if let weight = fun.fingerWeightText {
-                receiptLine(L10n.t("按压做功", "FINGER WORK"), weight)
-            }
-            if let scroll = stats.scroll, includesScroll {
-                receiptLine(L10n.t("滚轮刷屏", "SCROLL DIST"), CursorDistance.formatted(meters: scroll.totalMeters))
-            }
-            if let clicks = stats.mouseClicks, includesClicks {
-                if showLeftClicks { receiptLine(L10n.t("左键点击", "LEFT CLICKS"), L10n.t("\(clicks.left.formatted()) 次", "\(clicks.left.formatted())")) }
-                if showRightClicks { receiptLine(L10n.t("右键点击", "RIGHT CLICKS"), L10n.t("\(clicks.right.formatted()) 次", "\(clicks.right.formatted())")) }
-                if showMiddleClicks, clicks.middleCount > 0 { receiptLine(L10n.t("中键点击", "MID CLICKS"), L10n.t("\(clicks.middleCount.formatted()) 次", "\(clicks.middleCount.formatted())")) }
-            }
-
-            if includesKey || includesDarkHorse || (showShortcut && !report.uses.isEmpty) || includesFunExtra || !selectedTags.isEmpty {
-                receiptDivider
-                if includesKey {
-                    receiptLine(L10n.t("最忙单键", "TOP KEY"), "\(LocalizedKeyName.display(key)) × \(stats.keys[key, default: 0].formatted())")
-                }
-                if includesDarkHorse, let horse = fun.darkHorseKey {
-                    receiptLine(L10n.t("今日黑马键", "DARK HORSE"), "\(LocalizedKeyName.display(horse.name)) × \(horse.count.formatted())")
-                }
-                if showShortcut, let first = report.uses.first {
-                    receiptLine(L10n.t("最常用快捷键", "TOP SHORTCUT"), "\(first.shortcut.keys) × \(first.count.formatted())")
-                }
-                if showBackspaceRate, let text = fun.backspaceSummary {
-                    receiptLine(L10n.t("反悔指数", "UNDO INDEX"), text)
-                }
-                if showCopyPaste, let text = fun.copyPasteSummary {
-                    receiptLine(L10n.t("剪贴板", "CLIPBOARD"), text)
-                }
-                if showPeakBurst, let burst = fun.peakBurst {
-                    receiptLine(L10n.t("最忙 15 分钟", "PEAK 15M"), burst.summary)
-                }
-                if !selectedTags.isEmpty {
-                    receiptLine(L10n.t("今日标签", "TAGS"), selectedTags.map(\.title).joined(separator: " / "))
-                }
-            }
-
-            if showRank, let rank {
-                receiptDivider
-                receiptLine(L10n.t("好友榜排名", "GROUP RANK"), L10n.t("第 \(rank) 名", "#\(rank)"))
-            }
-
-            receiptDivider
-            HStack {
-                Text("THANK YOU FOR TYPING")
-                Spacer()
-                Text("NO. \(day.replacingOccurrences(of: "-", with: ""))")
-            }
-            .font(.system(size: 9.5, design: .monospaced))
-            .foregroundStyle(.secondary)
-        }
-        .foregroundStyle(Color(red: 0.14, green: 0.15, blue: 0.18))
-        .padding(20)
-        .frame(width: 400)
-        .background(Color(red: 0.985, green: 0.975, blue: 0.945), in: RoundedRectangle(cornerRadius: 6))
-        .overlay {
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.black.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        }
-    }
-
-    private var receiptDivider: some View {
-        Rectangle()
-            .fill(Color.clear)
-            .frame(height: 1)
-            .overlay {
-                Path { path in
-                    path.move(to: .zero)
-                    path.addLine(to: CGPoint(x: 360, y: 0))
-                }
-                .stroke(Color.black.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            }
-    }
-
-    private func receiptLine(_ left: String, _ right: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(left).font(.caption).foregroundStyle(.secondary).fixedSize()
-            Spacer(minLength: 4)
-            Text(right).font(.caption.monospacedDigit().weight(.medium)).multilineTextAlignment(.trailing)
-        }
-    }
-
-    // MARK: - Heatmap Card
-
-    private var heatmapCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("今日键盘热力图", "Today's Keyboard Heatmap")).font(.title3.bold())
-                    Text(RankDay.label(day) + (showNickname && nickname != nil ? " · \(nickname!)" : ""))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if showHeatmapTotals {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(L10n.t("\(stats.presses.formatted()) 键", "\(stats.presses.formatted()) keys")).font(.headline.monospacedDigit())
-                        Text(CursorDistance.formatted(meters: distanceMeters))
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            KeyboardHeatmapView(keys: stats.keys, compact: true, showCounts: false, theme: selectedTheme)
-            if includesDarkHorse, let horse = fun.darkHorseKey {
-                Label(L10n.t("黑马键（除退格/空格）：\(LocalizedKeyName.display(horse.name)) · \(horse.count.formatted()) 次",
-                             "Dark Horse: \(LocalizedKeyName.display(horse.name)) · \(horse.count.formatted())"), systemImage: "sparkles")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(18)
-        .frame(width: 440)
-        .background(selectedTheme.darkCardBackground, in: RoundedRectangle(cornerRadius: 12))
-        .environment(\.colorScheme, .dark)
-    }
-
-    private var cardTitle: String {
-        if includesKey { return L10n.t("今日最忙的键", "Busiest Key Today") }
-        if includesDarkHorse { return L10n.t("今日黑马键", "Dark Horse Key") }
-        if !selectedTags.isEmpty { return L10n.t("今日标签", "Today's Tag") }
-        if showShortcut && !report.uses.isEmpty { return L10n.t("今日快捷键", "Top Shortcut Today") }
-        return includesRhythm ? L10n.t("今日节奏", "Today's Rhythm") : L10n.t("今日键鼠亮点", "Daily Highlights")
-    }
-
-    private var cardPrompt: String {
-        if !includesKey && includesDarkHorse { return L10n.t("除了退格和空格，这颗键今天最拼。", "Outside Delete & Space, this key worked hardest.") }
-        if !includesKey && !selectedTags.isEmpty { return L10n.t("你今天是什么标签？", "What is your workstyle tag today?") }
-        if !includesKey {
-            if showShortcut && !report.uses.isEmpty { return L10n.t("你今天最常用哪个快捷键？", "Which shortcut saved you the most time?") }
-            return includesRhythm ? L10n.t("你的活动高峰在什么时候？", "When did your focus peak today?") : L10n.t("你今天敲了多少次？", "How many keys did you press today?")
-        }
-        return key == "退格" ? L10n.t("今天改了又改。你的呢？", "Lots of revisions today. What about you?") : L10n.t("你今天最常按的是哪颗键？", "What was your most pressed key today?")
-    }
-
-    private func keyHighlight(_ text: String) -> some View {
-        HStack(alignment: .center, spacing: 20) {
-            Image(systemName: "sparkle").font(.title2).foregroundStyle(selectedTheme.primary.opacity(0.65))
-                .accessibilityHidden(true)
-            Text(text).font(.system(size: 33, weight: .bold))
-                .lineLimit(1).minimumScaleFactor(0.55)
-                .padding(.horizontal, 22).padding(.vertical, 8)
-                .background(.white, in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(selectedTheme.primary.opacity(0.32), lineWidth: 2) }
-                .shadow(color: selectedTheme.primary.opacity(0.22), radius: 0, x: 0, y: 3)
-            Image(systemName: "sparkle").font(.title3).foregroundStyle(selectedTheme.primary.opacity(0.65))
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func png() -> Data? {
-        guard includesHero else { return nil }
-        switch style {
-        case .classic: return CardImage.png(classicCard.environment(\.colorScheme, .light))
-        case .receipt: return CardImage.png(receiptCard.environment(\.colorScheme, .light))
-        case .heatmap: return CardImage.png(heatmapCard.environment(\.colorScheme, .dark))
-        }
-    }
-
-    private func copy() {
-        guard let png = png() else { feedback = L10n.t("无法生成图片", "Failed to render image"); return }
-        feedback = CardImage.copy(png)
-    }
-
-    private func save() {
-        guard let png = png() else { feedback = L10n.t("无法生成图片", "Failed to render image"); return }
-        let prefix = style == .receipt ? L10n.t("收工小票", "Receipt") : style == .heatmap ? L10n.t("键盘热力图", "Heatmap") : cardTitle
-        if let result = CardImage.save(png, filename: "\(prefix)-\(day).png") { feedback = result }
-    }
+  }
 }
 
 @MainActor
 enum CardImage {
-    static func png<Content: View>(_ content: Content) -> Data? {
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = 3
-        guard let image = renderer.cgImage else { return nil }
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-    }
+  static func png<Content: View>(_ content: Content) -> Data? {
+    let renderer = ImageRenderer(content: content)
+    renderer.scale = 3
+    guard let image = renderer.cgImage else { return nil }
+    return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+  }
 
-    static func copy(_ png: Data) -> String {
-        let pasteboard = NSPasteboard.general
-        let item = NSPasteboardItem()
-        item.setData(png, forType: .png)
-        pasteboard.clearContents()
-        return pasteboard.writeObjects([item]) ? L10n.t("已复制图片", "Image copied") : L10n.t("复制失败，请重试", "Copy failed, please retry")
-    }
+  static func copy(_ png: Data) -> String {
+    let pasteboard = NSPasteboard.general
+    let item = NSPasteboardItem()
+    item.setData(png, forType: .png)
+    pasteboard.clearContents()
+    return pasteboard.writeObjects([item])
+      ? L10n.t("已复制图片", "Image copied") : L10n.t("复制失败，请重试", "Copy failed, please retry")
+  }
 
-    static func save(_ png: Data, filename: String) -> String? {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = filename
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        do {
-            try png.write(to: url, options: .atomic)
-            return L10n.t("已保存图片", "Image saved")
-        } catch {
-            return L10n.t("无法保存，请换一个位置重试", "Could not save, try another folder")
-        }
+  static func save(_ png: Data, to url: URL) -> String {
+    do {
+      try png.write(to: url, options: .atomic)
+      return L10n.t("已保存图片", "Image saved")
+    } catch {
+      return L10n.t("无法保存，请换一个位置重试", "Could not save, try another folder")
     }
+  }
 }

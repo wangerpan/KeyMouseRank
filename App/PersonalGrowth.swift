@@ -104,59 +104,135 @@ struct ContributionCalendarView: View {
             ? ["M", "", "W", "", "F", "", "S"]
             : ["一", "", "三", "", "五", "", "日"]
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(L10n.t("活跃贡献图 · 近 \(weeksCount) 周", "Activity Calendar · Last \(weeksCount) Weeks")).font(.subheadline.weight(.semibold))
-                Spacer()
-                HStack(spacing: 12) {
-                    Label(L10n.t("工作日连胜 \(streak.currentStreak) 天", "Workday Streak \(streak.currentStreak)d"), systemImage: "flame.fill")
-                        .foregroundStyle(streak.currentStreak > 0 ? theme.highlight : Color.secondary)
-                    Text(L10n.t("最长 \(streak.longestStreak) 天", "Best \(streak.longestStreak)d"))
-                        .foregroundStyle(.secondary)
-                    if streak.weekendBonusDays > 0 {
-                        Text(L10n.t("周末加练 \(streak.weekendBonusDays) 天", "Weekend Bonus \(streak.weekendBonusDays)d"))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.caption.monospacedDigit())
-            }
+            calendarHeader(streak: streak)
 
-            HStack(alignment: .top, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 4) {
+                    staticCalendar(weekdayLabels: weekdayLabels, weeks: weeks, maxPresses: maxPresses)
+                    Spacer(minLength: 8)
+                    personalBestsCard(streak: streak)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    staticCalendar(weekdayLabels: weekdayLabels, weeks: weeks, maxPresses: maxPresses)
+                    personalBestsCard(streak: streak)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    scrollableCalendar(weekdayLabels: weekdayLabels, weeks: weeks, maxPresses: maxPresses)
+                    personalBestsCard(streak: streak)
+                }
+            }
+        }
+    }
+
+    private func calendarHeader(streak: WorkdayStreakStats) -> some View {
+        let title = Text(L10n.t("活跃贡献图 · 近 \(weeksCount) 周", "Activity Calendar · Last \(weeksCount) Weeks"))
+            .font(.subheadline.weight(.semibold))
+        let stats = HStack(spacing: 12) {
+            Label(L10n.t("工作日连胜 \(streak.currentStreak) 天", "Workday Streak \(streak.currentStreak)d"), systemImage: "flame.fill")
+                .foregroundStyle(streak.currentStreak > 0 ? theme.highlight : Color.secondary)
+            Text(L10n.t("最长 \(streak.longestStreak) 天", "Best \(streak.longestStreak)d"))
+                .foregroundStyle(.secondary)
+            if streak.weekendBonusDays > 0 {
+                Text(L10n.t("周末加练 \(streak.weekendBonusDays) 天", "Weekend Bonus \(streak.weekendBonusDays)d"))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption.monospacedDigit())
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                title
+                Spacer(minLength: 8)
+                stats
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                stats
+            }
+        }
+    }
+
+    private func weekdayColumn(_ weekdayLabels: [String]) -> some View {
+        VStack(spacing: 3) {
+            ForEach(0..<7, id: \.self) { row in
+                Text(weekdayLabels[row])
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, height: 12)
+            }
+        }
+    }
+
+    private func weeksGrid(weeks: [[String]], maxPresses: Int) -> some View {
+        HStack(spacing: 3) {
+            ForEach(Array(weeks.enumerated()), id: \.offset) { index, week in
                 VStack(spacing: 3) {
-                    ForEach(0..<7, id: \.self) { row in
-                        Text(weekdayLabels[row])
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14, height: 12)
+                    ForEach(week, id: \.self) { dayKey in
+                        cell(dayKey: dayKey, maxPresses: maxPresses)
                     }
                 }
-                HStack(spacing: 3) {
-                    ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
-                        VStack(spacing: 3) {
-                            ForEach(week, id: \.self) { dayKey in
-                                cell(dayKey: dayKey, maxPresses: maxPresses)
-                            }
+                .id(index)
+            }
+        }
+    }
+
+    private func staticCalendar(weekdayLabels: [String], weeks: [[String]], maxPresses: Int) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            weekdayColumn(weekdayLabels)
+            weeksGrid(weeks: weeks, maxPresses: maxPresses)
+        }
+    }
+
+    private func scrollableCalendar(weekdayLabels: [String], weeks: [[String]], maxPresses: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 4) {
+                weekdayColumn(weekdayLabels)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        weeksGrid(weeks: weeks, maxPresses: maxPresses)
+                            .padding(.bottom, 2)
+                    }
+                    .onAppear {
+                        if !weeks.isEmpty {
+                            proxy.scrollTo(weeks.count - 1, anchor: .trailing)
+                        }
+                    }
+                    .onChange(of: today) { _ in
+                        if !weeks.isEmpty {
+                            proxy.scrollTo(weeks.count - 1, anchor: .trailing)
                         }
                     }
                 }
-                Spacer(minLength: 8)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.t("个人纪录", "Personal Bests")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    if let best = streak.bestPressDay {
-                        Text(L10n.t("最高按键：\(best.presses.formatted()) 次（\(RankDay.label(best.day))）",
-                                    "Peak Keys: \(best.presses.formatted()) (\(RankDay.label(best.day)))"))
-                    }
-                    if let dist = streak.bestDistanceDay {
-                        Text(L10n.t("最远光标：\(CursorDistance.formatted(meters: dist.meters))（\(RankDay.label(dist.day))）",
-                                    "Peak Cursor: \(CursorDistance.formatted(meters: dist.meters)) (\(RankDay.label(dist.day)))"))
-                    }
-                    Text(L10n.t("周六日未记录不中断连胜。", "Weekends do not break workday streaks."))
-                        .foregroundStyle(.secondary)
-                }
-                .font(.caption.monospacedDigit())
-                .padding(8)
-                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
             }
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.left.and.right")
+                Text(L10n.t("横向滚动查看全部 \(weeksCount) 周 · 右侧为最新日期",
+                            "Scroll horizontally for all \(weeksCount) weeks · Latest on right"))
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         }
+    }
+
+    private func personalBestsCard(streak: WorkdayStreakStats) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L10n.t("个人纪录", "Personal Bests")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if let best = streak.bestPressDay {
+                Text(L10n.t("最高按键：\(best.presses.formatted()) 次（\(RankDay.label(best.day))）",
+                            "Peak Keys: \(best.presses.formatted()) (\(RankDay.label(best.day)))"))
+            }
+            if let dist = streak.bestDistanceDay {
+                Text(L10n.t("最远光标：\(CursorDistance.formatted(meters: dist.meters))（\(RankDay.label(dist.day))）",
+                            "Peak Cursor: \(CursorDistance.formatted(meters: dist.meters)) (\(RankDay.label(dist.day)))"))
+            }
+            Text(L10n.t("周六日未记录不中断连胜。", "Weekends do not break workday streaks."))
+                .foregroundStyle(.secondary)
+        }
+        .font(.caption.monospacedDigit())
+        .padding(8)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
     }
 
     private func cell(dayKey: String, maxPresses: Int) -> some View {
@@ -1030,9 +1106,6 @@ struct PersonalReportView: View {
     var theme: AppTheme = .ocean
     @State private var period = Period.week
     @State private var offset = 0
-    @State private var includeClock = false
-    @State private var includePeakDates = false
-    @State private var feedback = ""
     @Environment(\.colorScheme) private var colorScheme
 
     private var periodRange: (title: String, keys: [String], previousKeys: [String]) {
@@ -1154,58 +1227,42 @@ struct PersonalReportView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 220)
-                .onChange(of: period) { _ in offset = 0; feedback = "" }
+                .onChange(of: period) { _ in offset = 0 }
 
                 HStack(spacing: 6) {
-                    Button { offset -= 1; feedback = "" } label: { Image(systemName: "chevron.left") }
+                    Button { offset -= 1 } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel(L10n.t("上一期", "Previous Period"))
-                    Text(range.title).font(.headline.monospacedDigit()).frame(minWidth: 110)
-                    Button { offset += 1; feedback = "" } label: { Image(systemName: "chevron.right") }
+                    Text(range.title).font(.headline.monospacedDigit())
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    Button { offset += 1 } label: { Image(systemName: "chevron.right") }
                         .disabled(offset >= 0)
                         .accessibilityLabel(L10n.t("下一期", "Next Period"))
                 }
 
                 Spacer()
 
-                Toggle(L10n.t("长图附生物钟", "Include Clock"), isOn: $includeClock).toggleStyle(.checkbox)
-                Toggle(L10n.t("长图附具体日期", "Include Dates"), isOn: $includePeakDates).toggleStyle(.checkbox)
-                if !feedback.isEmpty {
-                    Text(feedback).font(.caption).foregroundStyle(.secondary)
-                }
-                Button(L10n.t("保存长图", "Save PNG")) {
-                    let card = exportCard(summary)
-                    guard let png = CardImage.png(card.environment(\.colorScheme, .dark)) else {
-                        feedback = L10n.t("无法生成图片", "Failed to render image"); return
-                    }
-                    if let result = CardImage.save(png, filename: "KeyMouseRank-\(period.displayName)-\(range.keys.first ?? activity.today).png") {
-                        feedback = result
-                    }
-                }
-                .disabled(records.isEmpty)
-                Button(L10n.t("复制长图", "Copy Image")) {
-                    let card = exportCard(summary)
-                    guard let png = CardImage.png(card.environment(\.colorScheme, .dark)) else {
-                        feedback = L10n.t("无法生成图片", "Failed to render image"); return
-                    }
-                    feedback = CardImage.copy(png)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(records.isEmpty)
+                Button(L10n.t("分享报告", "Share report")) {
+                    ShareWindow.present(ShareView(activity: activity, theme: theme,
+                          template: period == .year ? "annual" : period == .month ? "month" : "week",
+                          reportDays: activity.days, reportRange: range.keys))
+                }.buttonStyle(.borderedProminent).disabled(records.isEmpty)
             }
 
-            ScrollView {
-                if records.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "doc.text.magnifyingglass").font(.largeTitle).foregroundStyle(.secondary)
-                        Text(L10n.t("该周期暂无本机统计记录", "No local stats for this period")).font(.headline)
-                        Text(L10n.t("切换上一期或持续记录几天后即可生成个人周报与月报。",
-                                    "Switch to a previous period or record a few days to build reports."))
-                            .font(.callout).foregroundStyle(.secondary)
+            GeometryReader { viewport in
+                ScrollView {
+                    if records.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "doc.text.magnifyingglass").font(.largeTitle).foregroundStyle(.secondary)
+                            Text(L10n.t("该周期暂无本机统计记录", "No local stats for this period")).font(.headline)
+                            Text(L10n.t("切换上一期或持续记录几天后即可生成个人周报与月报。",
+                                        "Switch to a previous period or record a few days to build reports."))
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 320)
+                        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        reportColumns(summary, width: viewport.size.width)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 320)
-                    .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
-                } else {
-                    wideWorkspace(summary)
                 }
             }
         }
@@ -1213,145 +1270,165 @@ struct PersonalReportView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func wideWorkspace(_ summary: SummaryData) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    workspaceKPI(L10n.t("总按键", "Total Keys"),
-                                 value: L10n.t("\(summary.fun.presses.formatted()) 次", "\(summary.fun.presses.formatted())"),
-                                 sub: deltaText(current: summary.fun.presses, previous: summary.prevPresses) ?? L10n.t("\(summary.recordCount) 天有记录", "\(summary.recordCount) active days"),
-                                 accent: theme.primary)
-                    workspaceKPI(L10n.t("光标里程", "Cursor Distance"),
-                                 value: CursorDistance.formatted(meters: summary.fun.meters),
-                                 sub: summary.fun.trackLapsText ?? L10n.t("物理尺寸换算", "Display scaled"),
-                                 accent: theme.secondary)
-                    workspaceKPI(L10n.t("活跃时长", "Active Time"),
-                                 value: L10n.t("\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) 小时",
-                                               "\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) h"),
-                                 sub: summary.activeRatio.map {
-                                     L10n.t("有效活跃率 \($0.formatted(.percent.precision(.fractionLength(0))))",
-                                            "Active rate \($0.formatted(.percent.precision(.fractionLength(0))))")
-                                 } ?? L10n.t("每分钟有输入计入", "Active minutes"),
-                                 accent: theme.tertiary)
-                }
+    private func reportColumns(_ summary: SummaryData, width: CGFloat) -> some View {
+        let wide = width >= 760
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                          : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+        return layout {
+            workspacePrimaryColumn(summary)
+                .frame(maxWidth: .infinity)
+            workspaceSecondaryColumn(summary)
+                .frame(width: wide ? 320 : nil)
+                .frame(maxWidth: wide ? 320 : .infinity)
+        }
+    }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label(L10n.t("数字生物钟画像", "Digital Chronotype"), systemImage: "clock.badge.checkmark").font(.headline)
-                        Spacer()
-                        HStack(spacing: 6) {
-                            ForEach(summary.clock.personaTags, id: \.self) { tag in
-                                Text(tag).font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8).padding(.vertical, 3)
-                                    .background(theme.secondary.opacity(0.22), in: Capsule())
-                                    .foregroundStyle(theme.secondary)
-                            }
-                        }
+    private func workspacePrimaryColumn(_ summary: SummaryData) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                workspaceKPI(L10n.t("总按键", "Total Keys"),
+                             value: L10n.t("\(summary.fun.presses.formatted()) 次", "\(summary.fun.presses.formatted())"),
+                             sub: deltaText(current: summary.fun.presses, previous: summary.prevPresses) ?? L10n.t("\(summary.recordCount) 天有记录", "\(summary.recordCount) active days"),
+                             accent: theme.primary)
+                workspaceKPI(L10n.t("光标里程", "Cursor Distance"),
+                             value: CursorDistance.formatted(meters: summary.fun.meters),
+                             sub: summary.fun.trackLapsText ?? L10n.t("物理尺寸换算", "Display scaled"),
+                             accent: theme.secondary)
+                workspaceKPI(L10n.t("活跃时长", "Active Time"),
+                             value: L10n.t("\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) 小时",
+                                           "\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) h"),
+                             sub: summary.activeRatio.map {
+                                 L10n.t("有效活跃率 \($0.formatted(.percent.precision(.fractionLength(0))))",
+                                        "Active rate \($0.formatted(.percent.precision(.fractionLength(0))))")
+                             } ?? L10n.t("每分钟有输入计入", "Active minutes"),
+                             accent: theme.tertiary)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                let chronotypeTitle = Label(L10n.t("数字生物钟画像", "Digital Chronotype"), systemImage: "clock.badge.checkmark")
+                    .font(.headline)
+                let personaTags = HStack(spacing: 6) {
+                    ForEach(summary.clock.personaTags, id: \.self) { tag in
+                        Text(tag).font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(theme.secondary.opacity(0.22), in: Capsule())
+                            .foregroundStyle(theme.secondary)
                     }
-                    clockBars(summary.clock.hourlyPresses, emptyColor: Color.primary.opacity(0.08))
-                    Text(summary.clock.summary).font(.caption).foregroundStyle(.secondary)
                 }
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        chronotypeTitle
+                        Spacer(minLength: 8)
+                        personaTags
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        chronotypeTitle
+                        personaTags
+                    }
+                }
+                clockBars(summary.clock.hourlyPresses, emptyColor: Color.primary.opacity(0.08))
+                Text(summary.clock.summary).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label(L10n.t("周期键盘热力图汇总", "Period Key Heatmap"), systemImage: "keyboard").font(.headline)
+                    Spacer()
+                    Text(L10n.t("累计 \(summary.fun.presses.formatted()) 键",
+                                "\(summary.fun.presses.formatted()) total keys"))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                KeyboardHeatmapView(keys: summary.combinedKeys, compact: true, showCounts: false, theme: theme)
+            }
+            .padding(14)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+
+            if period == .year {
+                ContributionCalendarView(
+                    days: activity.days,
+                    today: activity.today,
+                    estimatedMetersPerPoint: activity.estimatedMetersPerPoint,
+                    selectedDay: .constant(activity.today),
+                    weeksCount: 52,
+                    theme: theme
+                )
                 .padding(14)
                 .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+            }
+        }
+    }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label(L10n.t("周期键盘热力图汇总", "Period Key Heatmap"), systemImage: "keyboard").font(.headline)
-                        Spacer()
-                        Text(L10n.t("累计 \(summary.fun.presses.formatted()) 键",
-                                    "\(summary.fun.presses.formatted()) total keys"))
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    KeyboardHeatmapView(keys: summary.combinedKeys, compact: true, showCounts: false, theme: theme)
+    private func workspaceSecondaryColumn(_ summary: SummaryData) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(L10n.t("本期高光与趣味洞察", "Highlights & Fun Insights"), systemImage: "sparkles").font(.headline)
+                if let busiest = summary.busiest {
+                    highlightRow(L10n.t("最拼的一天", "Busiest Day"),
+                                 value: L10n.t("\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 键",
+                                               "\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) keys"),
+                                 icon: "flame.fill", color: theme.highlight)
                 }
-                .padding(14)
-                .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
-
-                if period == .year {
-                    ContributionCalendarView(
-                        days: activity.days,
-                        today: activity.today,
-                        estimatedMetersPerPoint: activity.estimatedMetersPerPoint,
-                        selectedDay: .constant(activity.today),
-                        weeksCount: 52,
-                        theme: theme
-                    )
-                    .padding(14)
-                    .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+                if let lightest = summary.lightest, lightest.0 != summary.busiest?.0 {
+                    highlightRow(L10n.t("最轻松的一天", "Lightest Day"),
+                                 value: L10n.t("\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 键",
+                                               "\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) keys"),
+                                 icon: "leaf.fill", color: theme.secondary)
+                }
+                if let weight = summary.fun.fingerWeightText {
+                    highlightRow(L10n.t("累计按压做功", "Finger Work"), value: weight, icon: "hand.tap.fill", color: theme.primary)
+                }
+                if let scroll = summary.fun.scrollHeightText {
+                    highlightRow(L10n.t("滚轮累计换算", "Scroll Equivalent"), value: scroll, icon: "arrow.up.and.down", color: theme.secondary)
+                }
+                if let backspace = summary.fun.backspaceSummary {
+                    highlightRow(L10n.t("反悔指数", "Backspace Rate"), value: backspace, icon: "arrow.uturn.backward.circle.fill", color: theme.highlight)
+                }
+                if let cp = summary.fun.copyPasteSummary {
+                    highlightRow(L10n.t("剪贴板比例", "Copy/Paste Ratio"), value: cp, icon: "doc.on.doc.fill", color: theme.primary)
+                }
+                if let clicks = summary.fun.clickRatioSummary {
+                    highlightRow(L10n.t("鼠标点击比", "Mouse Click Split"), value: clicks, icon: "computermouse.fill", color: theme.tertiary)
                 }
             }
-            .frame(maxWidth: .infinity)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
 
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label(L10n.t("本期高光与趣味洞察", "Highlights & Fun Insights"), systemImage: "sparkles").font(.headline)
-                    if let busiest = summary.busiest {
-                        highlightRow(L10n.t("最拼的一天", "Busiest Day"),
-                                     value: L10n.t("\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 键",
-                                                   "\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) keys"),
-                                     icon: "flame.fill", color: theme.highlight)
-                    }
-                    if let lightest = summary.lightest, lightest.0 != summary.busiest?.0 {
-                        highlightRow(L10n.t("最轻松的一天", "Lightest Day"),
-                                     value: L10n.t("\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 键",
-                                                   "\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) keys"),
-                                     icon: "leaf.fill", color: theme.secondary)
-                    }
-                    if let weight = summary.fun.fingerWeightText {
-                        highlightRow(L10n.t("累计按压做功", "Finger Work"), value: weight, icon: "hand.tap.fill", color: theme.primary)
-                    }
-                    if let scroll = summary.fun.scrollHeightText {
-                        highlightRow(L10n.t("滚轮累计换算", "Scroll Equivalent"), value: scroll, icon: "arrow.up.and.down", color: theme.secondary)
-                    }
-                    if let backspace = summary.fun.backspaceSummary {
-                        highlightRow(L10n.t("反悔指数", "Backspace Rate"), value: backspace, icon: "arrow.uturn.backward.circle.fill", color: theme.highlight)
-                    }
-                    if let cp = summary.fun.copyPasteSummary {
-                        highlightRow(L10n.t("剪贴板比例", "Copy/Paste Ratio"), value: cp, icon: "doc.on.doc.fill", color: theme.primary)
-                    }
-                    if let clicks = summary.fun.clickRatioSummary {
-                        highlightRow(L10n.t("鼠标点击比", "Mouse Click Split"), value: clicks, icon: "computermouse.fill", color: theme.tertiary)
-                    }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Label(L10n.t("本期新点亮快捷键", "Newly Unlocked Shortcuts"), systemImage: "command").font(.headline)
-                    if summary.newlyUnlocked.isEmpty {
-                        Text(L10n.t("本期暂无新解锁的快捷键组合，可在「图鉴成就」探索未点亮组合。",
-                                    "No new shortcuts unlocked in this period. Explore more in the Atlas tab."))
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6)], spacing: 6) {
-                            ForEach(summary.newlyUnlocked.prefix(8)) { sc in
-                                HStack(spacing: 4) {
-                                    Text(sc.keys).font(.caption2.bold().monospaced())
-                                    Text(sc.title).font(.caption2).lineLimit(1)
-                                }
-                                .padding(.horizontal, 7).padding(.vertical, 4)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(theme.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                                .foregroundStyle(theme.primary)
+            VStack(alignment: .leading, spacing: 10) {
+                Label(L10n.t("本期新点亮快捷键", "Newly Unlocked Shortcuts"), systemImage: "command").font(.headline)
+                if summary.newlyUnlocked.isEmpty {
+                    Text(L10n.t("本期暂无新解锁的快捷键组合，可在「图鉴成就」探索未点亮组合。",
+                                "No new shortcuts unlocked in this period. Explore more in the Atlas tab."))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6)], spacing: 6) {
+                        ForEach(summary.newlyUnlocked.prefix(8)) { sc in
+                            HStack(spacing: 4) {
+                                Text(sc.keys).font(.caption2.bold().monospaced())
+                                Text(sc.title).font(.caption2).lineLimit(1)
                             }
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(theme.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                            .foregroundStyle(theme.primary)
                         }
                     }
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
-
-                dailyTrendCard(summary)
-
-                topKeysCard(summary)
             }
-            .frame(width: 320)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+
+            dailyTrendCard(summary)
+
+            topKeysCard(summary)
         }
     }
 
@@ -1545,106 +1622,6 @@ struct PersonalReportView: View {
 
     private var cardSurface: Color {
         Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.58 : 0.72)
-    }
-
-    private func exportCard(_ summary: SummaryData) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L10n.t("键鼠趣味榜 · 个人\(period.displayName)", "KeyMouseRank · \(period.displayName) Report"))
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(summary.title).font(.title2.bold())
-                }
-                Spacer()
-                Text(L10n.t("\(summary.recordCount) 天有记录", "\(summary.recordCount) Active Days"))
-                    .font(.caption).padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(.white.opacity(0.12), in: Capsule())
-            }
-
-            HStack(spacing: 10) {
-                statBox(L10n.t("总按键", "Total Keys"),
-                        value: L10n.t("\(summary.fun.presses.formatted()) 次", "\(summary.fun.presses.formatted())"),
-                        delta: deltaText(current: summary.fun.presses, previous: summary.prevPresses))
-                statBox(L10n.t("光标里程", "Cursor"),
-                        value: CursorDistance.formatted(meters: summary.fun.meters),
-                        delta: summary.fun.trackLapsText)
-                statBox(L10n.t("活跃时长", "Active Time"),
-                        value: L10n.t("\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) 小时",
-                                      "\((Double(summary.totalActiveMin) / 60).formatted(.number.precision(.fractionLength(1)))) h"),
-                        delta: summary.activeRatio.map {
-                            L10n.t("有效活跃 \($0.formatted(.percent.precision(.fractionLength(0))))",
-                                   "Active \($0.formatted(.percent.precision(.fractionLength(0))))")
-                        })
-            }
-
-            if let weight = summary.fun.fingerWeightText {
-                Label(weight, systemImage: "hand.tap").font(.caption).foregroundStyle(.secondary)
-            }
-            if let scroll = summary.fun.scrollHeightText {
-                Label(scroll, systemImage: "arrow.up.and.down").font(.caption).foregroundStyle(.secondary)
-            }
-
-            if includeClock {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label(L10n.t("数字生物钟", "Digital Chronotype"), systemImage: "clock.badge.checkmark").font(.subheadline.weight(.semibold))
-                        Spacer()
-                        HStack(spacing: 5) {
-                            ForEach(summary.clock.personaTags, id: \.self) { tag in
-                                Text(tag).font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(theme.secondary.opacity(0.28), in: Capsule())
-                            }
-                        }
-                    }
-                    clockBars(summary.clock.hourlyPresses, emptyColor: Color.white.opacity(0.10))
-                    Text(summary.clock.summary).font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(11)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.t("周期键盘热力图", "Period Key Heatmap")).font(.subheadline.weight(.semibold))
-                KeyboardHeatmapView(keys: summary.combinedKeys, compact: true, showCounts: false, theme: theme)
-            }
-            .padding(11)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-
-            VStack(alignment: .leading, spacing: 5) {
-                if includePeakDates, let busiest = summary.busiest {
-                    Text(L10n.t("最拼的一天：\(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) 次按键",
-                                "Busiest Day: \(RankDay.label(busiest.0)) · \(busiest.1.presses.formatted()) keys"))
-                }
-                if includePeakDates, let lightest = summary.lightest, lightest.0 != summary.busiest?.0 {
-                    Text(L10n.t("最轻松的一天：\(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) 次按键",
-                                "Lightest Day: \(RankDay.label(lightest.0)) · \(lightest.1.presses.formatted()) keys"))
-                }
-                if let backspace = summary.fun.backspaceSummary { Text(backspace) }
-                if let cp = summary.fun.copyPasteSummary { Text(cp) }
-                if !summary.newlyUnlocked.isEmpty {
-                    let sep = L10n.isEnglish ? ", " : "、"
-                    Text(L10n.t("本期新点亮快捷键：", "Unlocked Shortcuts: ") + summary.newlyUnlocked.prefix(4).map(\.keys).joined(separator: sep))
-                }
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-        .padding(18)
-        .frame(width: 500, alignment: .leading)
-        .background(theme.darkCardBackground, in: RoundedRectangle(cornerRadius: 12))
-        .environment(\.colorScheme, .dark)
-    }
-
-    private func statBox(_ title: String, value: String, delta: String?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-            Text(delta ?? " ").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func deltaText(current: Int, previous: Int) -> String? {

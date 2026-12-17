@@ -1,258 +1,410 @@
-import { useRef, useState } from "react";
-import type { DashboardSnapshot, ShortcutDef } from "../types";
-import { computeFunSummary, cursorMeters, favoriteKeys, formatDayLabel, formatMeters, scrollMeters, topShortcuts } from "../utils/metrics";
-import { KeyboardHeatmap } from "./KeyboardHeatmap";
+import { invoke } from "@tauri-apps/api/core";
+import { emitTo } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { enableFloatingAfterOutfitSave, validateCompanionGear } from "./Floating";
+import { actionDates, markAction, savedOutfit } from "../utils/medalActions";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type {
+  DailyActivity,
+  DashboardSnapshot,
+  FriendsStateSnapshot,
+  GroupWeeklyRecap,
+  ShortcutDef,
+} from "../types";
+import { displayKeyName, resolveLang } from "../i18n";
+import { computeFunSummary, cursorMeters, scrollMeters, topShortcuts } from "../utils/metrics";
+import { buildIndex, milestones } from "../utils/insights";
+import { computeDayTags } from "../utils/dayTags";
+import { journey, levelTitle, pinnedMedals } from "../utils/journey";
+import { normalizeThemeId } from "../utils/themes";
+import type { Card } from "./GrowthTools";
 
-type CardStyle = "classic" | "receipt" | "heatmap";
-
-export function ShareCard({
-  snapshot,
-  catalog,
-  nickname,
-}: {
+interface Options {
   snapshot: DashboardSnapshot;
-  catalog: ShortcutDef[];
-  nickname?: string | null;
-}) {
-  const stats = snapshot.current;
-  const meters = cursorMeters(stats, snapshot.estimatedMetersPerPoint);
-  const sMeters = scrollMeters(stats);
-  const fun = computeFunSummary([stats], snapshot.estimatedMetersPerPoint);
-  const fav = favoriteKeys(stats)[0] ?? "";
-  const topShortcut = topShortcuts(stats.shortcuts, catalog)[0];
+  close: () => void;
+  catalog?: ShortcutDef[];
+  friends?: FriendsStateSnapshot;
+  template?: string;
+  selected?: string[];
+  card?: Card;
+  year?: string;
+  merged?: boolean;
+  recap?: GroupWeeklyRecap;
+}
 
-  const [style, setStyle] = useState<CardStyle>("classic");
-  const [showKey, setShowKey] = useState(true);
-  const [showDarkHorse, setShowDarkHorse] = useState(false);
-  const [showShortcut, setShowShortcut] = useState(false);
-  const [showNickname, setShowNickname] = useState(false);
-  const [showPresses, setShowPresses] = useState(false);
-  const [showDistance, setShowDistance] = useState(false);
-  const [showScroll, setShowScroll] = useState(false);
-  const [showLeftClicks, setShowLeftClicks] = useState(false);
-  const [showRightClicks, setShowRightClicks] = useState(false);
-  const [showMiddleClicks, setShowMiddleClicks] = useState(false);
-  const [showBackspace, setShowBackspace] = useState(false);
-  const [showCopyPaste, setShowCopyPaste] = useState(false);
-  const [feedback, setFeedback] = useState("");
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const renderPngBlob = async (): Promise<Blob | null> => {
-    const canvas = canvasRef.current ?? document.createElement("canvas");
-    const scale = 3;
-    const width = 440;
-    const height = style === "receipt" ? 460 : 380;
-    canvas.width = width * scale;
-    canvas.height = height * scale;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.scale(scale, scale);
-
-    if (style === "receipt") {
-      ctx.fillStyle = "#fbf8f1";
-      ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = "#d4d0c5";
-      ctx.strokeRect(12, 12, width - 24, height - 24);
-      ctx.fillStyle = "#0a66c2";
-      ctx.fillRect(150, 28, 140, 22);
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 11px monospace";
-      ctx.textAlign = "center";
-      ctx.fillText("KEYMOUSERANK", width / 2, 43);
-      ctx.fillStyle = "#1e293b";
-      ctx.font = "bold 19px 'Segoe UI', sans-serif";
-      ctx.fillText("今日收工小票", width / 2, 74);
-      ctx.font = "12px monospace";
-      ctx.fillStyle = "#64748b";
-      ctx.fillText(
-        `${formatDayLabel(snapshot.today)}${showNickname && nickname ? ` · ${nickname}` : ""}`,
-        width / 2,
-        94
-      );
-      const lines: [string, string][] = [
-        ["总按键次数", `${stats.presses.toLocaleString()} 次`],
-        ["光标移动里程", formatMeters(meters)],
-      ];
-      if (fun.trackLapsText) lines.push(["操场换算", fun.trackLapsText]);
-      if (fun.fingerWeightText) lines.push(["按压做功", fun.fingerWeightText]);
-      if (showScroll && sMeters > 0) lines.push(["滚轮刷屏", formatMeters(sMeters)]);
-      if (showLeftClicks && stats.mouseClicks) lines.push(["左键点击", `${stats.mouseClicks.left} 次`]);
-      if (showRightClicks && stats.mouseClicks) lines.push(["右键点击", `${stats.mouseClicks.right} 次`]);
-      if (showMiddleClicks && stats.mouseClicks?.middle) lines.push(["中键点击", `${stats.mouseClicks.middle} 次`]);
-      if (showKey && fav) lines.push(["最忙单键", `${fav} × ${stats.keys[fav] ?? 0}`]);
-      if (showDarkHorse && fun.darkHorse) lines.push(["黑马键", `${fun.darkHorse.name} × ${fun.darkHorse.count}`]);
-      if (showShortcut && topShortcut) lines.push(["最常用快捷键", `${topShortcut.def.keys} × ${topShortcut.count}`]);
-      if (showBackspace && fun.backspaceSummary) lines.push(["反悔指数", fun.backspaceSummary]);
-      if (showCopyPaste && fun.copyPasteSummary) lines.push(["剪贴板", fun.copyPasteSummary]);
-      let y = 128;
-      for (const [l, r] of lines) {
-        ctx.textAlign = "left";
-        ctx.fillStyle = "#64748b";
-        ctx.font = "12px 'Segoe UI', sans-serif";
-        ctx.fillText(l, 32, y);
-        ctx.textAlign = "right";
-        ctx.fillStyle = "#0f172a";
-        ctx.font = "600 12px 'Segoe UI', sans-serif";
-        ctx.fillText(r, width - 32, y);
-        y += 24;
-      }
-    } else {
-      const grad = ctx.createLinearGradient(0, 0, width, height);
-      grad.addColorStop(0, style === "heatmap" ? "#0f172a" : "#e8f2fc");
-      grad.addColorStop(1, style === "heatmap" ? "#1e293b" : "#ffffff");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-      ctx.textAlign = "center";
-      ctx.fillStyle = style === "heatmap" ? "#f8fafc" : "#0f172a";
-      ctx.font = "bold 22px 'Segoe UI', sans-serif";
-      ctx.fillText(style === "heatmap" ? "今日键盘热力图" : "今日最忙的键", width / 2, 54);
-      if (showKey && fav) {
-        ctx.font = "bold 42px 'Segoe UI', sans-serif";
-        ctx.fillStyle = "#0a66c2";
-        ctx.fillText(fav, width / 2, 128);
-        ctx.font = "bold 24px 'Segoe UI', sans-serif";
-        ctx.fillStyle = style === "heatmap" ? "#e2e8f0" : "#0f172a";
-        ctx.fillText(`${(stats.keys[fav] ?? 0).toLocaleString()} 次`, width / 2, 166);
-      }
-      ctx.font = "14px 'Segoe UI', sans-serif";
-      ctx.fillStyle = style === "heatmap" ? "#94a3b8" : "#475569";
-      const extras: string[] = [formatDayLabel(snapshot.today)];
-      if (showNickname && nickname) extras.push(nickname);
-      if (showPresses) extras.push(`总按键 ${stats.presses.toLocaleString()} 次`);
-      if (showDistance) extras.push(`光标 ${formatMeters(meters)}`);
-      if (showScroll && sMeters > 0) extras.push(`滚轮 ${formatMeters(sMeters)}`);
-      if (showLeftClicks && stats.mouseClicks) extras.push(`左键 ${stats.mouseClicks.left}`);
-      if (showRightClicks && stats.mouseClicks) extras.push(`右键 ${stats.mouseClicks.right}`);
-      if (showMiddleClicks && stats.mouseClicks?.middle) extras.push(`中键 ${stats.mouseClicks.middle}`);
-      ctx.fillText(extras.join(" · "), width / 2, 224);
-      if (showDarkHorse && fun.darkHorse) {
-        ctx.fillText(`黑马键：${fun.darkHorse.name}（${fun.darkHorse.count} 次）`, width / 2, 258);
-      }
-      ctx.font = "12px monospace";
-      ctx.fillText("KeyMouseRank for Windows", width / 2, height - 24);
-    }
-
-    return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), "image/png"));
-  };
-
-  const handleDownload = async () => {
-    const blob = await renderPngBlob();
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `KeyMouseRank-${snapshot.today}.png`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setFeedback("已保存 3x 高清分享图");
-  };
-
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr", gap: 16 }}>
-      <div className="card" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
-        <div style={{ display: "flex", gap: 8 }}>
-          {(
-            [
-              ["classic", "经典海报"],
-              ["receipt", "收工小票"],
-              ["heatmap", "键盘热力图"],
-            ] as [CardStyle, string][]
-          ).map(([id, label]) => (
-            <button key={id} className={`btn ${style === id ? "btn-primary" : ""}`} onClick={() => setStyle(id)}>
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {style === "classic" && (
-          <div style={{ width: "100%", padding: 24, borderRadius: 12, textAlign: "center", background: "linear-gradient(135deg, #e8f2fc, #fff)", border: "1px solid rgba(10,102,194,0.22)" }}>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>今日最忙的键</div>
-            {showKey && fav ? (
-              <>
-                <div style={{ fontSize: 34, fontWeight: 800, color: "#0a66c2", margin: "10px 0 4px" }}>{fav}</div>
-                <div style={{ fontSize: 22, fontWeight: 700 }}>{(stats.keys[fav] ?? 0).toLocaleString()} 次</div>
-              </>
-            ) : (
-              <div style={{ color: "#64748b", margin: "16px 0" }}>已隐藏单键展示</div>
-            )}
-            {showDarkHorse && fun.darkHorse && (
-              <div style={{ marginTop: 8, fontSize: 13 }}>黑马键：{fun.darkHorse.name}（{fun.darkHorse.count} 次）</div>
-            )}
-            {showShortcut && topShortcut && (
-              <div style={{ marginTop: 6, fontSize: 13 }}>{topShortcut.def.keys} · {topShortcut.count} 次</div>
-            )}
-            {showBackspace && fun.backspaceSummary && <div style={{ marginTop: 4, fontSize: 12 }}>{fun.backspaceSummary}</div>}
-            {showCopyPaste && fun.copyPasteSummary && <div style={{ marginTop: 4, fontSize: 12 }}>{fun.copyPasteSummary}</div>}
-            <div style={{ marginTop: 12, fontSize: 12, color: "#475569" }}>
-              {[
-                formatDayLabel(snapshot.today),
-                showNickname && nickname ? nickname : null,
-                showPresses ? `总按键 ${stats.presses}` : null,
-                showDistance ? `光标 ${formatMeters(meters)}` : null,
-                showScroll && sMeters > 0 ? `滚轮 ${formatMeters(sMeters)}` : null,
-                showLeftClicks && stats.mouseClicks ? `左键 ${stats.mouseClicks.left}` : null,
-                showRightClicks && stats.mouseClicks ? `右键 ${stats.mouseClicks.right}` : null,
-                showMiddleClicks && stats.mouseClicks?.middle ? `中键 ${stats.mouseClicks.middle}` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </div>
-          </div>
-        )}
-
-        {style === "receipt" && (
-          <div style={{ width: "100%", maxWidth: 380, padding: 20, borderRadius: 6, background: "#fbf8f1", border: "1px dashed rgba(0,0,0,0.2)", fontSize: 13 }}>
-            <div style={{ textAlign: "center", marginBottom: 12 }}>
-              <strong style={{ fontSize: 16 }}>今日收工小票</strong>
-              <div style={{ fontSize: 11, color: "#64748b" }}>
-                {formatDayLabel(snapshot.today)} {showNickname && nickname ? `· ${nickname}` : ""}
-              </div>
-            </div>
-            <div className="row-bar"><span>总按键次数</span><strong>{stats.presses.toLocaleString()} 次</strong></div>
-            <div className="row-bar"><span>光标移动</span><strong>{formatMeters(meters)}</strong></div>
-            {showScroll && sMeters > 0 && <div className="row-bar"><span>滚轮刷屏</span><strong>{formatMeters(sMeters)}</strong></div>}
-            {showLeftClicks && stats.mouseClicks && <div className="row-bar"><span>左键点击</span><strong>{stats.mouseClicks.left} 次</strong></div>}
-            {showRightClicks && stats.mouseClicks && <div className="row-bar"><span>右键点击</span><strong>{stats.mouseClicks.right} 次</strong></div>}
-            {showMiddleClicks && stats.mouseClicks?.middle && <div className="row-bar"><span>中键点击</span><strong>{stats.mouseClicks.middle} 次</strong></div>}
-            {showKey && fav && <div className="row-bar"><span>最忙单键</span><strong>{fav} × {stats.keys[fav]}</strong></div>}
-          </div>
-        )}
-
-        {style === "heatmap" && (
-          <div style={{ width: "100%", padding: 14, borderRadius: 12, background: "#0f172a", color: "#fff" }}>
-            <div className="row-bar" style={{ marginBottom: 8 }}>
-              <strong>今日键盘热力图</strong>
-              <span style={{ fontSize: 12 }}>{stats.presses.toLocaleString()} 键</span>
-            </div>
-            <KeyboardHeatmap keys={stats.keys} compact showControls={false} />
-          </div>
-        )}
-
-        <canvas ref={canvasRef} style={{ display: "none" }} />
-      </div>
-
-      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <strong>可选分享字段（扩展项默认关闭）</strong>
-        <label><input type="checkbox" checked={showKey} onChange={(e) => setShowKey(e.target.checked)} /> 单键与次数</label>
-        <label><input type="checkbox" checked={showDarkHorse} onChange={(e) => setShowDarkHorse(e.target.checked)} /> 黑马键</label>
-        <label><input type="checkbox" checked={showShortcut} onChange={(e) => setShowShortcut(e.target.checked)} /> 最常用快捷键</label>
-        <label><input type="checkbox" checked={showNickname} disabled={!nickname} onChange={(e) => setShowNickname(e.target.checked)} /> 小组昵称</label>
-        <label><input type="checkbox" checked={showPresses} onChange={(e) => setShowPresses(e.target.checked)} /> 按键总次数</label>
-        <label><input type="checkbox" checked={showDistance} onChange={(e) => setShowDistance(e.target.checked)} /> 光标移动距离</label>
-        <label><input type="checkbox" checked={showScroll} disabled={sMeters <= 0} onChange={(e) => setShowScroll(e.target.checked)} /> 滚轮距离</label>
-        <label><input type="checkbox" checked={showLeftClicks} disabled={!stats.mouseClicks} onChange={(e) => setShowLeftClicks(e.target.checked)} /> 左键次数</label>
-        <label><input type="checkbox" checked={showRightClicks} disabled={!stats.mouseClicks} onChange={(e) => setShowRightClicks(e.target.checked)} /> 右键次数</label>
-        <label><input type="checkbox" checked={showMiddleClicks} disabled={!stats.mouseClicks?.middle} onChange={(e) => setShowMiddleClicks(e.target.checked)} /> 中键次数</label>
-        <label><input type="checkbox" checked={showBackspace} onChange={(e) => setShowBackspace(e.target.checked)} /> 退格悔改率</label>
-        <label><input type="checkbox" checked={showCopyPaste} onChange={(e) => setShowCopyPaste(e.target.checked)} /> 复制粘贴比</label>
-
-        <div style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "center" }}>
-          <button className="btn btn-primary" onClick={handleDownload}>
-            保存 3x 分享图
-          </button>
-          {feedback && <span style={{ fontSize: 12, color: "#15803d" }}>{feedback}</span>}
-        </div>
-      </div>
-    </div>
+function context(friends?: FriendsStateSnapshot) {
+  const group = friends?.workspace.groups.find(
+    (g) => g.membership.id === (friends.activeGroupId ?? friends.workspace.groups[0]?.membership.id),
   );
+  if (!group || group.pending || !friends) return {};
+  const id = group.membership.id;
+  const offline = !!friends.offlineByGroup[id];
+  return { group, offline, challenge: offline ? undefined : friends.challengesByGroup[id] };
+}
+
+function appearance({settings}: DashboardSnapshot) {
+  const dark = settings.appearance === "dark" ||
+    (settings.appearance === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  return normalizeThemeId(settings.theme) + (dark ? "/dark" : "/light");
+}
+
+function projection({
+  snapshot: snap,
+  friends,
+  card,
+  template,
+  year,
+  selected,
+  catalog = [],
+  merged,
+  recap,
+}: Options) {
+  const { today, settings, localDays, current, estimatedMetersPerPoint: factor } = snap;
+  const lang = resolveLang(settings.language);
+  const en = lang === "en";
+  const reliable = !snap.storageWarning;
+  const { dates, earned, level } = journey(reliable ? localDays : {}, today, reliable ? actionDates() : {});
+  const keyTotals: Record<string, number> = Object.create(null);
+  for (const day of dates)
+    for (const [id, n] of Object.entries(localDays[day].keys)) keyTotals[id] = (keyTotals[id] ?? 0) + n;
+  const day = (date: string, row: DailyActivity) => ({
+    day: date,
+    presses: row.presses,
+    keys: row.keys,
+    meters: cursorMeters(row, factor),
+    left: row.mouseClicks?.left,
+    right: row.mouseClicks?.right,
+    middle: row.mouseClicks?.middle,
+    scroll: row.scroll ? scrollMeters(row) : undefined,
+    notches: row.scroll?.notches,
+    hourly:
+      row.rhythm &&
+      Array.from({ length: 24 }, (_, h) =>
+        [0, 1, 2, 3].reduce((total, i) => total + (row.rhythm?.[h * 4 + i]?.presses ?? 0), 0),
+      ),
+    shortcuts: Object.values(row.shortcuts).reduce((s, n) => s + n, 0),
+  });
+  const rows = (source: Record<string, DailyActivity>) =>
+    Object.entries(source)
+      .filter(([key]) => key <= today)
+      .map(([key, value]) => day(key, value));
+  const fun = computeFunSummary([current], factor);
+  const key = fun.darkHorse;
+  const shortcut = topShortcuts(current.shortcuts, catalog)[0];
+  const tags = computeDayTags(current, cursorMeters(current, factor), scrollMeters(current), lang);
+  const source = { deviceId: "local", label: "", importedAt: "", days: localDays };
+  const records = reliable ? milestones(buildIndex([source], today, factor)).map((r) => r.day) : undefined;
+  const { group, challenge, offline } = context(friends);
+  const me = group?.membership;
+  const members = group?.cache[today]?.members ?? [];
+  const mine = members.find((m) => m.id === me?.id)?.presses;
+  const age = Date.now() - Date.parse(group?.cache[today]?.refreshedAt ?? "");
+  const rank =
+    group?.sharing && !offline && age >= 0 && age < 600_000 && mine != null
+      ? members.filter((m) => (m.presses ?? 0) > mine).length + 1
+      : undefined;
+  const week = recap ?? challenge?.recaps?.[0];
+  const receipt = group?.challengeReceipt;
+  const team =
+    challenge && me
+      ? {
+          name: me.title,
+          code: me.invite,
+          progress: challenge.keys.length + " / 6 · " + Math.floor(challenge.meters) + " m",
+          when: week && week.weekStart + " – " + week.weekEnd,
+          label: en ? "Cursor relay" : "光标接力",
+          unit: " m",
+          amount: week?.meters,
+          target: week ? 1000 : undefined,
+          match: (week ? week.match : challenge.todayMatch)?.keys.join(" · "),
+          medal: challenge.awards
+            .filter((a) => a.weekStart === week?.weekStart)
+            .map(
+              (a) =>
+                (
+                  ({
+                    keys: en ? "6 keys" : "6 键",
+                    marathon: "1 km",
+                    marathon_2k: "2 km",
+                    marathon_5k: "5 km",
+                    marathon_10k: "10 km",
+                    scroll_surfer: "100 m",
+                  }) as Record<string, string>
+                )[a.kind],
+            )
+            .filter(Boolean)
+            .join(" · "),
+          mine:
+            group?.challengeSharing && challenge.participating
+              ? (week?.localMeters ??
+                (receipt && receipt.weekStart === week?.weekStart ? receipt.meters : undefined))
+              : undefined,
+        }
+      : undefined;
+  const insight = card && {
+    id: card.kind ?? (card.scores ? "profile" : "record"),
+    title: card.title,
+    summary: card.summary,
+    share: card.share,
+    scores: card.scores?.every((x) => x != null) ? card.scores : undefined,
+    details: card.fields.map(([label, value]) => ({ label, value })),
+  };
+  let outfit,
+    suggestions = true;
+  try {
+    outfit = JSON.parse(localStorage.getItem("buddy.v1") ?? "null")?.gear;
+    suggestions = localStorage.getItem("buddy.suggestions.v1") !== "false";
+  } catch {
+    /* The editor can run without saved preferences. */
+  }
+  return {
+    en,
+    today,
+    theme: normalizeThemeId(settings.theme),
+    template: insight?.id ?? template ?? "classic",
+    dark:
+      settings.appearance === "dark" ||
+      (settings.appearance === "system" && matchMedia("(prefers-color-scheme: dark)").matches),
+    days: rows(merged ? snap.days : localDays),
+    localDays: dates.slice(-7).map((id) => day(id, localDays[id])),
+    current: day(today, current),
+    keyTotals,
+    reliable,
+    earned,
+    dates,
+    level,
+    levelTitle: levelTitle(level, en),
+    pins: pinnedMedals(),
+    selected,
+    unlocks: Object.values(snap.unlockedShortcuts),
+    records,
+    deviceName: settings.deviceLabel,
+    merged: merged && snap.externalDevices.length > 0,
+    outfit,
+    suggestions,
+    nickname: me?.nickname,
+    rank,
+    team,
+    insight,
+    year,
+    tracking:
+      snap.status === "active" &&
+      !(
+        settings.goals?.handCarePressCap && (localDays[today]?.presses ?? 0) >= settings.goals.handCarePressCap
+      ),
+    extras: {
+      rising: key && displayKeyName(key.name, lang) + " × " + key.count,
+      shortcut: shortcut && shortcut.def.keys + " × " + shortcut.count,
+      undo: fun.backspaceSummary,
+      paste: fun.copyPasteSummary,
+      peak: fun.peakBurst?.presses,
+      tags: tags.map((t) => ({ label: t.title, reason: t.reason })),
+      rhythm: fun.inputBalanceLabel,
+      peakTime: fun.peakBurst?.interval,
+    },
+  };
+}
+
+// Keep one immutable snapshot for a preview. Invalidate on withdrawal, service changes or a new day.
+function identity({ snapshot, friends }: Options) {
+  const { group, challenge, offline } = context(friends);
+  return JSON.stringify([
+    snapshot.today,
+    snapshot.settings.language,
+    snapshot.historyRevision,
+    snapshot.storageWarning,
+    snapshot.status,
+    group?.url,
+    group?.membership,
+    challenge?.participating,
+    challenge?.weekStart,
+    group?.sharing,
+    group?.challengeSharing,
+    offline,
+  ]);
+}
+
+type Projection = ReturnType<typeof projection>;
+const native = "__TAURI_INTERNALS__" in window;
+let request: { data: Projection; version: string; withGroup: boolean; appearance: string } | undefined;
+let installed: Promise<unknown> | undefined;
+
+// Target the editor only. Nothing is encoded in URLs, persisted to disk or broadcast to floating.
+async function present(options: Options) {
+  const session = {data: projection(options), version: identity(options), withGroup: !!options.friends, appearance: appearance(options.snapshot)};
+  request = session;
+  const main = getCurrentWebviewWindow();
+  installed ??= Promise.all([
+    main.listen("share-ready", () => {
+      if (request) void emitTo("share", "share-data", { data: request.data, appearance: request.appearance });
+      else void invoke("dismiss_share");
+    }),
+    main.listen("share-closed", () => { request = undefined; }),
+    main.listen("share-closet", () => {
+      window.dispatchEvent(new Event("kmr-closet"));
+      void main.setFocus();
+    }),
+  ]);
+  await installed;
+  if (session === request) await invoke("present_share", {english: session.data.en});
+}
+
+export function checkShare(snapshot: DashboardSnapshot, friends: FriendsStateSnapshot) {
+  if (!native || !request) return;
+  if (identity({snapshot,friends:request.withGroup ? friends : undefined, close:()=>{}}) !== request.version) {
+    request = undefined;
+    void invoke("dismiss_share");
+  } else if (request.appearance !== appearance(snapshot)) {
+    request.appearance = appearance(snapshot);
+    void emitTo("share", "share-appearance", request.appearance);
+  }
+}
+
+export function ShareWindow() {
+  const [data, setData] = useState<Projection>();
+  const [chrome, setChrome] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const current = getCurrentWebviewWindow();
+    const ready = () => emitTo("main", "share-ready");
+    const listeners = Promise.all([
+      current.listen<{ data: Projection; appearance: string }>("share-data", ({payload}) => {
+        if (active) { setData(payload.data); setChrome(payload.appearance); }
+      }),
+      current.listen<string>("share-appearance", ({payload}) => { if(active) setChrome(payload); }),
+      current.listen("share-refresh", () => { if(active) void ready(); }),
+    ]);
+    void listeners.then(() => { if(active) void ready(); }).catch(() => setFailed(true));
+    return () => { active = false; void listeners.then(xs => xs.forEach(stop => stop())); };
+  }, []);
+  if (failed) return <p role="alert">无法打开分享中心 · Unable to open Share Center</p>;
+  return data ? <Studio data={data} chrome={chrome} /> : <progress />;
+}
+
+export function ShareCard(props: Options) {
+  const inline = props.template === "closet" || !native;
+  const latest = useRef(props);
+  latest.current = props;
+  const [version, setVersion] = useState(() => identity(props));
+  const [failed, setFailed] = useState(false);
+  const [data, setData] = useState(() => inline ? projection(props) : undefined);
+  const current = identity(props);
+  useEffect(() => {
+    if (!inline) {
+      let active = true;
+      void Promise.resolve().then(async () => {
+        if (!active) return;
+        try {
+          await present(latest.current);
+          if (active) latest.current.close();
+        } catch {
+          if (active) setFailed(true);
+        }
+      });
+      return () => { active = false; };
+    }
+    if (current !== version) {
+      if (latest.current.template === "closet") {
+        setVersion(current);
+        setData(projection(latest.current));
+      } else latest.current.close();
+    }
+  }, [inline, current, version]);
+  if(failed) return <button className="btn" onClick={props.close}>无法打开分享中心 · 返回</button>;
+  if (!data) return null;
+  return <section className="inline-studio">
+    {!native && <button className="btn" onClick={props.close}>{data.en ? "Back" : "返回"}</button>}
+    <Studio data={data} chrome={appearance(props.snapshot)} afterSave={() => setData(projection(latest.current))}
+      openCard={() => {void present({...latest.current,template:"buddy"}).catch(()=>setFailed(true));}} />
+  </section>;
+}
+
+function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;afterSave?:()=>void;openCard?:()=>void}) {
+  const host = useRef<HTMLDivElement>(null);
+  const instance = useRef<ReturnType<typeof mountKMRStudio> | null>(null);
+  const saved = useRef(false);
+  const actions = useRef({afterSave, openCard});
+  actions.current = {afterSave,openCard};
+  const [css, setCss] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    import("../studio/loader")
+      .then((module) => {
+        if (alive) setCss(module.css);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!css || !host.current) return;
+    const element = host.current;
+    const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css + "\n#detail,#view{height:100%;max-height:100%}");
+    root.adoptedStyleSheets = [sheet];
+    const text = (zh: string, en: string) => (data.en ? en : zh);
+    const editor = mountKMRStudio(root, {...data,platform:native?"win":undefined}, async (action, png, extra) => {
+      if (action === "openCloset") return void emitTo("main", "share-closet");
+      if (action === "openCard") return actions.current.openCard?.();
+      if (action === "viewBuddy" && data.outfit) { markAction(42, data.today); return; }
+      if (!png?.startsWith("data:image/png;base64,")) return;
+      try {
+        if (action === "outfit" && extra) {
+          const parsed = JSON.parse(extra) as {
+            gear?: unknown;
+            hello?: unknown;
+            joy?: unknown;
+            legend?: unknown;
+          };
+          const validGear = validateCompanionGear(parsed?.gear);
+          if (!validGear) throw new Error("Invalid outfit gear");
+          const { hello, joy, legend } = parsed;
+          localStorage.setItem("buddy.v1", JSON.stringify({ gear: validGear, hello, joy, legend, png }));
+          savedOutfit(validGear, data.today);
+          window.dispatchEvent(new Event("kmr-outfit"));
+          await enableFloatingAfterOutfitSave();
+          saved.current = true;
+          actions.current.afterSave?.();
+        } else if (action === "copy") {
+          const bytes = Uint8Array.from(atob(png.split(",")[1]), (c) => c.charCodeAt(0));
+          const blob = new Blob([bytes], { type: "image/png" });
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          editor.feedback(text("已复制图片", "Image copied"));
+        } else if (action === "save") {
+          const a = document.createElement("a");
+          a.href = png;
+          a.download = "KeyMouseRank.png";
+          root.append(a);
+          a.click();
+          a.remove();
+          editor.feedback(text("已请求保存 PNG", "PNG download requested"));
+        }
+      } catch {
+        editor.feedback(
+          action === "copy"
+            ? text("复制失败，请保存 PNG", "Copy failed. Save the PNG instead.")
+            : text("无法保存，请重试", "Could not save. Please retry."),
+        );
+      }
+    });
+    instance.current = editor;
+    if (saved.current) {
+      saved.current = false;
+      editor.feedback(text("搭配已保存，侧栏形象已更新", "Outfit saved. Sidebar updated."));
+    }
+    const observer = new ResizeObserver(() => window.dispatchEvent(new Event("resize")));
+    observer.observe(element);
+    return () => { instance.current = null; observer.disconnect(); editor.dispose(); };
+  }, [data, css]);
+  useLayoutEffect(() => {
+    instance.current?.command("appearance", chrome);
+  }, [chrome, data, css]);
+  if (failed) return <p role="alert">{data.en ? "Could not load editor" : "无法加载编辑器"}</p>;
+  return <div ref={host} style={{height: "100%", width: "100%"}} />;
 }

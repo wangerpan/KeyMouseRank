@@ -917,6 +917,9 @@ final class ActivityStore: ObservableObject {
         next.unlockedShortcuts = nil
         do { try replaceHistory(next, clear: true) } catch { storageWarning = Self.archiveError; return }
         if fileURL == Self.defaultFileURL {
+            JourneyState.clearPreferences()
+            MedalActions.clear()
+            SavedBuddy.clear()
             PracticeBook.resetHistory(today: today)
             UserDefaults.standard.removeObject(forKey: "firstWeek.seen.v1")
             UserDefaults.standard.removeObject(forKey: "firstWeek.later.v1")

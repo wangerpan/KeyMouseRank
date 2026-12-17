@@ -1,3 +1,7 @@
+import { TaskDialog, confirmAction } from "./TaskDialog";
+import { WeeklyTheme } from "./WeeklyTheme";
+import { PairGames } from "./PairGames";
+import { ShareCard } from "./ShareCard";
 import { CustomEvents } from "./CustomEvents";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isLoopbackUrl, isOfficialUrl, OFFICIAL_FRIENDS_ENDPOINT, serviceOriginLabel } from "../api";
@@ -203,6 +207,7 @@ export function FriendsView({
   const [diagnostic, setDiagnostic] = useState<ConnectionDiagnostic | null>(null);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [studio,setStudio] = useState<"invite"|"recap"|null>(null);
   const [modal, setModal] = useState<ModalKind>(null);
   const [editingNickname, setEditingNickname] = useState("");
   const [recoveryReply, setRecoveryReply] = useState<RecoveryCodeReply | null>(null);
@@ -211,6 +216,13 @@ export function FriendsView({
   const [copyFeedback, setCopyFeedback] = useState("");
 
   const activeEndpoint = serviceMode === "official" ? OFFICIAL_FRIENDS_ENDPOINT : customEndpoint.trim();
+  const reviewed = useRef("");
+  const code = invite.trim().toUpperCase();
+  const validCode = /^[A-Z2-9]{8}$/.test(code);
+  const joinKey = JSON.stringify([activeEndpoint,joinMode,code,title,nickname]);
+  const currentJoinKey = useRef(joinKey);
+  currentJoinKey.current = joinKey;
+  useEffect(()=>{if(reviewed.current!==joinKey) setConfirm(false);},[joinKey]);
   const groups = friends.workspace.groups;
   const activeId = friends.activeGroupId ?? groups[0]?.membership.id ?? null;
   const activeSession = groups.find((g) => g.membership.id === activeId) ?? null;
@@ -278,6 +290,15 @@ export function FriendsView({
 
   useEffect(() => {
     if (pendingInvite) {
+      const base = (pendingInvite.endpoint || OFFICIAL_FRIENDS_ENDPOINT).replace(/\/+$/,"");
+      const existing = groups.find(g=>g.url.replace(/\/+$/,"")===base && g.membership.invite===pendingInvite.code);
+      if (existing) {
+        onClearPendingInvite();
+        setAddingGroup(false);
+        setConfirm(false);
+        void api.friendsSelectGroup(existing.membership.id).then(onFriendsChange).catch(()=>setErrMsg("请重新打开小组。"));
+        return;
+      }
       setAddingGroup(true);
       setJoinMode("join");
       setConfirm(false);
@@ -294,6 +315,12 @@ export function FriendsView({
   }, [pendingInvite, onClearPendingInvite]);
 
   const board = activeSession?.cache[day];
+  const todayBoard = activeSession?.cache[snapshot.today];
+  const myStats = todayBoard?.members.find(r=>r.id===activeId);
+  const joinStatus = isOffline ? t("等待重试","Waiting to retry",lang)
+    : !todayBoard ? t("等待首次同步","Waiting for the first sync",lang)
+    : myStats?.presses == null && myStats?.distance == null ? t("等待首次记录","Waiting for activity",lang)
+    : t("同步成功","Synced",lang);
 
   const rankedRows = useMemo(() => {
     if (!board) return [];
@@ -359,7 +386,7 @@ export function FriendsView({
     if (busy || !activeEndpoint) return false;
     switch (joinMode) {
       case "join":
-        return nickname.trim().length > 0 && invite.trim().length > 0;
+        return nickname.trim().length > 0 && validCode;
       case "create":
         return nickname.trim().length > 0 && title.trim().length > 0;
       case "recover":
@@ -398,13 +425,21 @@ export function FriendsView({
       });
       return;
     }
+    reviewed.current=joinKey;
     if (joinMode === "create") {
       setErrMsg(null);
       setConfirm(true);
       return;
     }
     void runAction(async () => {
-      const groupName = await api.friendsLookupInvitation(activeEndpoint, invite);
+      const existing = groups.find(g=>g.url.replace(/\/+$/,"")===activeEndpoint.replace(/\/+$/,"") && g.membership.invite===code);
+      if (existing) {
+        onFriendsChange(await api.friendsSelectGroup(existing.membership.id));
+        setAddingGroup(false);
+        return;
+      }
+      const groupName = await api.friendsLookupInvitation(activeEndpoint, code);
+      if (currentJoinKey.current!==joinKey) return;
       setJoiningTitle(groupName);
       setConfirm(true);
     });
@@ -412,11 +447,12 @@ export function FriendsView({
 
   const handleConfirmJoinOrCreate = () =>
     runAction(async () => {
+      if (reviewed.current!==joinKey) { setConfirm(false); return; }
       const next = await api.friendsJoinOrCreate({
         endpoint: activeEndpoint,
         create: joinMode === "create",
         title: joinMode === "create" ? title : undefined,
-        invite: joinMode === "join" ? invite : undefined,
+        invite: joinMode === "join" ? code : undefined,
         nickname,
       });
       onFriendsChange(next);
@@ -482,7 +518,7 @@ export function FriendsView({
             </div>
             {!isCreate && (
               <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                加入后，可在好友榜查看挑战进度，再选择「参加挑战」。
+                可在好友榜停止共享或退出。挑战共享和双人赛默认关闭，分别确认后参加。
               </div>
             )}
             {errMsg && <div style={{ color: "#dc2626", fontSize: 13 }}>{errMsg}</div>}
@@ -654,7 +690,10 @@ export function FriendsView({
             style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginTop: 2 }}
           >
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              将连接至：{serviceOriginLabel(activeEndpoint)}
+              将连接至 {serviceOriginLabel(activeEndpoint)}
+              {joinMode==="join" && <p>{invite && !validCode
+                ? t("请输入 8 位邀请码，使用 A–Z 或 2–9。","Enter 8 characters using A–Z or 2–9.",lang)
+                : t("核对主机后再查询。查询只发送邀请码。","Verify the host before looking up the code.",lang)}</p>}
             </span>
             <button className="btn btn-primary" disabled={!canProceedJoinForm || busy} onClick={handlePrimaryProceed}>
               {busy
@@ -663,7 +702,7 @@ export function FriendsView({
                   ? "创建小组"
                   : joinMode === "recover"
                     ? "找回并恢复身份"
-                    : "加入小组"}
+                    : "确认服务并查询"}
             </button>
           </div>
         </div>
@@ -718,8 +757,17 @@ export function FriendsView({
         ? `keymouserank://join?server=${encodeURIComponent(activeSession.url.replace(/\/$/, ""))}&invite=${membership.invite}`
         : "";
 
+  const detail = modal === "management" || (modal === "awards" && !!activeChallenge) ||
+    (modal === "recap" && !!activeRecap) || (modal === "invite" && !!membership.invite);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}
+      onKeyDown={e => {
+        if (detail && e.key === "Escape" && !e.nativeEvent.isComposing && !document.querySelector("dialog[open]")) {
+          setModal(null);
+        }
+      }}>
+      {detail ? <button style={{alignSelf:"flex-start"}} className="btn" autoFocus
+        onClick={()=>setModal(null)}>‹ {t("返回好友榜","Back to friends",lang)}</button> : <>
       <div className="row-bar" style={{ flexWrap: "wrap" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           {groups.length > 1 ? (
@@ -738,6 +786,7 @@ export function FriendsView({
             <strong style={{ fontSize: 18 }}>{membership.title}</strong>
           )}
           <span className="pill">{serviceOriginLabel(activeSession.url)}</span>
+          {activeSession.sharing && !activeSession.pending && <small role="status">{t("已加入","Joined",lang)} · {joinStatus}</small>}
           {(macCount > 0 || winCount > 0) && (
             <span className="pill" style={{ background: "var(--primary-soft)", color: "var(--primary)" }}>
               {macCount > 0 ? `Mac ${macCount}` : ""}
@@ -1052,6 +1101,15 @@ export function FriendsView({
           {lang === "en" ? "Stop challenge sharing" : "停止挑战共享"}
         </button>
       )}
+      {activeChallenge && !activeSession.pending && <WeeklyTheme challenge={activeChallenge} en={lang==="en"} />}
+      {!activeSession.pending && <PairGames
+        key={membership.id} groupId={membership.id} en={lang==="en"} busy={busy} offline={isOffline}
+        sharing={activeSession.sharing && activeSession.challengeSharing===true}
+        waiting={!!(activeSession.pairRemovals?.disable || activeSession.pairRemovals?.ids.length)}
+        session={friends.pairsByGroup?.[membership.id]}
+        refresh={()=>void performSilentRefresh(day)}
+        send={(action,id,body)=>void runAction(async()=>onFriendsChange(await api.friendsPair(membership.id,action,id,body)))}
+      />}
       <CustomEvents
         key={membership.id}
         group={activeSession}
@@ -1318,17 +1376,15 @@ export function FriendsView({
         </div>
       </div>
 
+      </>}
       {modal === "confirmChallenge" && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <TaskDialog label="参加小组挑战" cancel={()=>setModal(null)}>
             <strong style={{ fontSize: 16 }}>参加小组挑战？</strong>
             <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
               开启后，组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、滚轮米数与格数、有效按键总数及备选常用键和次数（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={() => setModal(null)}>
-                取消
-              </button>
+
               <button
                 className="btn btn-primary"
                 onClick={() =>
@@ -1340,14 +1396,15 @@ export function FriendsView({
               >
                 同意并参加
               </button>
+              <button data-safe className="btn" onClick={() => setModal(null)}>
+                取消
+              </button>
             </div>
-          </div>
-        </div>
+        </TaskDialog>
       )}
 
       {modal === "awards" && activeChallenge && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" style={{ width: "min(680px, 92vw)" }} onClick={(e) => e.stopPropagation()}>
+        <section className="card friends-detail">
             <strong style={{ fontSize: 18 }}>{membership.title}</strong>
             <div style={{ fontSize: 13, color: "var(--text-muted)", margin: "4px 0 12px" }}>小组奖章</div>
             {activeChallenge.awards.length === 0 && (activeChallenge.personalAwards?.length ?? 0) === 0 ? (
@@ -1408,20 +1465,16 @@ export function FriendsView({
                 )}
               </div>
             )}
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-              <button className="btn btn-primary" onClick={() => setModal(null)}>
-                完成
-              </button>
-            </div>
-          </div>
-        </div>
+
+        </section>
       )}
 
+      {studio && <ShareCard snapshot={snapshot} friends={friends} template={studio} recap={activeRecap ?? undefined} close={()=>setStudio(null)} />}
       {modal === "recap" && activeRecap && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <section className="card friends-detail">
             <div className="row-bar" style={{ marginBottom: 12 }}>
               <strong style={{ fontSize: 17 }}>每周小组回顾</strong>
+              <button className="btn" onClick={()=>setStudio("recap")}>{t("分享周报","Share recap",lang)}</button>
               <select
                 className="select"
                 value={activeRecap.weekStart}
@@ -1482,18 +1535,11 @@ export function FriendsView({
                 </div>
               )}
             </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-              <button className="btn btn-primary" onClick={() => setModal(null)}>
-                返回
-              </button>
-            </div>
-          </div>
-        </div>
+        </section>
       )}
 
       {modal === "nickname" && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <TaskDialog label="修改昵称" cancel={()=>setModal(null)}>
             <strong>修改组内昵称</strong>
             <input
               className="input"
@@ -1506,11 +1552,9 @@ export function FriendsView({
               仅修改当前小组中的展示名称，历史与本周趣榜会即时更新。
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={() => setModal(null)}>
-                取消
-              </button>
+
               <button
-                className="btn btn-primary"
+                data-submit className="btn btn-primary"
                 disabled={busy || !editingNickname.trim()}
                 onClick={() =>
                   runAction(async () => {
@@ -1521,14 +1565,15 @@ export function FriendsView({
               >
                 保存
               </button>
+              <button data-safe className="btn" onClick={() => setModal(null)}>
+                取消
+              </button>
             </div>
-          </div>
-        </div>
+        </TaskDialog>
       )}
 
       {modal === "recovery" && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <TaskDialog label="恢复口令" cancel={()=>setModal(null)}>
             <strong>小组身份恢复口令</strong>
             <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
               无需注册账号。若需更换电脑或重装系统，可生成一枚 7 天有效的一次性口令，在新设备找回当前小组身份与历史进度；恢复后旧设备凭证将立即失效。
@@ -1564,18 +1609,17 @@ export function FriendsView({
               >
                 {recoveryReply ? "重新生成" : "生成恢复口令"}
               </button>
-              <button className="btn btn-primary" onClick={() => setModal(null)}>
+              <button data-safe className="btn btn-primary" onClick={() => setModal(null)}>
                 完成
               </button>
             </div>
-          </div>
-        </div>
+        </TaskDialog>
       )}
 
       {modal === "invite" && membership.invite && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <section className="card friends-detail">
             <strong>邀请好友加入 {membership.title}</strong>
+            <button className="btn" onClick={()=>setStudio("invite")}>{t("分享邀请卡","Share invitation",lang)}</button>
             <div
               style={{
                 margin: "12px 0",
@@ -1619,24 +1663,22 @@ export function FriendsView({
               >
                 复制邀请链接
               </button>
-              <button className="btn btn-primary" onClick={() => setModal(null)}>
-                完成
-              </button>
             </div>
-          </div>
-        </div>
+        </section>
       )}
 
       {modal === "management" && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <section className="card friends-detail">
             <div className="row-bar">
               <strong>小组管理</strong>
               <button
                 className="btn"
                 disabled={busy}
                 onClick={() =>
-                  runAction(async () => onFriendsChange(await api.friendsRotateInvite(membership.id)))
+                  runAction(async () => {
+                    if (await confirmAction("旧邀请码将立即失效。", "更换邀请码", "取消"))
+                      onFriendsChange(await api.friendsRotateInvite(membership.id));
+                  })
                 }
               >
                 更换邀请码
@@ -1656,6 +1698,7 @@ export function FriendsView({
                           className="btn"
                           onClick={() =>
                             runAction(async () => {
+                              if (!await confirmAction(`确定将群主身份转让给「${m.nickname}」？转让后你将失去管理权限。`, "转让群主", "取消")) return;
                               onFriendsChange(await api.friendsTransferOwner(membership.id, m.id));
                               setModal(null);
                             })
@@ -1667,6 +1710,7 @@ export function FriendsView({
                           className="btn btn-danger"
                           onClick={() =>
                             runAction(async () => {
+                              if (!await confirmAction(`将「${m.nickname}」移出小组并删除其组内记录？`, "移除成员", "取消")) return;
                               onFriendsChange(await api.friendsRemoveMember(membership.id, m.id));
                               setManagedMembers((prev) => prev.filter((x) => x.id !== m.id));
                             })
@@ -1682,13 +1726,8 @@ export function FriendsView({
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 10 }}>
               如需退出小组且仍有其他成员，建议先转让群主再退出。
             </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-              <button className="btn btn-primary" onClick={() => setModal(null)}>
-                完成
-              </button>
-            </div>
-          </div>
-        </div>
+
+        </section>
       )}
     </div>
   );

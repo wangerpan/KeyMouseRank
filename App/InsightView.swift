@@ -19,7 +19,7 @@ struct InsightView: View {
     let theme: AppTheme
     @State var tab: InsightTab
     @State var length = 30
-    @Environment(\.dismiss) private var dismiss
+    let back: () -> Void
     @State private var scope = "local"
     @State private var index: [String: InsightDay] = [:]
     @State private var deviceData: [String: [String: InsightDay]] = [:]
@@ -48,10 +48,12 @@ struct InsightView: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack {
+                Button(action: back) {
+                    Label(L10n.t("返回", "Back"), systemImage: "chevron.backward")
+                }.keyboardShortcut(.cancelAction)
                 Picker("", selection: $tab) {
                     ForEach(InsightTab.allCases) { Text($0.label).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented)
-                Button(L10n.t("关闭", "Close")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack {
                 if tab == .profile || tab == .devices {
@@ -86,7 +88,7 @@ struct InsightView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
             }.id(tab)
-        }.padding(20).frame(width: 820, height: 600)
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
             .task(id: request) {
                 ready = false
                 share = nil
@@ -108,7 +110,11 @@ struct InsightView: View {
                 (deviceData, index, events) = result
                 ready = true
             }
-            .sheet(item: $share) { GrowthShareView(card: $0, theme: theme) }
+            .onChange(of: share?.id) { _ in
+                guard let card = share else { return }
+                ShareWindow.present(ShareView(activity: store, theme: theme, card: card))
+                share = nil
+            }
             .onChange(of: length) { _ in axis = nil }
             .tint(theme.primary)
     }
@@ -366,6 +372,11 @@ struct InsightView: View {
         if let periods = ranges() {
             let a = period(periods[0])
             let b = period(periods[1])
+            Color.clear.frame(height: 0).task(id: periods) {
+                if !a.usable.isEmpty && !b.usable.isEmpty {
+                    MedalActions.mark(29, day: store.today)
+                }
+            }
             let avg =
                 average == 2
                 || (average == 0
@@ -506,6 +517,7 @@ struct InsightView: View {
                     summary: ranked.first?.1 == 0
                         ? L10n.t("两期键位占比相同", "Key shares were unchanged") : L10n.t("两期键位占比发生变化", "Key shares shifted"),
                     illustration: .wear,
+                    changes: ranked.prefix(5).map { $0.1 / 100 },
                     details: [
                         (L10n.t("日期", "Dates"), a.label + " / " + b.label), (L10n.t("键名差异", "Key names"), names),
                         (L10n.t("最大变化", "Largest shift"), fmt(ranked.first?.1, 1) + " pp"),

@@ -1,3 +1,8 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { Journey } from "./components/Journey";
+import { CompanionDisplayControl, useCompanionPortrait } from "./components/Floating";
+import { cursorMeters } from "./utils/metrics";
 import { FirstWeekNotice } from "./components/InputCheck";
 import { appVersion } from "./utils/version";
 import { InsightView, insightLabels, type InsightTab } from "./components/InsightView";
@@ -19,12 +24,14 @@ import { TodayView } from "./components/TodayView";
 import { RhythmView } from "./components/RhythmView";
 import { HistoryView } from "./components/HistoryView";
 import { FriendsView } from "./components/FriendsView";
-import { ShareCard } from "./components/ShareCard";
+import { actionDates, confirmedResults } from "./utils/medalActions";
+import { journey } from "./utils/journey";
+import { checkShare, ShareCard } from "./components/ShareCard";
 import { AnnualReportView } from "./components/AnnualReportView";
 import { AtlasView } from "./components/AtlasView";
 import { SettingsView } from "./components/SettingsView";
 
-type Tab = "today" | "rhythm" | "history" | "annual" | "atlas" | "friends" | "share" | "settings";
+type Tab = "today" | "rhythm" | "history" | "annual" | "atlas" | "friends" | "journey" | "closet" | "settings";
 
 function NavIcon({ tab }: { tab: Tab }) {
   const common = {
@@ -80,7 +87,8 @@ function NavIcon({ tab }: { tab: Tab }) {
           <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
         </svg>
       );
-    case "share":
+    case "closet":
+    case "journey":
       return (
         <svg {...common}>
           <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
@@ -99,15 +107,32 @@ function NavIcon({ tab }: { tab: Tab }) {
 }
 
 export function App() {
+  const [studio,setStudio] = useState<{template:string;selected?:string[]}|null>(null);
+  const [dayDetail,setDayDetail] = useState<string|null>(null);
   const [insight,setInsight] = useState<{entry:InsightTab;initialDays:number}|null>(null);
-  const [tab, setTab] = useState<Tab>("today");
+  const [tab, selectTab] = useState<Tab>("today");
+  function setTab(next:Tab) {
+    setDayDetail(null);
+    setInsight(null);
+    selectTab(next);
+  }
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const portrait = useCompanionPortrait(snapshot?.historyRevision);
   const [friends, setFriends] = useState<FriendsStateSnapshot | null>(null);
   const [catalog, setCatalog] = useState<ShortcutDef[]>([]);
   const [pendingInvite, setPendingInvite] = useState<GroupInvitation | null>(null);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const prevSedentaryRef = useRef(false);
+  const [floatingEnabled, setFloatingEnabled] = useState(false);
+  const [medalActionRev, setMedalActionRev] = useState(0);
+  const progressRef = useRef<{
+    rev: number | undefined;
+    level: number;
+    count: number;
+    actionsKey: string;
+    checkedAt: number;
+  } | null>(null);
 
   useEffect(() => {
     const active = Boolean(snapshot?.sedentaryBannerActive);
@@ -204,13 +229,93 @@ export function App() {
     document.documentElement.setAttribute("data-appearance", appearanceId);
   }, [themeId, appearanceId]);
 
+  useEffect(() => {
+    let active = true;
+    const open = () => setTab("closet");
+    window.addEventListener("kmr-closet", open);
+    let unlisten: (() => void) | undefined;
+    if ("__TAURI_INTERNALS__" in window) {
+      void getCurrentWebviewWindow()
+        .listen("floating-open-closet", open)
+        .then((fn) => {
+          if (active) unlisten = fn;
+          else fn();
+        });
+    }
+    return () => {
+      active = false;
+      window.removeEventListener("kmr-closet", open);
+      unlisten?.();
+    };
+  }, []);
+  useEffect(() => {
+    if (snapshot && friends) {
+      checkShare(snapshot, friends);
+      confirmedResults(friends, snapshot.today);
+    }
+  }, [snapshot, friends]);
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void invoke<{ enabled?: boolean }>("floating_options", { action: "get" })
+      .then((opts) => {
+        if (active) setFloatingEnabled(Boolean(opts?.enabled));
+      })
+      .catch(() => {});
+    void getCurrentWebviewWindow()
+      .listen<{ enabled?: boolean }>("floating-settings", (e) => {
+        if (active) setFloatingEnabled(Boolean(e.payload?.enabled));
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      });
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key.includes("medal")) {
+        setMedalActionRev((v) => v + 1);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      active = false;
+      unlisten?.();
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  useEffect(() => {
+    if (!floatingEnabled) {
+      progressRef.current = null;
+      return;
+    }
+    if (!snapshot || snapshot.storageWarning || !("__TAURI_INTERNALS__" in window)) return;
+    const actions = actionDates();
+    const actionsKey = JSON.stringify(actions);
+    const prev = progressRef.current;
+    const now = Date.now();
+    const reset = !prev || prev.rev !== snapshot.historyRevision;
+    const actionsChanged = !prev || actionsKey !== prev.actionsKey;
+    const due = snapshot.status === "active" && prev !== null && now - prev.checkedAt >= 60_000;
+    if (!reset && !actionsChanged && !due) return;
+
+    const { level, earned } = journey(snapshot.localDays, snapshot.today, actions);
+    const count = Object.keys(earned).length;
+    progressRef.current = {
+      rev: snapshot.historyRevision,
+      level,
+      count,
+      actionsKey,
+      checkedAt: now,
+    };
+    if (!prev || reset) return;
+    if (level > prev.level || count > prev.count) {
+      void invoke("floating_options", { action: "celebrate" }).catch(() => {});
+    }
+  }, [floatingEnabled, snapshot, friends, medalActionRev]);
   if (!snapshot || !friends) {
     return <div style={{ padding: 32, color: "var(--text-muted)" }}>正在加载键鼠趣味榜…</div>;
   }
 
-  const activeGroup = friends.workspace.groups.find(
-    (g) => g.membership.id === (friends.activeGroupId ?? friends.workspace.groups[0]?.membership.id)
-  );
 
   const activeTheme = getThemeMeta(themeId);
   const lang = resolveLang(snapshot.settings.language);
@@ -260,7 +365,8 @@ export function App() {
     annual: t("周期报告", "Reports", lang),
     atlas: t("图鉴成就", "Atlas", lang),
     friends: t("好友榜", "Friends", lang),
-    share: t("生成分享卡", "Share Card", lang),
+    closet: t("桌面伙伴", "Companions", lang),
+    journey: t("成长与收藏", "Growth & medals", lang),
     settings: t("设置", "Settings", lang),
   };
 
@@ -298,12 +404,17 @@ export function App() {
             <NavIcon tab="friends" />
             {tabTitles.friends}
           </button>
-          <button
-            className={`nav-btn ${tab === "share" ? "active" : ""}`}
-            onClick={() => setTab("share")}
-          >
-            <NavIcon tab="share" />
-            {t("分享卡", "Share Card", lang)}
+          <button className={"nav-btn"+(tab==="journey"?" active":"")} onClick={()=>setTab("journey")}>
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="9" r="7"/><path d="M8 15 6 22l6-3 6 3-2-7"/></svg>
+            {tabTitles.journey}
+          </button>
+          <button className={"nav-btn"+(tab==="closet"?" active":"")} onClick={()=>setTab("closet")}>
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="15" rx="6"/><path d="M8 10v2m8-2v2m-6 3q2 2 4 0M12 5V2"/></svg>
+            {t("桌面伙伴","Companions",lang)}
+            {portrait && <img src={portrait} width={26} height={26} alt="" style={{marginLeft:"auto", marginBlock:-5}} />}
+          </button>
+          <button className="nav-btn" onClick={()=>setStudio({template:"classic"})}>
+            <NavIcon tab="journey" />{t("分享中心", "Share Center",lang)}
           </button>
         </div>
 
@@ -379,7 +490,10 @@ export function App() {
           <span style={{ color: "var(--text-muted)", fontSize: 13 }}>{formatDayLabel(snapshot.today)}</span>
 
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-            {entries[tab]?.map(entry=><button className="btn" key={entry} onClick={()=>setInsight({entry,initialDays:30})}>{labels[entry]}</button>)}
+            {!insight && entries[tab]?.map(entry=><button className="btn" key={entry} onClick={()=>setInsight({entry,initialDays:30})}>{labels[entry]}</button>)}
+            {tab === "journey" && !dayDetail &&
+              <button className="btn" disabled={!!snapshot.storageWarning} onClick={()=>setStudio({template:"growth"})}>{t("成长名片","Growth card",lang)}</button>}
+            {tab === "closet" && portrait && <CompanionDisplayControl en={lang==="en"} />}
             <span className={`pill ${snapshot.status}`}>
               <span className="dot" />
               {statusText}
@@ -454,14 +568,17 @@ export function App() {
               )}
             </div>
 
-            <button className="btn btn-primary" onClick={() => setTab("share")}>
+            <button className="btn btn-primary" onClick={() => setStudio({template:"classic"})}>
               {t("生成分享卡", "Share Card", lang)}
             </button>
           </div>
         </header>
 
         <div className="content-scroll">
-          {tab === "today" && <FirstWeekNotice snapshot={snapshot} lang={lang} onFirstWeek={()=>setInsight({entry:"profile",initialDays:7})}/>}
+          {insight&&<InsightView {...insight} snapshot={snapshot} lang={lang} catalog={catalog} close={()=>setInsight(null)}/>}
+          {!insight && <>
+          {tab === "closet" && <ShareCard key={snapshot.historyRevision} snapshot={snapshot} template="closet" catalog={catalog} close={()=>setTab("today")}/>}
+          {tab === "today" && <FirstWeekNotice snapshot={snapshot} lang={lang} start={async()=>setSnapshot(await api.setCollectActivity(true))} onFirstWeek={()=>setInsight({entry:"profile",initialDays:7})}/>}
           {tab === "today" && (
             <TodayView
               snapshot={snapshot}
@@ -485,16 +602,28 @@ export function App() {
               lang={lang}
               onClearPendingInvite={() => setPendingInvite(null)}
               onFriendsChange={setFriends}
-              onOpenShare={() => setTab("share")}
+              onOpenShare={() => setStudio({template:"classic"})}
             />
           )}
-          {tab === "share" && (
-            <ShareCard
-              snapshot={snapshot}
-              catalog={catalog}
-              nickname={activeGroup?.membership.nickname ?? null}
-            />
-          )}
+          {tab === "journey" && <div hidden={!!dayDetail && !!snapshot.localDays[dayDetail]}>
+            <Journey days={snapshot.localDays} today={snapshot.today} reliable={!snapshot.storageWarning} en={lang==="en"}
+              onDay={setDayDetail} onShare={selected=>setStudio({template:"collection",selected})}/>
+          </div>}
+          {dayDetail && snapshot.localDays[dayDetail] && <section className="card" onKeyDown={e=>{
+            if(e.key==="Escape" || (e.altKey && e.key==="ArrowLeft") || e.key==="BrowserBack") {
+              e.preventDefault();
+              e.stopPropagation();
+              setDayDetail(null);
+            }
+          }}>
+            <div>
+              <button autoFocus className="btn" onClick={()=>setDayDetail(null)}>‹ {t("返回","Back",lang)}</button>
+              <h2>{dayDetail}</h2>
+              <p>{t("本机按键","Local keys",lang)} · {snapshot.localDays[dayDetail].presses.toLocaleString()}</p>
+              <p>{t("光标移动","Pointer",lang)} · {cursorMeters(snapshot.localDays[dayDetail],snapshot.estimatedMetersPerPoint).toFixed(1)} m</p>
+              {Object.entries(snapshot.localDays[dayDetail].keys).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([key,n])=><p key={key}>{key} × {n}</p>)}
+            </div>
+          </section>}
           {tab === "settings" && (
             <SettingsView
               onFirstWeek={()=>setInsight({entry:"profile",initialDays:7})}
@@ -504,9 +633,10 @@ export function App() {
               onFriendsChange={setFriends}
             />
           )}
+          </>}
+          {studio && <ShareCard {...studio} snapshot={snapshot} catalog={catalog} friends={friends} close={()=>setStudio(null)}/>}
         </div>
       </main>
-      {insight&&<InsightView {...insight} snapshot={snapshot} lang={lang} catalog={catalog} close={()=>setInsight(null)}/>}
     </div>
   );
 }
