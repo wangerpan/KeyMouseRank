@@ -2,7 +2,29 @@
 
 # Changelog
 
-This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.5.0` targeting leaderboard server protocol `v1.5`.
+This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.5.1` targeting leaderboard server protocol `v1.5`.
+
+---
+
+## [v1.5.1]
+
+### Desktop Companion Interactions
+
+- **Role-Based Responses for All 102 Keycap Buddies**. During active tracking, characters respond to head pats and body taps by role, open the wardrobe on double-click, trigger Easter eggs on triple-click, and support adjustable dialogue frequency.
+- **Charged Jumps & Edge Hiding**. Holding and releasing bounces the buddy 1.5 to 3 times its height based on hold duration within available screen space and Reduce Motion limits. Dragging snaps to screen edges, pushing into an edge hides the buddy, and pulling back triggers a reunion. Auto-hide on edge snap defaults to off.
+- **Visible Silhouette & Buddy-Only Hover**. Edge snapping follows the visible silhouette and accessories, transparent areas pass clicks through, and buddy-only mode hides stat numbers on hover.
+
+### Fixes
+
+- **Windows Friends Leaderboard Scrolling**. Fixed duplicate Pair Guess card stacking while scrolling the Friends leaderboard on Windows.
+
+### Compatibility & Downloads
+
+- **Protocol & Data Compatibility**. v1.5.1 (2026-12-18) targets macOS 13+ and Windows x64, keeping leaderboard protocol 1.5 and the existing local data format with no server changes or new shared fields.
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank-1.5.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank-1.5.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank_1.5.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/SHA256SUMS.txt)
+
+[Previous release v1.5.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0) · [Compare changes](https://github.com/wangerpan/KeyMouseRank/compare/v1.5.0...v1.5.1)
 
 ---
 

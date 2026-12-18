@@ -24,10 +24,11 @@ You can verify these guarantees directly in the source files below:
 
 | Version | Security Support |
 | --- | --- |
-| `v1.4.x` (Current) | Supported |
-| `v1.3.x` | Upgrade to `v1.4.1` recommended |
+| `v1.5.x` (Current) | Supported |
+| `v1.4.x` | Supported |
+| `v1.3.x` | Upgrade to `v1.5.1` recommended |
 | `v1.2.x` | Supported |
-| `v1.1.0` | Upgrade to `v1.4.1` recommended |
+| `v1.1.0` | Upgrade to `v1.5.1` recommended |
 | `v1.0.0` and older | Unsupported |
 
 ---
