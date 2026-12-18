@@ -7,7 +7,8 @@ use std::{
 };
 use tauri::{
     menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
-    AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +50,8 @@ pub struct Options {
     mode: Option<FloatingMode>,
     snap_edge: bool,
     reduced_motion: bool,
+    talk: u8,
+    auto_hide: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -63,6 +66,128 @@ impl Default for Options {
             mode: None,
             snap_edge: false,
             reduced_motion: false,
+            talk: 0,
+            auto_hide: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MonitorRect {
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    wa_x: i32,
+    wa_y: i32,
+    wa_w: u32,
+    wa_h: u32,
+    scale: f64,
+}
+
+impl MonitorRect {
+    fn from_monitor(m: &Monitor) -> Self {
+        let pos = m.position();
+        let size = m.size();
+        let wa = m.work_area();
+        Self {
+            x: pos.x,
+            y: pos.y,
+            w: size.width,
+            h: size.height,
+            wa_x: wa.position.x,
+            wa_y: wa.position.y,
+            wa_w: wa.size.width,
+            wa_h: wa.size.height,
+            scale: m.scale_factor().max(0.5),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SurfaceBox {
+    w: f64,
+    h: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SurfacePlacement {
+    x: f64,
+    y: f64,
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+    shared: bool,
+    win_px: i32,
+    win_py: i32,
+    win_pw: u32,
+    win_ph: u32,
+    scale: f64,
+    norm_x: f64,
+    norm_y: f64,
+    monitor: MonitorRect,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SurfaceDrag {
+    grab_dx: f64,
+    grab_dy: f64,
+    moved: bool,
+    push: f64,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct SurfaceResponse {
+    x: f64,
+    y: f64,
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+    shared: bool,
+    px: f64,
+    py: f64,
+    push: f64,
+    double_ms: u32,
+}
+
+impl SurfaceResponse {
+    fn from_parts(
+        placement: Option<SurfacePlacement>,
+        px: f64,
+        py: f64,
+        push: f64,
+        double_ms: u32,
+    ) -> Self {
+        match placement {
+            Some(p) => Self {
+                x: p.x,
+                y: p.y,
+                left: p.left,
+                right: p.right,
+                top: p.top,
+                bottom: p.bottom,
+                shared: p.shared,
+                px,
+                py,
+                push,
+                double_ms,
+            },
+            None => Self {
+                x: 0.0,
+                y: 0.0,
+                left: false,
+                right: false,
+                top: false,
+                bottom: false,
+                shared: false,
+                px,
+                py,
+                push,
+                double_ms,
+            },
         }
     }
 }
@@ -79,6 +204,11 @@ pub struct Floating {
     last_move_pos: Option<(i32, i32)>,
     last_move_at: Option<Instant>,
     last_drag_emit_at: Option<Instant>,
+    surface_box: Option<SurfaceBox>,
+    surface_placement: Option<SurfacePlacement>,
+    surface_hit: bool,
+    surface_drag: Option<SurfaceDrag>,
+    last_ignore_cursor: Option<bool>,
 }
 impl Floating {
     pub fn load(dir: &std::path::Path) -> Self {
@@ -88,6 +218,7 @@ impl Floating {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         options.size = options.size.min(2);
+        options.talk = options.talk.min(2);
         options.opacity = if options.opacity.is_finite() {
             options.opacity.clamp(0.5, 1.0)
         } else {
@@ -115,6 +246,11 @@ impl Floating {
             last_move_pos: None,
             last_move_at: None,
             last_drag_emit_at: None,
+            surface_box: None,
+            surface_placement: None,
+            surface_hit: false,
+            surface_drag: None,
+            last_ignore_cursor: None,
         }
     }
 
@@ -167,6 +303,9 @@ fn apply_option(app: &AppHandle, action: &str, value: Option<f64>) -> Result<Opt
         "hide" => {
             opts.enabled = false;
             opts.click_through = false;
+            floating.surface_drag = None;
+            floating.surface_hit = false;
+            floating.last_ignore_cursor = None;
         }
         "pin" => opts.pinned = n == 1.0,
         "size" => {
@@ -206,16 +345,38 @@ fn apply_option(app: &AppHandle, action: &str, value: Option<f64>) -> Result<Opt
         }
         "snap" => opts.snap_edge = n == 1.0,
         "reduced" => opts.reduced_motion = n == 1.0,
+        "talk" => {
+            if !n.is_finite() || n.fract() != 0.0 || n < 0.0 || n > 2.0 {
+                return Err("Invalid talk".into());
+            }
+            opts.talk = (n as u8).min(2);
+        }
+        "auto_hide" => {
+            if let Some(v) = value {
+                if !v.is_finite() || (v != 0.0 && v != 1.0) {
+                    return Err("Invalid flag".into());
+                }
+            }
+            opts.auto_hide = n == 1.0;
+        }
         "reset" => {
             opts.click_through = false;
             opts.x = 0.8;
             opts.y = 0.1;
             floating.reposition = true;
             floating.reset_primary = true;
+            floating.surface_drag = None;
+            floating.dragging = false;
+            floating.moved = false;
+            floating.last_ignore_cursor = None;
         }
         _ => return Err("Unknown preference".into()),
     }
     floating.options = opts;
+    let has_surface = floating.surface_box.is_some();
+    let surface_hit = floating.surface_hit;
+    let drag_active = floating.surface_drag.is_some();
+    let last_ignore = floating.last_ignore_cursor;
     let result = floating.save();
     drop(floating);
     if let Some(win) = app.get_webview_window("floating") {
@@ -223,8 +384,21 @@ fn apply_option(app: &AppHandle, action: &str, value: Option<f64>) -> Result<Opt
             let _ = win.emit_to("floating", "floating-hidden", true);
             let _ = win.hide();
         }
-        win.set_ignore_cursor_events(opts.click_through)
-            .map_err(|_| "Click through unavailable")?;
+        let ignore = if has_surface {
+            !opts.enabled || opts.click_through || (!surface_hit && !drag_active)
+        } else {
+            opts.click_through
+        };
+        if action == "pass" || last_ignore != Some(ignore) {
+            win.set_ignore_cursor_events(ignore)
+                .map_err(|_| "Click through unavailable")?;
+            if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
+                f.last_ignore_cursor = Some(ignore);
+            }
+        }
+        if action == "reset" {
+            let _ = app.emit_to("floating", "floating-reset", ());
+        }
     }
     let _ = app.emit_to("main", "floating-settings", opts);
     if opts.enabled {
@@ -249,14 +423,15 @@ pub fn floating_control(
     window: WebviewWindow,
     action: String,
     value: Option<f64>,
-) -> Result<(), String> {
+    surface: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
     if window.label() != "floating" {
         return Err("This window is read only".into());
     }
     match action.as_str() {
         "ready" => {
             spawn_tick(&app);
-            Ok(())
+            Ok(serde_json::Value::Null)
         }
         "menu" => {
             let has_companion = value == Some(1.0);
@@ -264,18 +439,19 @@ pub fn floating_control(
             let _ = app.run_on_main_thread(move || {
                 let _ = show_context_menu(&handle, has_companion);
             });
-            Ok(())
+            Ok(serde_json::Value::Null)
         }
-        "pin" | "pass" | "snap" | "reduced" => {
+        "surface" => handle_surface(&app, &window, surface),
+        "pin" | "pass" | "snap" | "reduced" | "auto_hide" => {
             if let Some(v) = value {
                 if !v.is_finite() || (v != 0.0 && v != 1.0) {
                     return Err("Invalid flag".into());
                 }
             }
-            apply_option(&app, action.as_str(), value).map(|_| ())
+            apply_option(&app, action.as_str(), value).map(|_| serde_json::Value::Null)
         }
-        "mode" | "sync_mode" | "size" | "opacity" | "reset" | "hide" => {
-            apply_option(&app, action.as_str(), value).map(|_| ())
+        "mode" | "sync_mode" | "size" | "opacity" | "talk" | "reset" | "hide" => {
+            apply_option(&app, action.as_str(), value).map(|_| serde_json::Value::Null)
         }
         _ => Err("Unknown preference".into()),
     }
@@ -424,6 +600,33 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
     let op_items: &[&dyn IsMenuItem<tauri::Wry>] = &[&op_100, &op_92, &op_80, &op_65, &op_50];
     let op_sub = Submenu::with_items(app, t("透明度", "Opacity"), true, op_items)?;
 
+    let talk_all = CheckMenuItem::with_id(
+        app,
+        "fctx-talk-0",
+        t("每次互动", "Every time"),
+        true,
+        opts.talk == 0,
+        None::<&str>,
+    )?;
+    let talk_some = CheckMenuItem::with_id(
+        app,
+        "fctx-talk-1",
+        t("偶尔", "Occasionally"),
+        true,
+        opts.talk == 1,
+        None::<&str>,
+    )?;
+    let talk_off = CheckMenuItem::with_id(
+        app,
+        "fctx-talk-2",
+        t("关闭", "Off"),
+        true,
+        opts.talk == 2,
+        None::<&str>,
+    )?;
+    let talk_items: &[&dyn IsMenuItem<tauri::Wry>] = &[&talk_all, &talk_some, &talk_off];
+    let talk_sub = Submenu::with_items(app, t("气泡对白", "Speech bubbles"), true, talk_items)?;
+
     let sep1 = PredefinedMenuItem::separator(app)?;
     let pin = CheckMenuItem::with_id(
         app,
@@ -439,6 +642,14 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
         t("靠近边缘吸附", "Snap near screen edge"),
         true,
         opts.snap_edge,
+        None::<&str>,
+    )?;
+    let auto_hide = CheckMenuItem::with_id(
+        app,
+        "fctx-autohide",
+        t("贴边自动躲藏", "Auto-hide at edge"),
+        true,
+        opts.auto_hide,
         None::<&str>,
     )?;
     let reduced = CheckMenuItem::with_id(
@@ -482,8 +693,8 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
     )?;
 
     let root_items: &[&dyn IsMenuItem<tauri::Wry>] = &[
-        &mode_sub, &size_sub, &op_sub, &sep1, &pin, &snap, &reduced, &pass, &sep2, &closet, &reset,
-        &hide,
+        &mode_sub, &size_sub, &op_sub, &talk_sub, &sep1, &pin, &snap, &auto_hide, &reduced, &pass,
+        &sep2, &closet, &reset, &hide,
     ];
     let menu = Menu::with_items(app, root_items)?;
     win.popup_menu(&menu)
@@ -538,6 +749,22 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
         "fctx-snap" => {
             let _ = apply_option(app, "snap", Some(if current.snap_edge { 0.0 } else { 1.0 }));
         }
+        "fctx-autohide" => {
+            let _ = apply_option(
+                app,
+                "auto_hide",
+                Some(if current.auto_hide { 0.0 } else { 1.0 }),
+            );
+        }
+        "fctx-talk-0" => {
+            let _ = apply_option(app, "talk", Some(0.0));
+        }
+        "fctx-talk-1" => {
+            let _ = apply_option(app, "talk", Some(1.0));
+        }
+        "fctx-talk-2" => {
+            let _ = apply_option(app, "talk", Some(2.0));
+        }
         "fctx-reduced" => {
             let _ = apply_option(
                 app,
@@ -560,6 +787,721 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
             let _ = apply_option(app, "hide", None);
         }
         _ => {}
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn cursor_screen_pos() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut pt) } != 0 {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn cursor_screen_pos() -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn double_click_ms() -> u32 {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    let ms = unsafe { GetDoubleClickTime() };
+    if ms == 0 {
+        500
+    } else {
+        ms.clamp(150, 1200)
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn double_click_ms() -> u32 {
+    500
+}
+
+const POINTER_OUTSIDE: (f64, f64) = (-1000.0, -1000.0);
+const POINTER_PROXIMITY_LOGICAL: f64 = 96.0;
+const SURFACE_SNAP_LOGICAL: f64 = 14.0;
+const SURFACE_EDGE_EPS: f64 = 1.0;
+
+fn pick_monitor_for_point(monitors: &[MonitorRect], px: i32, py: i32) -> Option<MonitorRect> {
+    if monitors.is_empty() {
+        return None;
+    }
+    if let Some(&m) = monitors.iter().find(|m| {
+        px >= m.x
+            && px < m.x.saturating_add(m.w as i32)
+            && py >= m.y
+            && py < m.y.saturating_add(m.h as i32)
+    }) {
+        return Some(m);
+    }
+    monitors
+        .iter()
+        .copied()
+        .min_by_key(|m| {
+            let x0 = m.x as i64;
+            let y0 = m.y as i64;
+            let x1 = x0 + (m.w as i64).saturating_sub(1);
+            let y1 = y0 + (m.h as i64).saturating_sub(1);
+            let dx = if (px as i64) < x0 {
+                x0 - px as i64
+            } else if (px as i64) > x1 {
+                px as i64 - x1
+            } else {
+                0
+            };
+            let dy = if (py as i64) < y0 {
+                y0 - py as i64
+            } else if (py as i64) > y1 {
+                py as i64 - y1
+            } else {
+                0
+            };
+            dx * dx + dy * dy
+        })
+}
+
+fn shared_edges(
+    mon: MonitorRect,
+    monitors: &[MonitorRect],
+    vis_px0: i32,
+    vis_py0: i32,
+    vis_px1: i32,
+    vis_py1: i32,
+) -> (bool, bool, bool, bool) {
+    let mx0 = mon.x;
+    let my0 = mon.y;
+    let mx1 = mon.x.saturating_add(mon.w as i32);
+    let my1 = mon.y.saturating_add(mon.h as i32);
+    let mut left = false;
+    let mut right = false;
+    let mut top = false;
+    let mut bottom = false;
+    for &other in monitors {
+        if other.x == mon.x && other.y == mon.y && other.w == mon.w && other.h == mon.h {
+            continue;
+        }
+        let ox0 = other.x;
+        let oy0 = other.y;
+        let ox1 = other.x.saturating_add(other.w as i32);
+        let oy1 = other.y.saturating_add(other.h as i32);
+        if (ox1 - mx0).abs() <= 4 && oy0 < vis_py1 && oy1 > vis_py0 {
+            left = true;
+        }
+        if (ox0 - mx1).abs() <= 4 && oy0 < vis_py1 && oy1 > vis_py0 {
+            right = true;
+        }
+        if (oy1 - my0).abs() <= 4 && ox0 < vis_px1 && ox1 > vis_px0 {
+            top = true;
+        }
+        if (oy0 - my1).abs() <= 4 && ox0 < vis_px1 && ox1 > vis_px0 {
+            bottom = true;
+        }
+    }
+    (left, right, top, bottom)
+}
+
+fn surface_host_logical_size(opts: Options, sb: SurfaceBox, wa_lw: f64, wa_lh: f64) -> (f64, f64) {
+    let ui_scale: f64 = [0.86, 1.0, 1.2][opts.size.min(2) as usize];
+    let (target_w, target_h) = match opts.mode.unwrap_or(FloatingMode::Counts) {
+        FloatingMode::Counts => (
+            (sb.w + 36.0 * ui_scale).max(240.0 * ui_scale),
+            (sb.h + 36.0 * ui_scale).max(96.0 * ui_scale),
+        ),
+        FloatingMode::Buddy | FloatingMode::Both => (
+            (420.0 * ui_scale).max(sb.w + 80.0 * ui_scale),
+            (760.0 * ui_scale).max(sb.h + 120.0 * ui_scale),
+        ),
+    };
+    (
+        target_w.min(wa_lw).max(sb.w.min(wa_lw)),
+        target_h.min(wa_lh).max(sb.h.min(wa_lh)),
+    )
+}
+
+fn compute_surface_placement_at(
+    opts: Options,
+    sb: SurfaceBox,
+    mon: MonitorRect,
+    monitors: &[MonitorRect],
+    vis_lx: f64,
+    vis_ly: f64,
+) -> (SurfacePlacement, (bool, bool, bool, bool)) {
+    let scale = mon.scale.max(0.5);
+    let wa_lw = mon.wa_w as f64 / scale;
+    let wa_lh = mon.wa_h as f64 / scale;
+    let vis_w = sb.w.min(wa_lw).max(1.0);
+    let vis_h = sb.h.min(wa_lh).max(1.0);
+    let max_vx = (wa_lw - vis_w).max(0.0);
+    let max_vy = (wa_lh - vis_h).max(0.0);
+    let vis_lx = vis_lx.clamp(0.0, max_vx);
+    let vis_ly = vis_ly.clamp(0.0, max_vy);
+
+    let (target_win_lw, target_win_lh) =
+        surface_host_logical_size(opts, SurfaceBox { w: vis_w, h: vis_h }, wa_lw, wa_lh);
+    let win_pw = ((target_win_lw * scale).round() as u32)
+        .min(mon.wa_w)
+        .max(1);
+    let win_ph = ((target_win_lh * scale).round() as u32)
+        .min(mon.wa_h)
+        .max(1);
+    let actual_win_lw = win_pw as f64 / scale;
+    let actual_win_lh = win_ph as f64 / scale;
+
+    let desired_win_lx = vis_lx + vis_w * 0.5 - actual_win_lw * 0.5;
+    let win_lx = desired_win_lx.clamp(0.0, (wa_lw - actual_win_lw).max(0.0));
+
+    let desired_win_ly = match opts.mode.unwrap_or(FloatingMode::Counts) {
+        FloatingMode::Counts => vis_ly + vis_h * 0.5 - actual_win_lh * 0.5,
+        FloatingMode::Buddy | FloatingMode::Both => {
+            let ui_scale: f64 = [0.86, 1.0, 1.2][opts.size.min(2) as usize];
+            let desired_headroom = (vis_h * 4.5).min((actual_win_lh - vis_h).max(0.0));
+            let bottom_pad = (actual_win_lh - vis_h - desired_headroom)
+                .max(0.0)
+                .min(80.0 * ui_scale);
+            vis_ly + vis_h + bottom_pad - actual_win_lh
+        }
+    };
+    let win_ly = desired_win_ly.clamp(0.0, (wa_lh - actual_win_lh).max(0.0));
+
+    let max_win_px = mon
+        .wa_x
+        .saturating_add(mon.wa_w.saturating_sub(win_pw) as i32);
+    let max_win_py = mon
+        .wa_y
+        .saturating_add(mon.wa_h.saturating_sub(win_ph) as i32);
+    let win_px = mon
+        .wa_x
+        .saturating_add((win_lx * scale).round() as i32)
+        .clamp(mon.wa_x, max_win_px);
+    let win_py = mon
+        .wa_y
+        .saturating_add((win_ly * scale).round() as i32)
+        .clamp(mon.wa_y, max_win_py);
+
+    let actual_win_lx = (win_px - mon.wa_x) as f64 / scale;
+    let actual_win_ly = (win_py - mon.wa_y) as f64 / scale;
+    let place_x = ((vis_lx - actual_win_lx).clamp(0.0, (actual_win_lw - vis_w).max(0.0)) * 100.0)
+        .round()
+        / 100.0;
+    let place_y = ((vis_ly - actual_win_ly).clamp(0.0, (actual_win_lh - vis_h).max(0.0)) * 100.0)
+        .round()
+        / 100.0;
+
+    let left = max_vx > 0.5 && vis_lx <= SURFACE_EDGE_EPS;
+    let right = max_vx > 0.5 && (max_vx - vis_lx) <= SURFACE_EDGE_EPS;
+    let top = max_vy > 0.5 && vis_ly <= SURFACE_EDGE_EPS;
+    let bottom = max_vy > 0.5 && (max_vy - vis_ly) <= SURFACE_EDGE_EPS;
+
+    let vis_px0 = mon.wa_x.saturating_add((vis_lx * scale).round() as i32);
+    let vis_py0 = mon.wa_y.saturating_add((vis_ly * scale).round() as i32);
+    let vis_px1 = vis_px0.saturating_add((vis_w * scale).round().max(1.0) as i32);
+    let vis_py1 = vis_py0.saturating_add((vis_h * scale).round().max(1.0) as i32);
+    let (s_left, s_right, s_top, s_bottom) =
+        shared_edges(mon, monitors, vis_px0, vis_py0, vis_px1, vis_py1);
+    let shared = (left && s_left) || (right && s_right) || (top && s_top) || (bottom && s_bottom);
+
+    let norm_x = if max_vx > 0.0 {
+        (vis_lx / max_vx).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let norm_y = if max_vy > 0.0 {
+        (vis_ly / max_vy).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    (
+        SurfacePlacement {
+            x: place_x,
+            y: place_y,
+            left,
+            right,
+            top,
+            bottom,
+            shared,
+            win_px,
+            win_py,
+            win_pw,
+            win_ph,
+            scale,
+            norm_x,
+            norm_y,
+            monitor: mon,
+        },
+        (s_left, s_right, s_top, s_bottom),
+    )
+}
+
+fn compute_surface_placement_from_norm(
+    opts: Options,
+    sb: SurfaceBox,
+    mon: MonitorRect,
+    monitors: &[MonitorRect],
+) -> SurfacePlacement {
+    let scale = mon.scale.max(0.5);
+    let wa_lw = mon.wa_w as f64 / scale;
+    let wa_lh = mon.wa_h as f64 / scale;
+    let vis_w = sb.w.min(wa_lw).max(1.0);
+    let vis_h = sb.h.min(wa_lh).max(1.0);
+    let max_vx = (wa_lw - vis_w).max(0.0);
+    let max_vy = (wa_lh - vis_h).max(0.0);
+    let vis_lx = max_vx * opts.x.clamp(0.0, 1.0);
+    let vis_ly = max_vy * opts.y.clamp(0.0, 1.0);
+    compute_surface_placement_at(opts, sb, mon, monitors, vis_lx, vis_ly).0
+}
+
+fn compute_surface_drag_move(
+    opts: Options,
+    sb: SurfaceBox,
+    mon: MonitorRect,
+    monitors: &[MonitorRect],
+    grab_dx: f64,
+    grab_dy: f64,
+    cur_px: i32,
+    cur_py: i32,
+) -> (SurfacePlacement, f64) {
+    let scale = mon.scale.max(0.5);
+    let wa_lw = mon.wa_w as f64 / scale;
+    let wa_lh = mon.wa_h as f64 / scale;
+    let vis_w = sb.w.min(wa_lw).max(1.0);
+    let vis_h = sb.h.min(wa_lh).max(1.0);
+    let max_vx = (wa_lw - vis_w).max(0.0);
+    let max_vy = (wa_lh - vis_h).max(0.0);
+
+    let raw_vx = (cur_px - mon.wa_x) as f64 / scale - grab_dx;
+    let raw_vy = (cur_py - mon.wa_y) as f64 / scale - grab_dy;
+    let mut vis_lx = raw_vx.clamp(0.0, max_vx);
+    let mut vis_ly = raw_vy.clamp(0.0, max_vy);
+
+    if opts.snap_edge {
+        if vis_lx <= SURFACE_SNAP_LOGICAL {
+            vis_lx = 0.0;
+        } else if max_vx - vis_lx <= SURFACE_SNAP_LOGICAL {
+            vis_lx = max_vx;
+        }
+        if vis_ly <= SURFACE_SNAP_LOGICAL {
+            vis_ly = 0.0;
+        } else if max_vy - vis_ly <= SURFACE_SNAP_LOGICAL {
+            vis_ly = max_vy;
+        }
+    }
+
+    let (placement, (s_left, s_right, s_top, s_bottom)) =
+        compute_surface_placement_at(opts, sb, mon, monitors, vis_lx, vis_ly);
+
+    let push = if opts.mode == Some(FloatingMode::Buddy) {
+        let over_left = if !s_left && raw_vx < 0.0 {
+            -raw_vx
+        } else {
+            0.0
+        };
+        let over_right = if !s_right && raw_vx > max_vx {
+            raw_vx - max_vx
+        } else {
+            0.0
+        };
+        let over_top = if !s_top && raw_vy < 0.0 {
+            -raw_vy
+        } else {
+            0.0
+        };
+        let over_bottom = if !s_bottom && raw_vy > max_vy {
+            raw_vy - max_vy
+        } else {
+            0.0
+        };
+        let span_left = (grab_dx.clamp(20.0, vis_w) * 0.85).clamp(18.0, 72.0);
+        let span_right = ((vis_w - grab_dx).clamp(20.0, vis_w) * 0.85).clamp(18.0, 72.0);
+        let span_top = (grab_dy.clamp(20.0, vis_h) * 0.85).clamp(18.0, 72.0);
+        let span_bottom = ((vis_h - grab_dy).clamp(20.0, vis_h) * 0.85).clamp(18.0, 72.0);
+        let r = (over_left / span_left)
+            .max(over_right / span_right)
+            .max(over_top / span_top)
+            .max(over_bottom / span_bottom)
+            .clamp(0.0, 1.0);
+        (r * 1000.0).round() / 1000.0
+    } else {
+        0.0
+    };
+
+    (placement, push)
+}
+
+fn pointer_in_window(
+    win: &WebviewWindow,
+    scale: f64,
+    active: bool,
+    override_rect: Option<(i32, i32, u32, u32)>,
+) -> (f64, f64) {
+    if !active {
+        return POINTER_OUTSIDE;
+    }
+    let Some((cx, cy)) = cursor_screen_pos() else {
+        return POINTER_OUTSIDE;
+    };
+    let (wx, wy, ww, wh) = match override_rect {
+        Some(rect) => rect,
+        None => {
+            let Ok(pos) = win.inner_position().or_else(|_| win.outer_position()) else {
+                return POINTER_OUTSIDE;
+            };
+            let Ok(size) = win.inner_size().or_else(|_| win.outer_size()) else {
+                return POINTER_OUTSIDE;
+            };
+            (pos.x, pos.y, size.width, size.height)
+        }
+    };
+    let s = scale.max(0.5);
+    let lx = (cx - wx) as f64 / s;
+    let ly = (cy - wy) as f64 / s;
+    let lw = ww as f64 / s;
+    let lh = wh as f64 / s;
+    if lx >= -POINTER_PROXIMITY_LOGICAL
+        && lx <= lw + POINTER_PROXIMITY_LOGICAL
+        && ly >= -POINTER_PROXIMITY_LOGICAL
+        && ly <= lh + POINTER_PROXIMITY_LOGICAL
+    {
+        ((lx * 100.0).round() / 100.0, (ly * 100.0).round() / 100.0)
+    } else {
+        POINTER_OUTSIDE
+    }
+}
+
+fn collect_monitor_rects(win: &WebviewWindow) -> Vec<MonitorRect> {
+    win.available_monitors()
+        .map(|list| list.iter().map(MonitorRect::from_monitor).collect())
+        .unwrap_or_default()
+}
+
+fn target_monitor_rect(win: &WebviewWindow, reset_primary: bool) -> Option<MonitorRect> {
+    let screen = if reset_primary {
+        win.primary_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| win.current_monitor().ok().flatten())
+    } else {
+        win.current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| win.primary_monitor().ok().flatten())
+    };
+    screen.as_ref().map(MonitorRect::from_monitor)
+}
+
+fn apply_surface_window_geometry(
+    win: &WebviewWindow,
+    placement: &SurfacePlacement,
+) -> tauri::Result<()> {
+    let cur_pos = win.outer_position().ok();
+    let cur_size = win.inner_size().ok();
+    let pos_changed = cur_pos.map_or(true, |p| {
+        (p.x - placement.win_px).abs() > 1 || (p.y - placement.win_py).abs() > 1
+    });
+    let size_changed = cur_size.map_or(true, |s| {
+        s.width.abs_diff(placement.win_pw) > 1 || s.height.abs_diff(placement.win_ph) > 1
+    });
+    if !pos_changed && !size_changed {
+        return Ok(());
+    }
+    if pos_changed {
+        if let Ok(mut f) = win.state::<Mutex<Floating>>().lock() {
+            f.expected_pos = Some((placement.win_px, placement.win_py));
+        }
+        win.set_position(PhysicalPosition::new(placement.win_px, placement.win_py))?;
+    }
+    if size_changed {
+        win.set_size(PhysicalSize::new(placement.win_pw, placement.win_ph))?;
+        if let Ok(after_pos) = win.outer_position() {
+            if (after_pos.x - placement.win_px).abs() > 1
+                || (after_pos.y - placement.win_py).abs() > 1
+            {
+                if let Ok(mut f) = win.state::<Mutex<Floating>>().lock() {
+                    f.expected_pos = Some((placement.win_px, placement.win_py));
+                }
+                win.set_position(PhysicalPosition::new(placement.win_px, placement.win_py))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn sync_ignore_cursor(app: &AppHandle, win: &WebviewWindow, ignore: bool) {
+    let changed = app
+        .state::<Mutex<Floating>>()
+        .lock()
+        .map_or(true, |f| f.last_ignore_cursor != Some(ignore));
+    if changed {
+        if win.set_ignore_cursor_events(ignore).is_ok() {
+            if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
+                f.last_ignore_cursor = Some(ignore);
+            }
+        }
+    }
+}
+
+fn handle_surface(
+    app: &AppHandle,
+    win: &WebviewWindow,
+    surface: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let Some(serde_json::Value::Object(obj)) = surface else {
+        return Err("Invalid surface payload".into());
+    };
+    let op = obj
+        .get("op")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Invalid surface op".to_string())?;
+    let dbl = double_click_ms();
+    match op {
+        "layout" => {
+            let w = obj
+                .get("w")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| "Invalid surface size".to_string())?;
+            let h = obj
+                .get("h")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| "Invalid surface size".to_string())?;
+            if !w.is_finite() || !h.is_finite() || w < 16.0 || w > 2400.0 || h < 16.0 || h > 2400.0
+            {
+                return Err("Invalid surface size".into());
+            }
+            let sb = SurfaceBox { w, h };
+            let (opts, reset_primary, drag, prev_placement) = {
+                let state = app.state::<Mutex<Floating>>();
+                let mut f = state.lock().map_err(|_| "Window unavailable")?;
+                f.surface_box = Some(sb);
+                (
+                    f.options,
+                    f.reset_primary,
+                    f.surface_drag,
+                    f.surface_placement,
+                )
+            };
+            if let Some(d) = drag {
+                let scale = prev_placement
+                    .map(|p| p.scale)
+                    .unwrap_or_else(|| win.scale_factor().unwrap_or(1.0).max(0.5));
+                let (px, py) =
+                    pointer_in_window(win, scale, opts.enabled && !opts.click_through, None);
+                let resp = SurfaceResponse::from_parts(prev_placement, px, py, d.push, dbl);
+                return serde_json::to_value(resp).map_err(|_| "Invalid response".into());
+            }
+            let monitors = collect_monitor_rects(win);
+            let mon = target_monitor_rect(win, reset_primary)
+                .or_else(|| monitors.first().copied())
+                .or_else(|| prev_placement.map(|p| p.monitor));
+            let placement = if let Some(mon) = mon {
+                let p = compute_surface_placement_from_norm(opts, sb, mon, &monitors);
+                let _ = apply_surface_window_geometry(win, &p);
+                if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
+                    f.surface_placement = Some(p);
+                    f.reposition = false;
+                    f.reset_primary = false;
+                    f.moved = false;
+                }
+                Some(p)
+            } else {
+                prev_placement
+            };
+            let (scale, rect) = match placement {
+                Some(p) => (p.scale, Some((p.win_px, p.win_py, p.win_pw, p.win_ph))),
+                None => (win.scale_factor().unwrap_or(1.0).max(0.5), None),
+            };
+            let (px, py) =
+                pointer_in_window(win, scale, opts.enabled && !opts.click_through, rect);
+            let resp = SurfaceResponse::from_parts(placement, px, py, 0.0, dbl);
+            serde_json::to_value(resp).map_err(|_| "Invalid response".into())
+        }
+        "poll" => {
+            let hit = match obj.get("hit") {
+                Some(v) => v.as_bool().ok_or_else(|| "Invalid hit".to_string())?,
+                None => false,
+            };
+            let (opts, placement, drag) = {
+                let state = app.state::<Mutex<Floating>>();
+                let mut f = state.lock().map_err(|_| "Window unavailable")?;
+                f.surface_hit = hit;
+                (f.options, f.surface_placement, f.surface_drag)
+            };
+            let drag_active = drag.is_some();
+            let ignore = !opts.enabled || opts.click_through || (!hit && !drag_active);
+            sync_ignore_cursor(app, win, ignore);
+            let scale = placement
+                .map(|p| p.scale)
+                .unwrap_or_else(|| win.scale_factor().unwrap_or(1.0).max(0.5));
+            let (px, py) =
+                pointer_in_window(win, scale, opts.enabled && !opts.click_through, None);
+            let push = drag.map_or(0.0, |d| d.push);
+            let resp = SurfaceResponse::from_parts(placement, px, py, push, dbl);
+            serde_json::to_value(resp).map_err(|_| "Invalid response".into())
+        }
+        "begin" => {
+            let x = obj
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| "Invalid pointer".to_string())?;
+            let y = obj
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| "Invalid pointer".to_string())?;
+            if !x.is_finite() || !y.is_finite() || x.abs() > 8000.0 || y.abs() > 8000.0 {
+                return Err("Invalid pointer".into());
+            }
+            let (opts, placement) = {
+                let state = app.state::<Mutex<Floating>>();
+                let mut f = state.lock().map_err(|_| "Window unavailable")?;
+                if f.options.enabled && !f.options.click_through {
+                    let (place_x, place_y) = f
+                        .surface_placement
+                        .map_or((0.0, 0.0), |p| (p.x, p.y));
+                    f.surface_drag = Some(SurfaceDrag {
+                        grab_dx: x - place_x,
+                        grab_dy: y - place_y,
+                        moved: false,
+                        push: 0.0,
+                    });
+                    f.surface_hit = true;
+                }
+                (f.options, f.surface_placement)
+            };
+            if opts.enabled && !opts.click_through {
+                sync_ignore_cursor(app, win, false);
+            }
+            let scale = placement
+                .map(|p| p.scale)
+                .unwrap_or_else(|| win.scale_factor().unwrap_or(1.0).max(0.5));
+            let (px, py) =
+                pointer_in_window(win, scale, opts.enabled && !opts.click_through, None);
+            let resp = SurfaceResponse::from_parts(placement, px, py, 0.0, dbl);
+            serde_json::to_value(resp).map_err(|_| "Invalid response".into())
+        }
+        "move" => {
+            let (opts, surface_box, drag, prev_placement) = {
+                let state = app.state::<Mutex<Floating>>();
+                let f = state.lock().map_err(|_| "Window unavailable")?;
+                (f.options, f.surface_box, f.surface_drag, f.surface_placement)
+            };
+            if !opts.enabled || opts.click_through {
+                let resp = SurfaceResponse::from_parts(
+                    prev_placement,
+                    POINTER_OUTSIDE.0,
+                    POINTER_OUTSIDE.1,
+                    0.0,
+                    dbl,
+                );
+                return serde_json::to_value(resp).map_err(|_| "Invalid response".into());
+            }
+            let Some(mut d) = drag else {
+                let scale = prev_placement
+                    .map(|p| p.scale)
+                    .unwrap_or_else(|| win.scale_factor().unwrap_or(1.0).max(0.5));
+                let (px, py) = pointer_in_window(win, scale, true, None);
+                let resp = SurfaceResponse::from_parts(prev_placement, px, py, 0.0, dbl);
+                return serde_json::to_value(resp).map_err(|_| "Invalid response".into());
+            };
+            let sb = surface_box.unwrap_or_else(|| {
+                let (w, h) = window_size(opts);
+                SurfaceBox { w, h }
+            });
+            let Some((cur_px, cur_py)) = cursor_screen_pos() else {
+                let resp = SurfaceResponse::from_parts(
+                    prev_placement,
+                    POINTER_OUTSIDE.0,
+                    POINTER_OUTSIDE.1,
+                    d.push,
+                    dbl,
+                );
+                return serde_json::to_value(resp).map_err(|_| "Invalid response".into());
+            };
+            let monitors = collect_monitor_rects(win);
+            let mon = pick_monitor_for_point(&monitors, cur_px, cur_py)
+                .or_else(|| target_monitor_rect(win, false))
+                .or_else(|| prev_placement.map(|p| p.monitor));
+            let Some(mon) = mon else {
+                let resp = SurfaceResponse::from_parts(
+                    prev_placement,
+                    POINTER_OUTSIDE.0,
+                    POINTER_OUTSIDE.1,
+                    d.push,
+                    dbl,
+                );
+                return serde_json::to_value(resp).map_err(|_| "Invalid response".into());
+            };
+            let (placement, push) =
+                compute_surface_drag_move(opts, sb, mon, &monitors, d.grab_dx, d.grab_dy, cur_px, cur_py);
+            let _ = apply_surface_window_geometry(win, &placement);
+            d.moved = true;
+            d.push = push;
+            if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
+                if f.surface_drag.is_some() {
+                    f.surface_drag = Some(d);
+                }
+                f.surface_placement = Some(placement);
+                f.moved = false;
+                f.reposition = false;
+            }
+            let (px, py) = pointer_in_window(
+                win,
+                placement.scale,
+                true,
+                Some((
+                    placement.win_px,
+                    placement.win_py,
+                    placement.win_pw,
+                    placement.win_ph,
+                )),
+            );
+            let resp = SurfaceResponse::from_parts(Some(placement), px, py, push, dbl);
+            serde_json::to_value(resp).map_err(|_| "Invalid response".into())
+        }
+        "end" => {
+            let (opts, placement, push) = {
+                let state = app.state::<Mutex<Floating>>();
+                let mut f = state.lock().map_err(|_| "Window unavailable")?;
+                let drag = f.surface_drag.take();
+                let push = drag.map_or(0.0, |d| d.push);
+                if drag.is_some_and(|d| d.moved) {
+                    if let Some(p) = f.surface_placement {
+                        f.options.x = p.norm_x.clamp(0.0, 1.0);
+                        f.options.y = p.norm_y.clamp(0.0, 1.0);
+                        f.moved = false;
+                        f.reposition = false;
+                        let _ = f.save();
+                    }
+                }
+                (f.options, f.surface_placement, push)
+            };
+            let scale = placement
+                .map(|p| p.scale)
+                .unwrap_or_else(|| win.scale_factor().unwrap_or(1.0).max(0.5));
+            let (px, py) =
+                pointer_in_window(win, scale, opts.enabled && !opts.click_through, None);
+            let resp = SurfaceResponse::from_parts(placement, px, py, push, dbl);
+            serde_json::to_value(resp).map_err(|_| "Invalid response".into())
+        }
+        "cancel" => {
+            let (opts, placement) = {
+                let state = app.state::<Mutex<Floating>>();
+                let mut f = state.lock().map_err(|_| "Window unavailable")?;
+                f.surface_drag = None;
+                f.dragging = false;
+                (f.options, f.surface_placement)
+            };
+            let scale = placement
+                .map(|p| p.scale)
+                .unwrap_or_else(|| win.scale_factor().unwrap_or(1.0).max(0.5));
+            let (px, py) =
+                pointer_in_window(win, scale, opts.enabled && !opts.click_through, None);
+            let resp = SurfaceResponse::from_parts(placement, px, py, 0.0, dbl);
+            serde_json::to_value(resp).map_err(|_| "Invalid response".into())
+        }
+        _ => Err("Unknown surface op".into()),
     }
 }
 
@@ -698,19 +1640,21 @@ async fn watch_drag_end(app: AppHandle) {
         if !settled {
             continue;
         }
-        let (opts, moved) = {
+        let (opts, moved, legacy_mode) = {
             let state = app.state::<Mutex<Floating>>();
             let Ok(mut f) = state.lock() else { return };
             f.dragging = false;
             f.drag_watcher_active = false;
             f.last_move_pos = None;
             f.last_move_at = None;
-            (f.options, f.moved)
+            (f.options, f.moved, f.surface_box.is_none())
         };
-        if opts.enabled && moved {
+        if opts.enabled && moved && legacy_mode {
             let _ = position(&win, opts, false, false, true);
         }
-        let _ = app.emit_to("floating", "floating-drag-end", ());
+        if legacy_mode {
+            let _ = app.emit_to("floating", "floating-drag-end", ());
+        }
         return;
     }
 }
@@ -729,6 +1673,9 @@ pub fn window_moved(win: &tauri::Window, pos: PhysicalPosition<i32>) {
                 return;
             }
             f.expected_pos = None;
+        }
+        if f.surface_box.is_some() {
+            return;
         }
         f.moved = true;
         let vx = match (f.last_move_pos, f.last_move_at) {
@@ -771,7 +1718,7 @@ pub fn window_moved(win: &tauri::Window, pos: PhysicalPosition<i32>) {
 
 pub fn scale_changed(win: &tauri::Window) {
     let should_tick = if let Ok(mut f) = win.state::<Mutex<Floating>>().lock() {
-        if !f.dragging {
+        if !f.dragging && f.surface_drag.is_none() {
             f.reposition = true;
             f.options.enabled
         } else {
@@ -791,12 +1738,37 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let (opts, reset, reset_primary, moved, dragging) = {
+    let (
+        opts,
+        reset,
+        reset_primary,
+        moved,
+        dragging,
+        surface_box,
+        surface_placement,
+        surface_hit,
+        surface_dragging,
+    ) = {
         let state = app.state::<Mutex<Floating>>();
         let Ok(f) = state.lock() else { return Ok(()) };
-        (f.options, f.reposition, f.reset_primary, f.moved, f.dragging)
+        (
+            f.options,
+            f.reposition,
+            f.reset_primary,
+            f.moved,
+            f.dragging,
+            f.surface_box,
+            f.surface_placement,
+            f.surface_hit,
+            f.surface_drag.is_some(),
+        )
     };
     if !opts.enabled {
+        if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
+            f.surface_drag = None;
+            f.surface_hit = false;
+            f.last_ignore_cursor = None;
+        }
         if let Some(win) = app.get_webview_window("floating") {
             if win.is_visible().unwrap_or(false) {
                 let _ = win.emit_to("floating", "floating-hidden", true);
@@ -837,12 +1809,19 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
               "clickThrough": opts.click_through,
               "snapEdge": opts.snap_edge,
               "reduced": opts.reduced_motion,
+              "talk": opts.talk,
+              "autoHide": opts.auto_hide,
               "hidden": false
             }))
         }
     };
     let existing = app.get_webview_window("floating");
     let Some(summary) = summary else {
+        if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
+            f.surface_drag = None;
+            f.surface_hit = false;
+            f.last_ignore_cursor = None;
+        }
         if let Some(win) = existing {
             let _ = win.emit_to("floating", "floating-hidden", true);
             if win.is_visible()? {
@@ -872,22 +1851,48 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
             builder.build()?
         }
     };
-    if !dragging && !moving(&win) {
-        let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
-        let needs_resize = reset
-            || created
-            || win.inner_size().ok().map_or(false, |s| {
-                let logical = s.to_logical::<f64>(scale);
-                (logical.width - width).abs() > 1.5 || (logical.height - height).abs() > 1.5
-            });
-        if needs_resize {
-            win.set_size(tauri::LogicalSize::new(width, height))?;
-        }
+    if !dragging && !surface_dragging && !moving(&win) {
         if win.is_always_on_top()? != opts.pinned {
             win.set_always_on_top(opts.pinned)?;
         }
-        let _ = win.set_ignore_cursor_events(opts.click_through);
-        position(&win, opts, reset || created, reset_primary, moved)?;
+        if let Some(sb) = surface_box {
+            let ignore = opts.click_through || !surface_hit;
+            sync_ignore_cursor(app, &win, ignore);
+            let cur_mon = target_monitor_rect(&win, reset_primary);
+            let monitor_changed = match (surface_placement, cur_mon) {
+                (Some(p), Some(m)) => p.monitor != m,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if reset || created || monitor_changed {
+                let monitors = collect_monitor_rects(&win);
+                if let Some(mon) = cur_mon.or_else(|| monitors.first().copied()) {
+                    let placement = compute_surface_placement_from_norm(opts, sb, mon, &monitors);
+                    let _ = apply_surface_window_geometry(&win, &placement);
+                    if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
+                        if f.surface_drag.is_none() {
+                            f.surface_placement = Some(placement);
+                            f.reposition = false;
+                            f.reset_primary = false;
+                            f.moved = false;
+                        }
+                    }
+                }
+            }
+        } else {
+            let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+            let needs_resize = reset
+                || created
+                || win.inner_size().ok().map_or(false, |s| {
+                    let logical = s.to_logical::<f64>(scale);
+                    (logical.width - width).abs() > 1.5 || (logical.height - height).abs() > 1.5
+                });
+            if needs_resize {
+                win.set_size(tauri::LogicalSize::new(width, height))?;
+            }
+            sync_ignore_cursor(app, &win, opts.click_through);
+            position(&win, opts, reset || created, reset_primary, moved)?;
+        }
     }
     let still_visible = app
         .state::<Mutex<Floating>>()

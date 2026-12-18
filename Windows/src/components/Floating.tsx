@@ -3,11 +3,11 @@ import { confirmAction } from "./TaskDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { TrackingStatus } from "../types";
 import { normalizeAppearanceId, normalizeThemeId } from "../utils/themes";
 
 export type FloatingMode = "counts" | "buddy" | "both";
+type TalkMode = "all" | "some" | "off";
 
 export interface CompanionGear {
   id: string;
@@ -33,18 +33,131 @@ interface KMRMotionUpdate {
   meterGoal: number;
   reduced: boolean;
   hidden: boolean;
+  scale: number;
+  talk: TalkMode;
+  autoHide: boolean;
 }
 
-type KMRMotionSignal = "greet" | "hover" | "leave" | "drag" | "land" | "celebrate";
+interface KMRMotionBounds {
+  w: number;
+  h: number;
+}
+
+interface KMRMotionPlace {
+  x: number;
+  y: number;
+  left: boolean;
+  right: boolean;
+  top: boolean;
+  bottom: boolean;
+  shared: boolean;
+}
+
+type KMRMotionHit = "pat" | "trick" | "stats" | "";
+
+type KMRMotionSignal =
+  | "press"
+  | "cancel"
+  | "pat"
+  | "trick"
+  | "combo"
+  | "jump"
+  | "drag"
+  | "push"
+  | "hide"
+  | "land"
+  | "reunion"
+  | "reset"
+  | "wear"
+  | "greet"
+  | "celebrate"
+  | "leave";
 
 interface KMRMotionInstance {
   update(data: KMRMotionUpdate): void;
+  measure(): KMRMotionBounds;
+  place(rect: KMRMotionPlace): void;
+  probe(x: number, y: number): KMRMotionHit;
   signal(name: KMRMotionSignal, value?: number): void;
+  tucked(): boolean;
   destroy(): void;
 }
 
 interface KMRMotionApi {
   mount(host: HTMLElement): KMRMotionInstance;
+}
+
+interface SurfaceResponse extends KMRMotionPlace {
+  px: number;
+  py: number;
+  push: number;
+  doubleMs: number;
+}
+
+type SurfaceOp =
+  | { op: "layout"; w: number; h: number }
+  | { op: "poll"; hit: boolean }
+  | { op: "begin"; x: number; y: number }
+  | { op: "move" }
+  | { op: "end" }
+  | { op: "cancel" };
+
+function sizeToScale(size: number | undefined): number {
+  if (size === 0) return 0.86;
+  if (size === 2) return 1.2;
+  return 1;
+}
+
+function normalizeTalkCode(code: number | undefined): number {
+  if (code === 1 || code === 2) return code;
+  return 0;
+}
+
+function codeToTalk(code: number | undefined): TalkMode {
+  if (code === 1) return "some";
+  if (code === 2) return "off";
+  return "all";
+}
+
+function parseSurfaceResponse(raw: unknown): SurfaceResponse | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const num = (v: unknown, fallback: number) =>
+    typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  return {
+    x: num(r.x, 0),
+    y: num(r.y, 0),
+    left: Boolean(r.left),
+    right: Boolean(r.right),
+    top: Boolean(r.top),
+    bottom: Boolean(r.bottom),
+    shared: Boolean(r.shared),
+    px: num(r.px, -1000),
+    py: num(r.py, -1000),
+    push: Math.max(0, Math.min(1, num(r.push, 0))),
+    doubleMs: num(r.doubleMs, 0),
+  };
+}
+
+function fallbackMeasure(mode: FloatingMode, scale: number): KMRMotionBounds {
+  if (mode === "counts") {
+    return { w: Math.round(200 * scale), h: Math.round(52 * scale) };
+  }
+  if (mode === "buddy") {
+    return { w: Math.round(128 * scale), h: Math.round(128 * scale) };
+  }
+  return { w: Math.round(200 * scale), h: Math.round(188 * scale) };
+}
+
+function companionSignature(c: SavedCompanion | null): string {
+  if (!c) return "";
+  const g = c.gear;
+  return JSON.stringify([
+    g ? [g.id, g.hat, g.neck, g.eyes, g.tone, g.finish] : null,
+    c.png ? c.png.length : 0,
+    c.png ? c.png.slice(-24) : "",
+    c.legend,
+  ]);
 }
 
 function getMotionApi(): KMRMotionApi | undefined {
@@ -69,6 +182,8 @@ type Options = {
   mode?: FloatingMode | null;
   snapEdge?: boolean;
   reducedMotion?: boolean;
+  talk?: number;
+  autoHide?: boolean;
 };
 
 type Summary = {
@@ -90,6 +205,8 @@ type Summary = {
   snapEdge?: boolean;
   reduced?: boolean;
   hidden?: boolean;
+  talk?: number;
+  autoHide?: boolean;
 };
 
 interface SavedCompanion {
@@ -293,7 +410,38 @@ export function CompanionDisplayControl({ en }: { en: boolean }) {
   );
 }
 
-const DOUBLE_CLICK_MS = 280;
+const DEFAULT_DOUBLE_CLICK_MS = 280;
+const LONG_PRESS_MS = 450;
+const DRAG_THRESHOLD_PX = 5;
+const POLL_INTERVAL_MS = 33;
+const HIDE_PUSH_THRESHOLD = 0.6;
+
+interface ActivePointer {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  lastScreenX: number;
+  downAt: number;
+  lastMoveAt: number;
+  hit: "pat" | "trick" | "stats";
+  wasTucked: boolean;
+  dragging: boolean;
+  pressed: boolean;
+  lastPush: number;
+}
+
+interface ClickChain {
+  count: number;
+  hit: "pat" | "trick";
+  x: number;
+  y: number;
+  time: number;
+}
+
+interface QueuedSurfaceOp {
+  op: SurfaceOp;
+  onDone?: (res: SurfaceResponse | null) => void;
+}
 
 export function FloatingView() {
   const [data, setData] = useState<Summary>();
@@ -308,21 +456,48 @@ export function FloatingView() {
     () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
   );
   const [dragging, setDragging] = useState(false);
+  const [motionFailed, setMotionFailed] = useState(false);
+  const [fallbackPlace, setFallbackPlace] = useState<KMRMotionPlace>({
+    x: 0,
+    y: 0,
+    left: false,
+    right: false,
+    top: false,
+    bottom: false,
+    shared: false,
+  });
+  const [fallbackBounds, setFallbackBounds] = useState<KMRMotionBounds>({ w: 200, h: 52 });
 
   const hostRef = useRef<HTMLDivElement>(null);
   const motionRef = useRef<KMRMotionInstance | null>(null);
+  const motionFailedRef = useRef(false);
+  const aliveRef = useRef(true);
   const syncedLegacyRef = useRef(false);
   const lastSummaryModeRef = useRef<FloatingMode | undefined>(undefined);
+  const companionSigRef = useRef<string>(companionSignature(companion));
+  const wearReadyRef = useRef(false);
+  const doubleMsRef = useRef(DEFAULT_DOUBLE_CLICK_MS);
+  const lastPlaceRef = useRef<KMRMotionPlace | null>(null);
+  const lastSurfaceRef = useRef<SurfaceResponse | null>(null);
+  const lastLayoutRef = useRef<KMRMotionBounds | null>(null);
+  const lastHitRef = useRef(false);
+  const pointerNearRef = useRef(false);
+  const surfaceInFlightRef = useRef(false);
+  const pendingLayoutRef = useRef<KMRMotionBounds | null>(null);
+  const gestureQueueRef = useRef<QueuedSurfaceOp[]>([]);
   const draggingRef = useRef(false);
-  const lastNativeDragRef = useRef(0);
-  const downRef = useRef<{ pointerId: number; x: number; y: number; time: number; dragging: boolean } | null>(
-    null,
-  );
-  const lastClickRef = useRef<{ time: number; x: number; y: number } | null>(null);
-  const lastHoverRef = useRef(Number.NaN);
+  const downRef = useRef<ActivePointer | null>(null);
+  const clickChainRef = useRef<ClickChain | null>(null);
+  const statsClickRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const clickTimerRef = useRef<number | null>(null);
-  const settleTimerRef = useRef<number | null>(null);
-  const stateRef = useRef({ canSignalActivity: false, clickThrough: false, hasCompanion: false });
+  const stateRef = useRef({
+    canSignalActivity: false,
+    clickThrough: false,
+    hasCompanion: false,
+    hidden: true,
+    mode: "counts" as FloatingMode,
+    scale: 1,
+  });
 
   const clearClickTimer = useCallback(() => {
     if (clickTimerRef.current != null) {
@@ -331,25 +506,226 @@ export function FloatingView() {
     }
   }, []);
 
-  const clearSettleTimer = useCallback(() => {
-    if (settleTimerRef.current != null) {
-      window.clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
+  const applySurfacePlace = useCallback((res: SurfaceResponse) => {
+    lastSurfaceRef.current = res;
+    if (res.doubleMs > 0) {
+      doubleMsRef.current = Math.max(180, Math.min(600, Math.round(res.doubleMs)));
+    }
+    const prev = lastPlaceRef.current;
+    if (
+      prev &&
+      prev.x === res.x &&
+      prev.y === res.y &&
+      prev.left === res.left &&
+      prev.right === res.right &&
+      prev.top === res.top &&
+      prev.bottom === res.bottom &&
+      prev.shared === res.shared
+    ) {
+      return;
+    }
+    const next: KMRMotionPlace = {
+      x: res.x,
+      y: res.y,
+      left: res.left,
+      right: res.right,
+      top: res.top,
+      bottom: res.bottom,
+      shared: res.shared,
+    };
+    lastPlaceRef.current = next;
+    const inst = motionRef.current;
+    if (inst && typeof inst.place === "function") {
+      inst.place(next);
+    } else if (motionFailedRef.current) {
+      setFallbackPlace(next);
     }
   }, []);
 
-  const endDrag = useCallback(() => {
-    clearSettleTimer();
+  const probeAt = useCallback((x: number, y: number): KMRMotionHit => {
+    const inst = motionRef.current;
+    if (inst && typeof inst.probe === "function") {
+      return inst.probe(x, y);
+    }
+    if (x <= -999 || y <= -999) return "";
+    const place = lastPlaceRef.current ?? { x: 0, y: 0 };
+    const bounds = lastLayoutRef.current ?? fallbackMeasure(stateRef.current.mode, stateRef.current.scale);
+    if (x < place.x || x > place.x + bounds.w || y < place.y || y > place.y + bounds.h) {
+      return "";
+    }
+    if (stateRef.current.mode === "counts") return "stats";
+    if (stateRef.current.mode === "both") {
+      const statsHeight = Math.round(56 * stateRef.current.scale);
+      if (y >= place.y + bounds.h - statsHeight) return "stats";
+      const buddyHeight = Math.max(1, bounds.h - statsHeight);
+      return y - place.y <= buddyHeight * 0.42 ? "pat" : "trick";
+    }
+    return y - place.y <= bounds.h * 0.42 ? "pat" : "trick";
+  }, []);
+
+  const isTucked = useCallback((): boolean => {
+    const inst = motionRef.current;
+    if (inst && typeof inst.tucked === "function") {
+      return Boolean(inst.tucked());
+    }
+    return false;
+  }, []);
+
+  const flushSurface = useCallback(() => {
+    if (!aliveRef.current || surfaceInFlightRef.current) return;
+    if (!("__TAURI_INTERNALS__" in window)) return;
+
+    let item: QueuedSurfaceOp | null = null;
+    if (gestureQueueRef.current.length > 0) {
+      item = gestureQueueRef.current.shift() ?? null;
+    } else if (pendingLayoutRef.current && !draggingRef.current && !downRef.current) {
+      const nextLayout = pendingLayoutRef.current;
+      pendingLayoutRef.current = null;
+      item = { op: { op: "layout", w: nextLayout.w, h: nextLayout.h } };
+    }
+    if (!item) return;
+
+    surfaceInFlightRef.current = true;
+    const currentItem = item;
+    void invoke<unknown>("floating_control", { action: "surface", surface: currentItem.op })
+      .then((raw) => {
+        const res = parseSurfaceResponse(raw);
+        if (aliveRef.current && res) {
+          applySurfacePlace(res);
+        }
+        if (aliveRef.current) {
+          currentItem.onDone?.(res);
+        }
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          currentItem.onDone?.(null);
+        }
+      })
+      .finally(() => {
+        surfaceInFlightRef.current = false;
+        if (aliveRef.current) {
+          flushSurface();
+        }
+      });
+  }, [applySurfacePlace]);
+
+  const enqueueGesture = useCallback(
+    (op: SurfaceOp, onDone?: (res: SurfaceResponse | null) => void) => {
+      const queue = gestureQueueRef.current;
+      if (op.op === "move") {
+        const last = queue[queue.length - 1];
+        if (last && last.op.op === "move") {
+          last.onDone = onDone;
+          flushSurface();
+          return;
+        }
+      } else if (op.op === "cancel") {
+        while (queue.length > 0 && queue[queue.length - 1]?.op.op === "move") {
+          queue.pop();
+        }
+      }
+      queue.push({ op, onDone });
+      flushSurface();
+    },
+    [flushSurface],
+  );
+
+  const syncLayout = useCallback(
+    (force = false) => {
+      const inst = motionRef.current;
+      const raw =
+        inst && typeof inst.measure === "function"
+          ? inst.measure()
+          : fallbackMeasure(stateRef.current.mode, stateRef.current.scale);
+      const w = Math.max(24, Math.min(2000, Math.round(Number.isFinite(raw.w) ? raw.w : 128)));
+      const h = Math.max(24, Math.min(2000, Math.round(Number.isFinite(raw.h) ? raw.h : 128)));
+      const prev = lastLayoutRef.current;
+      if (!force && prev && prev.w === w && prev.h === h) return;
+      const next = { w, h };
+      lastLayoutRef.current = next;
+      if (motionFailedRef.current) {
+        setFallbackBounds(next);
+      }
+      pendingLayoutRef.current = next;
+      flushSurface();
+    },
+    [flushSurface],
+  );
+
+  const notifyPointerAway = useCallback(() => {
+    if (pointerNearRef.current) {
+      pointerNearRef.current = false;
+      probeAt(-1000, -1000);
+    }
+    lastHitRef.current = false;
+  }, [probeAt]);
+
+  const cancelGesture = useCallback(() => {
+    clearClickTimer();
+    clickChainRef.current = null;
+    statsClickRef.current = null;
+    const activeDown = downRef.current;
+    const wasDragging = draggingRef.current || Boolean(activeDown?.dragging);
+    const wasPressed = Boolean(activeDown?.pressed);
+    if (!activeDown && !wasDragging) return;
     downRef.current = null;
     if (draggingRef.current) {
       draggingRef.current = false;
       setDragging(false);
-      motionRef.current?.signal("land", 0);
     }
-  }, [clearSettleTimer]);
+    if (wasPressed || wasDragging) {
+      motionRef.current?.signal("cancel", 0);
+    }
+    enqueueGesture({ op: "cancel" });
+  }, [clearClickTimer, enqueueGesture]);
 
-  // Ensure transparent window background across html/body/#root.
+  const pollSurface = useCallback(() => {
+    if (!aliveRef.current || surfaceInFlightRef.current) return;
+    if (
+      stateRef.current.hidden ||
+      stateRef.current.clickThrough ||
+      downRef.current !== null ||
+      draggingRef.current ||
+      gestureQueueRef.current.length > 0 ||
+      pendingLayoutRef.current !== null
+    ) {
+      return;
+    }
+    if (!("__TAURI_INTERNALS__" in window)) return;
+
+    surfaceInFlightRef.current = true;
+    const hit = lastHitRef.current;
+    void invoke<unknown>("floating_control", {
+      action: "surface",
+      surface: { op: "poll", hit },
+    })
+      .then((raw) => {
+        if (!aliveRef.current || stateRef.current.hidden || stateRef.current.clickThrough) return;
+        const res = parseSurfaceResponse(raw);
+        if (!res) return;
+        applySurfacePlace(res);
+        if (downRef.current !== null || draggingRef.current) return;
+        if (res.px <= -999 || res.py <= -999) {
+          notifyPointerAway();
+        } else {
+          pointerNearRef.current = true;
+          const nextHit = probeAt(res.px, res.py);
+          lastHitRef.current = nextHit !== "";
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        surfaceInFlightRef.current = false;
+        if (aliveRef.current) {
+          flushSurface();
+        }
+      });
+  }, [applySurfacePlace, flushSurface, notifyPointerAway, probeAt]);
+
+  // Ensure transparent window background across html/body/#root and handle global blur/visibility.
   useEffect(() => {
+    aliveRef.current = true;
     document.documentElement.style.background = "transparent";
     document.body.style.background = "transparent";
     const root = document.getElementById("root");
@@ -359,9 +735,15 @@ export function FloatingView() {
     const reducedMq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const onDark = () => setSysDark(Boolean(darkMq?.matches));
     const onReduced = () => setSysReduced(Boolean(reducedMq?.matches));
-    const onVis = () => setDocHidden(document.hidden);
+    const onVis = () => {
+      setDocHidden(document.hidden);
+      if (document.hidden) {
+        cancelGesture();
+        notifyPointerAway();
+      }
+    };
     const onBlur = () => {
-      if (!draggingRef.current) downRef.current = null;
+      cancelGesture();
     };
 
     darkMq?.addEventListener("change", onDark);
@@ -370,34 +752,57 @@ export function FloatingView() {
     window.addEventListener("blur", onBlur);
 
     return () => {
+      aliveRef.current = false;
       darkMq?.removeEventListener("change", onDark);
       reducedMq?.removeEventListener("change", onReduced);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("blur", onBlur);
       clearClickTimer();
-      clearSettleTimer();
+      if (downRef.current || draggingRef.current) {
+        downRef.current = null;
+        draggingRef.current = false;
+        if ("__TAURI_INTERNALS__" in window) {
+          void invoke("floating_control", { action: "surface", surface: { op: "cancel" } }).catch(() => {});
+        }
+      }
     };
-  }, [clearClickTimer, clearSettleTimer]);
+  }, [cancelGesture, clearClickTimer, notifyPointerAway]);
 
   // Mount standalone motion renderer once onto transparent host.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const api = getMotionApi();
-    if (!api) return;
-    const instance = api.mount(host);
-    motionRef.current = instance;
-    return () => {
-      motionRef.current = null;
-      instance.destroy();
-    };
+    if (!api) {
+      motionFailedRef.current = true;
+      setMotionFailed(true);
+      return;
+    }
+    try {
+      const instance = api.mount(host);
+      motionRef.current = instance;
+      motionFailedRef.current = false;
+      setMotionFailed(false);
+      return () => {
+        motionRef.current = null;
+        instance.destroy();
+      };
+    } catch {
+      motionFailedRef.current = true;
+      setMotionFailed(true);
+      return undefined;
+    }
   }, []);
 
   // Listen to cross-window localStorage updates (outfit saves, mode preferences).
   useEffect(() => {
     const refreshBuddy = () => {
       const next = readSavedCompanion();
-      setCompanion(next);
+      const nextSig = companionSignature(next);
+      if (nextSig !== companionSigRef.current) {
+        companionSigRef.current = nextSig;
+        setCompanion(next);
+      }
       setStoredMode(resolveStoredMode(next));
     };
     const onStorage = (event: StorageEvent) => {
@@ -417,6 +822,7 @@ export function FloatingView() {
 
   // Listen to native Tauri events pushed specifically to the floating window.
   useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
     let alive = true;
     const unlisteners = Promise.all([
       listen<Summary>("floating-summary", ({ payload }) => {
@@ -427,7 +833,11 @@ export function FloatingView() {
         setData(payload);
 
         const curCompanion = readSavedCompanion();
-        setCompanion(curCompanion);
+        const nextSig = companionSignature(curCompanion);
+        if (nextSig !== companionSigRef.current) {
+          companionSigRef.current = nextSig;
+          setCompanion(curCompanion);
+        }
         if (!payload.modeSet) {
           const desired = resolveStoredMode(curCompanion);
           setStoredMode(desired);
@@ -456,24 +866,18 @@ export function FloatingView() {
       }),
       listen<boolean>("floating-hidden", ({ payload }) => {
         if (!alive) return;
-        setNativeHidden(Boolean(payload));
-        if (payload) endDrag();
-      }),
-      listen<number>("floating-drag", ({ payload }) => {
-        if (!alive) return;
-        clearClickTimer();
-        clearSettleTimer();
-        lastNativeDragRef.current = performance.now();
-        if (!draggingRef.current) {
-          draggingRef.current = true;
-          setDragging(true);
+        const isHidden = Boolean(payload);
+        setNativeHidden(isHidden);
+        if (isHidden) {
+          cancelGesture();
+          notifyPointerAway();
         }
-        const vx = typeof payload === "number" && Number.isFinite(payload) ? payload : 0;
-        motionRef.current?.signal("drag", vx);
       }),
-      listen("floating-drag-end", () => {
+      listen("floating-reset", () => {
         if (!alive) return;
-        endDrag();
+        cancelGesture();
+        motionRef.current?.signal("reset", 0);
+        syncLayout(true);
       }),
       listen("floating-celebrate", () => {
         if (!alive) return;
@@ -495,7 +899,7 @@ export function FloatingView() {
       alive = false;
       void unlisteners.then((fns) => fns.forEach((dispose) => dispose()));
     };
-  }, [clearClickTimer, clearSettleTimer, endDrag]);
+  }, [cancelGesture, notifyPointerAway, syncLayout]);
 
   const hidden = docHidden || nativeHidden || !data;
   const effectiveMode: FloatingMode = !companion
@@ -509,6 +913,12 @@ export function FloatingView() {
     data?.appearance === "dark" || ((data?.appearance ?? "system") === "system" && sysDark);
   const reduced = Boolean(data?.reduced || sysReduced);
   const en = Boolean(data?.en);
+  const scale = sizeToScale(data?.size);
+  const talk = codeToTalk(data?.talk);
+  const autoHide = Boolean(data?.autoHide);
+  const clickThrough = Boolean(data?.clickThrough);
+  const presses = typeof data?.presses === "number" && Number.isFinite(data.presses) ? data.presses : 0;
+  const meters = typeof data?.meters === "number" && Number.isFinite(data.meters) ? data.meters : 0;
   const statusText = !data
     ? ""
     : data.status === "paused"
@@ -529,8 +939,11 @@ export function FloatingView() {
 
   stateRef.current = {
     canSignalActivity: Boolean(active && !rest && !hidden),
-    clickThrough: Boolean(data?.clickThrough),
+    clickThrough,
     hasCompanion: Boolean(companion),
+    hidden,
+    mode: effectiveMode,
+    scale,
   };
 
   // Push aggregate state & settings into the standalone motion renderer.
@@ -546,12 +959,15 @@ export function FloatingView() {
       active,
       rest,
       status: statusText,
-      presses: typeof data?.presses === "number" && Number.isFinite(data.presses) ? data.presses : 0,
-      meters: typeof data?.meters === "number" && Number.isFinite(data.meters) ? data.meters : 0,
+      presses,
+      meters,
       pressGoal: data?.pressGoal ?? 0,
       meterGoal: data?.meterGoal ?? 0,
       reduced,
       hidden,
+      scale,
+      talk,
+      autoHide,
     });
   }, [
     companion,
@@ -561,13 +977,48 @@ export function FloatingView() {
     active,
     rest,
     statusText,
-    data?.presses,
-    data?.meters,
+    presses,
+    meters,
     data?.pressGoal,
     data?.meterGoal,
     reduced,
     hidden,
+    scale,
+    talk,
+    autoHide,
   ]);
+
+  // Signal outfit change to renderer when companion changes after initial mount.
+  useEffect(() => {
+    if (!wearReadyRef.current) {
+      wearReadyRef.current = true;
+      return;
+    }
+    if (companion && !stateRef.current.hidden && stateRef.current.mode !== "counts") {
+      motionRef.current?.signal("wear", 0);
+    }
+  }, [companion]);
+
+  // Measure resting visible bounds and bridge to Rust only when layout-affecting props change.
+  const hasData = Boolean(data);
+  useEffect(() => {
+    if (!hasData) return;
+    syncLayout(false);
+  }, [hasData, companion, effectiveMode, scale, motionFailed, syncLayout]);
+
+  // Pause polling & cancel active interaction when hidden or globally click-through.
+  useEffect(() => {
+    if (hidden || clickThrough) {
+      cancelGesture();
+      notifyPointerAway();
+      return;
+    }
+    pollSurface();
+    const timer = window.setInterval(pollSurface, POLL_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hidden, clickThrough, cancelGesture, notifyPointerAway, pollSurface]);
 
   return (
     <div
@@ -584,81 +1035,91 @@ export function FloatingView() {
         WebkitUserSelect: "none",
         touchAction: "none",
         opacity: hidden ? 0 : (data?.opacity ?? 1),
-        cursor: data?.clickThrough ? "default" : dragging ? "grabbing" : "grab",
+        cursor: clickThrough ? "default" : dragging ? "grabbing" : "grab",
       }}
       onPointerDown={(e) => {
-        if (e.button !== 0 || stateRef.current.clickThrough) return;
+        if (e.button !== 0 || stateRef.current.clickThrough || stateRef.current.hidden) return;
+        if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+        const hit = probeAt(e.clientX, e.clientY);
+        if (!hit) return;
+
         clearClickTimer();
+        lastHitRef.current = true;
+        pointerNearRef.current = true;
+        const tucked = isTucked();
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {
           // Ignore if pointer capture is unavailable
         }
+        const now = performance.now();
+        const pressed = hit === "pat" || hit === "trick";
         downRef.current = {
           pointerId: e.pointerId,
-          x: e.clientX,
-          y: e.clientY,
-          time: performance.now(),
+          startX: e.clientX,
+          startY: e.clientY,
+          lastScreenX: e.screenX,
+          downAt: now,
+          lastMoveAt: now,
+          hit,
+          wasTucked: tucked,
           dragging: false,
+          pressed,
+          lastPush: 0,
         };
+        if (pressed) {
+          motionRef.current?.signal("press", 0);
+        }
+        enqueueGesture({ op: "begin", x: e.clientX, y: e.clientY });
       }}
       onPointerMove={(e) => {
-        if (stateRef.current.clickThrough) return;
-        if (draggingRef.current && (e.buttons & 1) === 0) {
-          endDrag();
-        }
-        if (downRef.current && !downRef.current.dragging && (e.buttons & 1) === 0) {
-          downRef.current = null;
-        }
+        if (stateRef.current.clickThrough || stateRef.current.hidden) return;
         const down = downRef.current;
-        if (down && !down.dragging && (e.buttons & 1) !== 0) {
-          const dx = e.clientX - down.x;
-          const dy = e.clientY - down.y;
-          if (Math.hypot(dx, dy) > 5) {
-            clearClickTimer();
-            down.dragging = true;
-            draggingRef.current = true;
-            setDragging(true);
-            try {
-              if (e.currentTarget.hasPointerCapture(down.pointerId)) {
-                e.currentTarget.releasePointerCapture(down.pointerId);
-              }
-            } catch {
-              // Ignore if pointer capture was already released
-            }
-            const dt = Math.max(8, performance.now() - down.time);
-            const vx = Math.max(-4, Math.min(4, dx / dt));
-            motionRef.current?.signal("drag", vx);
-            const startedAt = performance.now();
-            void getCurrentWindow()
-              .startDragging()
-              .catch(() => {})
-              .finally(() => {
-                clearSettleTimer();
-                settleTimerRef.current = window.setTimeout(() => {
-                  settleTimerRef.current = null;
-                  if (draggingRef.current && lastNativeDragRef.current < startedAt) {
-                    endDrag();
-                  }
-                }, 140);
-              });
-          }
+        if (!down) return;
+        if (down.pointerId !== e.pointerId) return;
+        if ((e.buttons & 1) === 0) {
+          cancelGesture();
           return;
         }
-        if (!draggingRef.current && !down) {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const normX = Math.max(
-            -1,
-            Math.min(1, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1),
-          );
-          if (Number.isNaN(lastHoverRef.current) || Math.abs(normX - lastHoverRef.current) > 0.015) {
-            lastHoverRef.current = normX;
-            motionRef.current?.signal("hover", normX);
-          }
+
+        const now = performance.now();
+        if (!down.dragging) {
+          const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
+          if (dist < DRAG_THRESHOLD_PX) return;
+          clearClickTimer();
+          clickChainRef.current = null;
+          statsClickRef.current = null;
+          down.dragging = true;
+          down.pressed = false;
+          draggingRef.current = true;
+          setDragging(true);
         }
+
+        const dt = Math.max(8, now - down.lastMoveAt);
+        const vx = Math.max(-4, Math.min(4, (e.screenX - down.lastScreenX) / dt));
+        down.lastScreenX = e.screenX;
+        down.lastMoveAt = now;
+        motionRef.current?.signal("drag", vx);
+        enqueueGesture({ op: "move" }, (res) => {
+          const activeDown = downRef.current;
+          if (!res || !activeDown || !activeDown.dragging) return;
+          if (stateRef.current.mode === "buddy") {
+            const nextPush = res.shared ? 0 : res.push;
+            if (
+              Math.abs(nextPush - activeDown.lastPush) > 0.005 ||
+              (nextPush === 0 && activeDown.lastPush !== 0)
+            ) {
+              activeDown.lastPush = nextPush;
+              motionRef.current?.signal("push", nextPush);
+            }
+          }
+        });
       }}
       onPointerUp={(e) => {
         if (e.button !== 0 || stateRef.current.clickThrough) return;
+        const down = downRef.current;
+        if (!down || down.pointerId !== e.pointerId) return;
+        downRef.current = null;
         try {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
@@ -666,39 +1127,94 @@ export function FloatingView() {
         } catch {
           // Ignore if pointer capture was already released
         }
-        if (draggingRef.current || downRef.current?.dragging) {
-          endDrag();
+
+        if (down.dragging || draggingRef.current) {
+          draggingRef.current = false;
+          setDragging(false);
+          const wasTucked = down.wasTucked;
+          const fallbackPush = down.lastPush;
+          enqueueGesture({ op: "end" }, (res) => {
+            const finalPush = res ? res.push : fallbackPush;
+            const isShared = res ? res.shared : Boolean(lastSurfaceRef.current?.shared);
+            if (stateRef.current.mode === "buddy" && finalPush >= HIDE_PUSH_THRESHOLD && !isShared) {
+              motionRef.current?.signal("hide", finalPush);
+            } else if (wasTucked) {
+              motionRef.current?.signal("reunion", 0);
+            } else {
+              motionRef.current?.signal("land", 0);
+            }
+          });
           return;
         }
-        const down = downRef.current;
-        downRef.current = null;
-        if (!down) return;
-        const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-        if (dist <= 5) {
-          const now = performance.now();
-          const prev = lastClickRef.current;
-          if (
-            prev &&
-            now - prev.time <= DOUBLE_CLICK_MS &&
-            Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 8
-          ) {
-            clearClickTimer();
-            lastClickRef.current = null;
+
+        // Not dragged: notify Rust to clear begin state without persisting position.
+        enqueueGesture({ op: "end" });
+
+        const now = performance.now();
+        const holdMs = Math.max(0, now - down.downAt);
+        const dblMs = doubleMsRef.current;
+
+        if (down.hit === "stats") {
+          const prev = statsClickRef.current;
+          if (prev && now - prev.time <= dblMs && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 12) {
+            statsClickRef.current = null;
             void invoke("floating_open_closet").catch(() => {});
           } else {
-            lastClickRef.current = { time: now, x: e.clientX, y: e.clientY };
-            clearClickTimer();
-            clickTimerRef.current = window.setTimeout(() => {
-              clickTimerRef.current = null;
-              if (!draggingRef.current && stateRef.current.canSignalActivity) {
-                motionRef.current?.signal("greet", 0);
-              }
-            }, DOUBLE_CLICK_MS + 20);
+            statsClickRef.current = { x: e.clientX, y: e.clientY, time: now };
           }
+          return;
+        }
+
+        if (down.wasTucked) {
+          clickChainRef.current = null;
+          motionRef.current?.signal("reunion", 0);
+          return;
+        }
+
+        if (holdMs >= LONG_PRESS_MS) {
+          clickChainRef.current = null;
+          motionRef.current?.signal("jump", Math.round(holdMs));
+          return;
+        }
+
+        // Short tap on pat/trick: cancel press squash while disambiguating single/double/triple click.
+        motionRef.current?.signal("cancel", 0);
+        const prev = clickChainRef.current;
+        const continuing =
+          prev !== null &&
+          now - prev.time <= dblMs &&
+          Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 12;
+        const nextCount = continuing ? prev.count + 1 : 1;
+
+        if (nextCount === 1) {
+          clickChainRef.current = { count: 1, hit: down.hit, x: e.clientX, y: e.clientY, time: now };
+          clearClickTimer();
+          clickTimerRef.current = window.setTimeout(() => {
+            clickTimerRef.current = null;
+            const pending = clickChainRef.current;
+            clickChainRef.current = null;
+            if (pending && !draggingRef.current && !downRef.current && !stateRef.current.hidden) {
+              motionRef.current?.signal(pending.hit, 0);
+            }
+          }, dblMs);
+        } else if (nextCount === 2) {
+          clickChainRef.current = { count: 2, hit: down.hit, x: e.clientX, y: e.clientY, time: now };
+          clearClickTimer();
+          const tripleWait = Math.max(180, Math.min(320, Math.round(dblMs * 0.92)));
+          clickTimerRef.current = window.setTimeout(() => {
+            clickTimerRef.current = null;
+            clickChainRef.current = null;
+            if (!draggingRef.current && !downRef.current && !stateRef.current.hidden) {
+              void invoke("floating_open_closet").catch(() => {});
+            }
+          }, tripleWait);
+        } else {
+          clearClickTimer();
+          clickChainRef.current = null;
+          motionRef.current?.signal("combo", 0);
         }
       }}
       onPointerCancel={(e) => {
-        clearClickTimer();
         try {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
@@ -706,26 +1222,39 @@ export function FloatingView() {
         } catch {
           // Ignore if pointer capture was already released
         }
-        if (draggingRef.current || downRef.current?.dragging) {
-          endDrag();
-        } else {
-          downRef.current = null;
-        }
+        cancelGesture();
       }}
-      onPointerLeave={() => {
-        if (!draggingRef.current) {
-          lastHoverRef.current = Number.NaN;
-          motionRef.current?.signal("leave", 0);
+      onLostPointerCapture={(e) => {
+        if (downRef.current && downRef.current.pointerId === e.pointerId) {
+          cancelGesture();
         }
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        if (stateRef.current.clickThrough) return;
-        clearClickTimer();
+        if (stateRef.current.clickThrough || stateRef.current.hidden) return;
+        const isMouse = e.button === 2 || e.clientX !== 0 || e.clientY !== 0;
+        if (isMouse && !probeAt(e.clientX, e.clientY)) return;
+        cancelGesture();
         void invoke("floating_control", {
           action: "menu",
           value: stateRef.current.hasCompanion ? 1 : 0,
         }).catch(() => {});
+      }}
+      onKeyDown={(e) => {
+        if (stateRef.current.clickThrough || stateRef.current.hidden) return;
+        if (e.key === "Escape") {
+          cancelGesture();
+        } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          cancelGesture();
+          void invoke("floating_control", {
+            action: "menu",
+            value: stateRef.current.hasCompanion ? 1 : 0,
+          }).catch(() => {});
+        } else if ((e.key === "Enter" || e.key === " ") && stateRef.current.mode !== "counts") {
+          e.preventDefault();
+          motionRef.current?.signal(isTucked() ? "reunion" : "pat", 0);
+        }
       }}
     >
       <div
@@ -737,6 +1266,73 @@ export function FloatingView() {
           background: "transparent",
         }}
       />
+      {motionFailed && !hidden && (
+        <div
+          style={{
+            position: "fixed",
+            left: fallbackPlace.x,
+            top: fallbackPlace.y,
+            width: fallbackBounds.w,
+            height: fallbackBounds.h,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 4,
+            pointerEvents: "none",
+            color: dark ? "#f5f7fb" : "#1f2430",
+          }}
+        >
+          {effectiveMode !== "counts" && companion && (
+            companion.png ? (
+              <img
+                src={companion.png}
+                alt={companion.legend || (en ? "Companion" : "桌面伙伴")}
+                draggable={false}
+                style={{
+                  maxWidth: Math.round(128 * scale),
+                  maxHeight: Math.round(128 * scale),
+                  objectFit: "contain",
+                  display: "block",
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 12,
+                  background: dark ? "rgba(28,32,42,0.88)" : "rgba(255,255,255,0.92)",
+                  fontSize: Math.round(13 * scale),
+                  fontWeight: 600,
+                }}
+              >
+                {companion.legend || companion.gear?.id || (en ? "Buddy" : "伙伴")}
+              </div>
+            )
+          )}
+          {effectiveMode !== "buddy" && (
+            <div
+              style={{
+                width: "100%",
+                padding: "6px 10px",
+                borderRadius: 12,
+                background: dark ? "rgba(24,28,38,0.88)" : "rgba(255,255,255,0.92)",
+                boxSizing: "border-box",
+                fontSize: Math.round(12 * scale),
+                lineHeight: 1.3,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 600 }}>
+                <span>{en ? `${presses} keys` : `${presses} 键`}</span>
+                <span>{en ? `${meters.toFixed(1)} m` : `${meters.toFixed(1)} 米`}</span>
+              </div>
+              <div style={{ opacity: 0.72, fontSize: Math.round(10 * scale), marginTop: 2 }}>
+                {statusText}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -922,6 +1518,27 @@ export function FloatingSettings({ en }: { en: boolean }) {
               onChange={(e) => update("snap", Number(e.target.checked))}
             />{" "}
             {t("边缘吸附", "Snap edges")}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={Boolean(state.autoHide)}
+              onChange={(e) => update("auto_hide", Number(e.target.checked))}
+            />{" "}
+            {t("自动躲藏", "Auto-hide")}
+          </label>
+          <label>
+            {t("对白频率", "Dialogue")}{" "}
+            <select
+              className="select"
+              value={normalizeTalkCode(state.talk)}
+              aria-label={t("对白频率", "Dialogue")}
+              onChange={(e) => update("talk", +e.target.value)}
+            >
+              <option value={0}>{t("每次", "Always")}</option>
+              <option value={1}>{t("偶尔", "Occasionally")}</option>
+              <option value={2}>{t("关闭", "Off")}</option>
+            </select>
           </label>
           <label>
             <input

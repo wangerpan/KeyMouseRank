@@ -1103,7 +1103,7 @@ export function FriendsView({
       )}
       {activeChallenge && !activeSession.pending && <WeeklyTheme challenge={activeChallenge} en={lang==="en"} />}
       {!activeSession.pending && <PairGames
-        key={membership.id} groupId={membership.id} en={lang==="en"} busy={busy} offline={isOffline}
+        key={`pair-games:${membership.id}`} groupId={membership.id} en={lang==="en"} busy={busy} offline={isOffline}
         sharing={activeSession.sharing && activeSession.challengeSharing===true}
         waiting={!!(activeSession.pairRemovals?.disable || activeSession.pairRemovals?.ids.length)}
         session={friends.pairsByGroup?.[membership.id]}
@@ -1111,7 +1111,7 @@ export function FriendsView({
         send={(action,id,body)=>void runAction(async()=>onFriendsChange(await api.friendsPair(membership.id,action,id,body)))}
       />}
       <CustomEvents
-        key={membership.id}
+        key={`custom-events:${membership.id}`}
         group={activeSession}
         en={lang === "en"}
         offline={isOffline}

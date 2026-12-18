@@ -8,6 +8,10 @@ private final class CompanionPanel: NSPanel {
 
     override var canBecomeKey: Bool { allowKeyFocus }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 private final class CompanionContainerView: NSView {
@@ -21,34 +25,91 @@ private final class CompanionContainerView: NSView {
     }
 }
 
+private enum ProbeHit: String, Equatable {
+    case none = ""
+    case pat = "pat"
+    case trick = "trick"
+    case stats = "stats"
+
+    var isBuddy: Bool { self == .pat || self == .trick }
+}
+
+private struct PlaceState: Equatable {
+    let x: Double
+    let y: Double
+    let left: Bool
+    let right: Bool
+    let top: Bool
+    let bottom: Bool
+    let shared: Bool
+}
+
+private struct PayloadFingerprint: Equatable {
+    let assetRevision: Int
+    let mode: String
+    let en: Bool
+    let dark: Bool
+    let active: Bool
+    let rest: Bool
+    let status: String
+    let presses: Int
+    let metersDeci: Int
+    let pressGoal: Int
+    let meterGoalDeci: Int
+    let reduced: Bool
+    let hidden: Bool
+    let scaleIndex: Int
+    let talk: String
+    let autoHide: Bool
+}
+
 private final class CompanionInputOverlay: NSView {
-    var onHover: ((Double) -> Void)?
-    var onLeave: (() -> Void)?
-    var onDragStart: (() -> Void)?
+    var onResolvePointerDown: ((NSPoint) -> (hit: ProbeHit, tucked: Bool))?
+    var onPressStart: ((ProbeHit) -> Void)?
+    var onPressCancel: (() -> Void)?
+    var onSingleClick: ((ProbeHit) -> Void)?
+    var onDoubleClick: (() -> Void)?
+    var onTripleClick: (() -> Void)?
+    var onLongPressJump: ((Double) -> Void)?
+    var onTuckedReunionClick: (() -> Void)?
+    var onDragStart: ((Bool) -> Void)?
     var onDragMove: ((NSPoint, NSPoint) -> Void)?
     var onDragVelocity: ((Double) -> Void)?
-    var onDragEnd: (() -> Void)?
-    var onSingleClick: (() -> Void)?
-    var onDoubleClick: (() -> Void)?
+    var onDragEnd: ((Bool) -> Void)?
+    var onFallbackHover: ((Bool) -> Void)?
     var onBuildContextMenu: (() -> NSMenu?)?
     var onNudge: ((CGFloat, CGFloat) -> Void)?
+    var onKeyboardAction: (() -> Void)?
     var onReleaseKeyboardFocus: (() -> Void)?
 
+    var focusRingRect: NSRect? {
+        didSet {
+            if window?.isKeyWindow == true && window?.firstResponder === self {
+                needsDisplay = true
+            }
+        }
+    }
+
+    private(set) var isPointerDown = false
+    private(set) var isDragging = false
+
     private var trackingAreaRef: NSTrackingArea?
-    private var pointerDown = false
-    private var isDragging = false
-    private var isHovered = false
+    private var downHit: ProbeHit = .none
+    private var downTucked = false
+    private var pressSignalActive = false
     private var pushedCursor = false
+    private var fallbackHovered = false
     private var downMouseScreen: NSPoint = .zero
-    private var downWindowOrigin: NSPoint = .zero
+    private var downTimestamp: TimeInterval = 0
     private var lastMouseScreen: NSPoint = .zero
     private var lastDragTime: TimeInterval = 0
     private var lastDragSignalTime: TimeInterval = 0
-    private var lastHoverTime: TimeInterval = 0
-    private var lastHoverNorm: Double?
-    private var pendingSingleClick: DispatchWorkItem?
+    private var pendingTapCount = 0
+    private var pendingTapHit: ProbeHit = .none
+    private var pendingTapTask: DispatchWorkItem?
 
     private static let dragThreshold: CGFloat = 5.0
+    private static let longPressThresholdMs: Double = 450.0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -83,9 +144,17 @@ private final class CompanionInputOverlay: NSView {
         return resigned
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            cancelInteraction(notifyCancel: true)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard window?.isKeyWindow == true, window?.firstResponder === self else { return }
-        let ringRect = bounds.insetBy(dx: 2, dy: 2)
+        let baseRect = focusRingRect ?? bounds
+        let ringRect = baseRect.insetBy(dx: 2, dy: 2)
         guard ringRect.width > 4, ringRect.height > 4 else { return }
         let path = NSBezierPath(roundedRect: ringRect, xRadius: 14, yRadius: 14)
         path.lineWidth = 2
@@ -97,8 +166,8 @@ private final class CompanionInputOverlay: NSView {
         setAccessibilityLabel(L10n.t("桌面伙伴悬浮窗", "Floating companion"))
         setAccessibilityHelp(
             L10n.t(
-                "拖动移动位置，单击打招呼，双击打开桌面伙伴，右键打开设置菜单",
-                "Drag to move, click to greet, double-click to open Companions, right-click for settings"))
+                "拖动移动位置，单击互动，长按蓄力弹跳，双击打开桌面伙伴，三击触发彩蛋，右键打开设置菜单",
+                "Drag to move, click to interact, hold to jump, double-click to open Companions, triple-click for combo, right-click for settings"))
     }
 
     override func updateTrackingAreas() {
@@ -108,7 +177,7 @@ private final class CompanionInputOverlay: NSView {
         }
         let area = NSTrackingArea(
             rect: .zero,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil)
         addTrackingArea(area)
@@ -117,58 +186,74 @@ private final class CompanionInputOverlay: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         guard !isDragging else { return }
-        isHovered = true
-        emitHover(for: event, force: true)
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        guard !isDragging else { return }
-        isHovered = true
-        emitHover(for: event, force: false)
+        if !fallbackHovered {
+            fallbackHovered = true
+            onFallbackHover?(true)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
         guard !isDragging else { return }
-        clearHoverIfNeeded()
+        clearFallbackHoverIfNeeded()
     }
 
     override func mouseDown(with event: NSEvent) {
         guard event.buttonNumber == 0 else { return }
         if event.modifierFlags.contains(.control) {
-            pendingSingleClick?.cancel()
-            pendingSingleClick = nil
+            cancelInteraction(notifyCancel: true)
             showContextMenu(with: event)
             return
         }
-        guard let window else { return }
-        pointerDown = true
+        if isPointerDown {
+            cancelInteraction(notifyCancel: true)
+        }
+        let local = convert(event.locationInWindow, from: nil)
+        let topLeft = NSPoint(x: local.x, y: bounds.height - local.y)
+        let resolved = onResolvePointerDown?(topLeft) ?? (.none, false)
+        guard resolved.hit != .none else { return }
+
+        pendingTapTask?.cancel()
+        pendingTapTask = nil
+        if !resolved.hit.isBuddy || resolved.tucked {
+            pendingTapCount = 0
+            pendingTapHit = .none
+        }
+
+        isPointerDown = true
         isDragging = false
+        downHit = resolved.hit
+        downTucked = resolved.tucked
+        pressSignalActive = false
         downMouseScreen = NSEvent.mouseLocation
-        downWindowOrigin = window.frame.origin
+        downTimestamp = event.timestamp
         lastMouseScreen = downMouseScreen
         lastDragTime = event.timestamp
         lastDragSignalTime = 0
-        if event.clickCount >= 2 {
-            pendingSingleClick?.cancel()
-            pendingSingleClick = nil
+
+        if resolved.hit.isBuddy && !resolved.tucked {
+            pressSignalActive = true
+            onPressStart?(resolved.hit)
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard pointerDown else { return }
+        guard isPointerDown else { return }
+        if (NSEvent.pressedMouseButtons & 1) == 0 {
+            cancelInteraction(notifyCancel: true)
+            return
+        }
         let nowScreen = NSEvent.mouseLocation
         let totalDx = nowScreen.x - downMouseScreen.x
         let totalDy = nowScreen.y - downMouseScreen.y
         if !isDragging {
-            guard hypot(totalDx, totalDy) > Self.dragThreshold else { return }
+            guard hypot(totalDx, totalDy) >= Self.dragThreshold else { return }
             isDragging = true
-            pendingSingleClick?.cancel()
-            pendingSingleClick = nil
+            pressSignalActive = false
+            clearPendingTap()
             pushClosedHandCursor()
-            onDragStart?()
+            onDragStart?(downTucked)
         }
-        let proposedOrigin = NSPoint(x: downWindowOrigin.x + totalDx, y: downWindowOrigin.y + totalDy)
-        onDragMove?(proposedOrigin, nowScreen)
+        onDragMove?(NSPoint(x: totalDx, y: totalDy), nowScreen)
 
         let stepDx = nowScreen.x - lastMouseScreen.x
         let dtMs = max(1.0, (event.timestamp - lastDragTime) * 1000.0)
@@ -182,42 +267,75 @@ private final class CompanionInputOverlay: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard pointerDown else { return }
-        pointerDown = false
-        if isDragging {
-            isDragging = false
+        guard isPointerDown else { return }
+        let wasDragging = isDragging
+        let hit = downHit
+        let tucked = downTucked
+        let hadPress = pressSignalActive
+        let holdMs = max(0.0, (event.timestamp - downTimestamp) * 1000.0)
+
+        isPointerDown = false
+        isDragging = false
+        pressSignalActive = false
+        downHit = .none
+        downTucked = false
+
+        if wasDragging {
             popClosedHandCursor()
-            onDragEnd?()
-            let localPoint = convert(event.locationInWindow, from: nil)
-            if bounds.contains(localPoint) {
-                isHovered = true
-                emitHover(for: event, force: true)
-            } else {
-                clearHoverIfNeeded()
-            }
+            onDragEnd?(false)
             return
         }
 
-        if event.clickCount >= 2 {
-            pendingSingleClick?.cancel()
-            pendingSingleClick = nil
-            onDoubleClick?()
-        } else if event.clickCount == 1 {
-            pendingSingleClick?.cancel()
-            let task = DispatchWorkItem { [weak self] in
-                self?.pendingSingleClick = nil
-                self?.onSingleClick?()
-            }
-            pendingSingleClick = task
-            let delay = min(0.5, max(0.18, NSEvent.doubleClickInterval))
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
+        guard hit.isBuddy else {
+            clearPendingTap()
+            return
         }
+
+        if tucked {
+            clearPendingTap()
+            onTuckedReunionClick?()
+            return
+        }
+
+        if holdMs >= Self.longPressThresholdMs {
+            clearPendingTap()
+            onLongPressJump?(holdMs)
+            return
+        }
+
+        let nextCount = pendingTapCount + 1
+        if nextCount >= 3 {
+            clearPendingTap()
+            onTripleClick?()
+            return
+        }
+
+        if hadPress {
+            onPressCancel?()
+        }
+
+        pendingTapCount = nextCount
+        pendingTapHit = hit
+        let isDouble = (nextCount == 2)
+        let delay = tapDisambiguationDelay(forDouble: isDouble)
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let resolvedHit = self.pendingTapHit
+            self.pendingTapTask = nil
+            self.pendingTapCount = 0
+            self.pendingTapHit = .none
+            if isDouble {
+                self.onDoubleClick?()
+            } else if resolvedHit.isBuddy {
+                self.onSingleClick?(resolvedHit)
+            }
+        }
+        pendingTapTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        pendingSingleClick?.cancel()
-        pendingSingleClick = nil
-        cancelDragIfNeeded()
+        cancelInteraction(notifyCancel: true)
         showContextMenu(with: event)
     }
 
@@ -228,43 +346,46 @@ private final class CompanionInputOverlay: NSView {
         case 124: onNudge?(step, 0)
         case 125: onNudge?(0, -step)
         case 126: onNudge?(0, step)
-        case 36, 76, 49: onSingleClick?()
+        case 36, 76, 49: onKeyboardAction?()
         case 53: onReleaseKeyboardFocus?()
         case 109 where event.modifierFlags.contains(.shift): showContextMenu(with: nil)
         default: super.keyDown(with: event)
         }
     }
 
-    func clearHoverIfNeeded() {
-        guard isHovered else { return }
-        isHovered = false
-        lastHoverNorm = nil
-        onLeave?()
+    func clearFallbackHoverIfNeeded() {
+        guard fallbackHovered else { return }
+        fallbackHovered = false
+        onFallbackHover?(false)
     }
 
-    func cancelDragIfNeeded() {
-        pendingSingleClick?.cancel()
-        pendingSingleClick = nil
+    func cancelInteraction(notifyCancel: Bool) {
+        clearPendingTap()
         let wasDragging = isDragging
+        let hadPress = pressSignalActive
+        isPointerDown = false
         isDragging = false
-        pointerDown = false
+        pressSignalActive = false
+        downHit = .none
+        downTucked = false
         popClosedHandCursor()
         if wasDragging {
-            onDragEnd?()
+            onDragEnd?(true)
+        } else if hadPress && notifyCancel {
+            onPressCancel?()
         }
     }
 
-    private func emitHover(for event: NSEvent, force: Bool) {
-        let local = convert(event.locationInWindow, from: nil)
-        let width = max(1.0, bounds.width)
-        let norm = max(-1.0, min(1.0, (Double(local.x / width) * 2.0) - 1.0))
-        let now = event.timestamp
-        if !force, let prev = lastHoverNorm, abs(norm - prev) < 0.03, now - lastHoverTime < 0.033 {
-            return
-        }
-        lastHoverNorm = norm
-        lastHoverTime = now
-        onHover?(norm)
+    private func clearPendingTap() {
+        pendingTapTask?.cancel()
+        pendingTapTask = nil
+        pendingTapCount = 0
+        pendingTapHit = .none
+    }
+
+    private func tapDisambiguationDelay(forDouble: Bool) -> TimeInterval {
+        let sys = min(0.5, max(0.18, NSEvent.doubleClickInterval))
+        return forDouble ? min(0.35, sys) : sys
     }
 
     private func showContextMenu(with event: NSEvent?) {
@@ -272,7 +393,8 @@ private final class CompanionInputOverlay: NSView {
         if let event {
             NSMenu.popUpContextMenu(menu, with: event, for: self)
         } else {
-            menu.popUp(positioning: nil, at: NSPoint(x: bounds.midX, y: bounds.midY), in: self)
+            let anchor = focusRingRect ?? bounds
+            menu.popUp(positioning: nil, at: NSPoint(x: anchor.midX, y: anchor.midY), in: self)
         }
     }
 
@@ -400,7 +522,7 @@ private struct FallbackSummary: View {
     let hello: String
     let legend: String
     let greeting: Bool
-    let hovered: Bool
+    let talk: String
     let status: String
     let active: Bool
     let rest: Bool
@@ -466,10 +588,11 @@ private struct FallbackSummary: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14 * scale))
         } else {
-            let showStrip = (mode == "both") || hovered || !active || rest
-            let activeBytes = (greeting && active && !rest ? joyData : nil) ?? imageData
+            let showStrip = (mode == "both")
+            let showBubble = greeting && talk != "off"
+            let activeBytes = (greeting ? joyData : nil) ?? imageData
             VStack(spacing: 4 * scale) {
-                if greeting && active && !rest {
+                if showBubble {
                     Text(hello)
                         .font(.system(size: 12 * scale, weight: .semibold))
                         .padding(.horizontal, 10 * scale)
@@ -489,8 +612,6 @@ private struct FallbackSummary: View {
                 }
                 if showStrip {
                     stripCard
-                } else {
-                    Color.clear.frame(height: 36 * scale)
                 }
             }
             .padding(6 * scale)
@@ -512,15 +633,17 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         var edgeSnap = true
         var reducedMotion = false
         var displayID: UInt32? = nil
+        var talk = "all"
+        var autoHide = false
 
         enum CodingKeys: String, CodingKey {
-            case enabled, pinned, size, opacity, x, y, edgeSnap, reducedMotion, displayID
+            case enabled, pinned, size, opacity, x, y, edgeSnap, reducedMotion, displayID, talk, autoHide
         }
 
         init(
             enabled: Bool = false, pinned: Bool = true, size: Int = 1, opacity: Double = 0.92,
             x: Double = 0.8, y: Double = 0.1, edgeSnap: Bool = true, reducedMotion: Bool = false,
-            displayID: UInt32? = nil
+            displayID: UInt32? = nil, talk: String = "all", autoHide: Bool = false
         ) {
             self.enabled = enabled
             self.pinned = pinned
@@ -531,6 +654,8 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             self.edgeSnap = edgeSnap
             self.reducedMotion = reducedMotion
             self.displayID = displayID
+            self.talk = Self.normalizedTalk(talk)
+            self.autoHide = autoHide
         }
 
         init(from decoder: Decoder) throws {
@@ -544,6 +669,16 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             edgeSnap = try c.decodeIfPresent(Bool.self, forKey: .edgeSnap) ?? true
             reducedMotion = try c.decodeIfPresent(Bool.self, forKey: .reducedMotion) ?? false
             displayID = try c.decodeIfPresent(UInt32.self, forKey: .displayID)
+            let rawTalk = try c.decodeIfPresent(String.self, forKey: .talk) ?? "all"
+            talk = Self.normalizedTalk(rawTalk)
+            autoHide = try c.decodeIfPresent(Bool.self, forKey: .autoHide) ?? false
+        }
+
+        static func normalizedTalk(_ value: String) -> String {
+            switch value {
+            case "all", "some", "off": return value
+            default: return "all"
+            }
         }
     }
 
@@ -551,6 +686,8 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private static let key = "floating.v1"
     private static let edgeSnapThreshold: CGFloat = 14.0
+    private static let probeInterval: TimeInterval = 1.0 / 30.0
+    private static let pushHideThreshold: Double = 0.6
 
     private let activity: ActivityStore
     private var panel: CompanionPanel?
@@ -561,6 +698,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     private var inputOverlay: CompanionInputOverlay?
 
     private var timer: AnyCancellable?
+    private var probeTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
     private var appearanceObservation: NSKeyValueObservation?
 
@@ -578,11 +716,33 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     private var useFallback = false
     private var needsPostMountSync = false
 
+    private var mountGeneration = 0
+    private var measureGeneration = 0
+    private var probeGeneration = 0
+    private var probeInFlight = false
+    private var probeWasActive = false
+    private var lastProbeHit: ProbeHit = .none
+    private var lastKnownTucked = false
+
+    private var measuredSize: NSSize = NSSize(width: 128, height: 128)
+    private var hasMeasuredSize = false
+    private var currentVisRect: NSRect = .zero
+    private var lastPlacedState: PlaceState?
+    private var lastPushedFingerprint: PayloadFingerprint?
+    private var lastMeasuredAssetRevision = -1
+    private var lastMeasuredMode = ""
+    private var lastMeasuredScaleIndex = -1
+    private var pendingWearSignal = false
+
+    private var dragStartVisOrigin: NSPoint = .zero
+    private var dragStartedTucked = false
+    private var currentPushRatio: Double = 0
+    private var lastPushSignalTime: TimeInterval = 0
+
     private var fallbackGreeting = false
-    private var fallbackHovered = false
     private var fallbackGreetingTask: DispatchWorkItem?
-    private var lastAppliedSize: NSSize = .zero
     private var lastAppliedMode: String = ""
+    private var lastAppliedScaleIndex: Int = -1
     private var lastAppliedX: Double = .nan
     private var lastAppliedY: Double = .nan
     private var lastAppliedDisplayID: UInt32?
@@ -599,6 +759,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     @Published var options = Options() {
         didSet {
+            guard options != oldValue else { return }
             persistOptions()
             if !suppressReposition {
                 apply()
@@ -610,10 +771,17 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     @Published var clickThrough = false {
         didSet {
-            panel?.ignoresMouseEvents = clickThrough
+            guard clickThrough != oldValue else { return }
+            probeGeneration += 1
+            probeInFlight = false
             if clickThrough {
-                inputOverlay?.clearHoverIfNeeded()
-                inputOverlay?.cancelDragIfNeeded()
+                stopProbeTimer(sendLeaveProbe: true)
+                inputOverlay?.clearFallbackHoverIfNeeded()
+                inputOverlay?.cancelInteraction(notifyCancel: true)
+                panel?.ignoresMouseEvents = true
+            } else {
+                updateMouseIgnoreForCurrentState()
+                updateProbeTimerState()
             }
         }
     }
@@ -662,6 +830,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         }
 
         assetCache.reloadIfNeeded()
+        measuredSize = defaultVisibleSize(for: effectiveMode)
 
         // Upgrade migration: previously saved gear with visible flag absent and enabled panel shows both.
         if options.enabled
@@ -691,12 +860,21 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     func reset() {
         clickThrough = false
+        lastKnownTucked = false
         var next = options
-        next.x = 0.8
-        next.y = 0.1
+        next.x = 0.5
+        next.y = 0.85
         next.displayID = nil
+        suppressReposition = true
         options = next
-        placeAtomically(on: NSScreen.main ?? NSScreen.screens.first)
+        suppressReposition = false
+        lastAppliedX = next.x
+        lastAppliedY = next.y
+        lastAppliedDisplayID = next.displayID
+        if webReady && !useFallback {
+            sendSignal("reset", value: 0)
+        }
+        placeAtomically(on: NSScreen.main ?? NSScreen.screens.first, forcePlace: true)
     }
 
     private func registerObservers() {
@@ -767,7 +945,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     @objc private func screensChanged() {
         guard !dragging, !isEffectivelyHidden else { return }
-        placeAtomically(on: preferredScreen())
+        placeAtomically(on: preferredScreen(), forcePlace: true)
     }
 
     @objc private func handleSystemWillSleep() {
@@ -799,10 +977,14 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     @objc private func handleBuddySaved() {
+        let wasVisible = !isEffectivelyHidden && webReady && !useFallback
         assetCache.invalidate()
         assetCache.reloadIfNeeded()
         lastKnownShowBuddy = showBuddyFlag
         lastKnownBuddyOnly = buddyOnlyFlag
+        if wasVisible && assetCache.hasCompanion {
+            pendingWearSignal = true
+        }
         if !options.enabled {
             var next = options
             next.enabled = true
@@ -818,6 +1000,8 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         milestoneBaseline = nil
         lastKnownShowBuddy = showBuddyFlag
         lastKnownBuddyOnly = buddyOnlyFlag
+        lastKnownTucked = false
+        pendingWearSignal = false
         fallbackGreeting = false
         fallbackGreetingTask?.cancel()
         fallbackGreetingTask = nil
@@ -842,6 +1026,9 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         }
         if !assetCache.hasCompanion {
             fallbackGreeting = false
+            lastKnownTucked = false
+        } else if assetsChanged && webReady && !useFallback && !isEffectivelyHidden {
+            pendingWearSignal = true
         }
         if showChanged || onlyChanged || assetsChanged {
             apply()
@@ -850,10 +1037,17 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
+    // MARK: - Panel & WebView Lifecycle
+
     private func ensurePanelCreated() {
         guard panel == nil else { return }
+        let initialSize = hostWindowSize(
+            for: effectiveMode,
+            visSize: currentVisibleSize(),
+            in: (preferredScreen() ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
         let window = CompanionPanel(
-            contentRect: NSRect(origin: .zero, size: logicalWindowSize(for: effectiveMode)),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false)
@@ -879,16 +1073,24 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
         let overlay = CompanionInputOverlay(frame: container.bounds)
         overlay.autoresizingMask = [.width, .height]
-        overlay.onHover = { [weak self] norm in self?.handleHover(norm) }
-        overlay.onLeave = { [weak self] in self?.handleLeave() }
-        overlay.onDragStart = { [weak self] in self?.handleDragStart() }
-        overlay.onDragMove = { [weak self] origin, pointer in self?.handleDragMove(proposedOrigin: origin, pointer: pointer) }
+        overlay.onResolvePointerDown = { [weak self] point in
+            self?.resolvePointerDown(at: point) ?? (.none, false)
+        }
+        overlay.onPressStart = { [weak self] hit in self?.handlePressStart(hit) }
+        overlay.onPressCancel = { [weak self] in self?.handlePressCancel() }
+        overlay.onSingleClick = { [weak self] hit in self?.handleSingleClick(hit) }
+        overlay.onDoubleClick = { [weak self] in self?.handleDoubleClick() }
+        overlay.onTripleClick = { [weak self] in self?.handleTripleClick() }
+        overlay.onLongPressJump = { [weak self] ms in self?.handleLongPressJump(durationMs: ms) }
+        overlay.onTuckedReunionClick = { [weak self] in self?.handleTuckedReunionClick() }
+        overlay.onDragStart = { [weak self] tucked in self?.handleDragStart(tucked: tucked) }
+        overlay.onDragMove = { [weak self] delta, pointer in self?.handleDragMove(delta: delta, pointer: pointer) }
         overlay.onDragVelocity = { [weak self] velocity in self?.handleDragVelocity(velocity) }
-        overlay.onDragEnd = { [weak self] in self?.handleDragEnd() }
-        overlay.onSingleClick = { [weak self] in self?.handleSingleClick() }
-        overlay.onDoubleClick = { [weak self] in self?.openCompanionsTab() }
+        overlay.onDragEnd = { [weak self] cancelled in self?.handleDragEnd(cancelled: cancelled) }
+        overlay.onFallbackHover = { [weak self] _ in self?.handleFallbackHover() }
         overlay.onBuildContextMenu = { [weak self] in self?.buildContextMenu() }
         overlay.onNudge = { [weak self] dx, dy in self?.nudgeBy(dx: dx, dy: dy) }
+        overlay.onKeyboardAction = { [weak self] in self?.handleKeyboardAction() }
         overlay.onReleaseKeyboardFocus = { [weak self] in self?.releaseKeyboardFocus() }
 
         window.contentView = container
@@ -950,8 +1152,13 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func loadMotionHTML() {
         guard let webView, !useFallback else { return }
+        mountGeneration += 1
+        probeGeneration += 1
+        probeInFlight = false
         webLoaded = true
         webReady = false
+        lastPushedFingerprint = nil
+        lastPlacedState = nil
         let html = """
         <!doctype html>
         <html>
@@ -970,36 +1177,70 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func mountMotionStage() {
         guard let webView, !useFallback else { return }
-        let payload = makePayload()
+        mountGeneration += 1
+        let expectedGen = mountGeneration
+        let snap = currentSnapshot()
+        let payload = makePayload(snapshot: snap)
+        let fp = makeFingerprint(snapshot: snap)
+        let measuredAssetRev = assetCache.revision
+        let measuredMode = snap.mode
+        let measuredScaleIdx = options.size
         needsPostMountSync = false
+
         webView.callAsyncJavaScript(
             """
             const host = document.getElementById('stage');
             if (!host || !globalThis.KMRMotion || typeof globalThis.KMRMotion.mount !== 'function') {
-                return false;
+                return { ok: false };
             }
             if (window.__kmrInstance && typeof window.__kmrInstance.destroy === 'function') {
                 try { window.__kmrInstance.destroy(); } catch (_) {}
             }
             window.__kmrInstance = globalThis.KMRMotion.mount(host);
             if (!window.__kmrInstance || typeof window.__kmrInstance.update !== 'function') {
-                return false;
+                return { ok: false };
             }
             window.__kmrInstance.update(payload);
-            return true;
+            let m = null;
+            if (typeof window.__kmrInstance.measure === 'function') {
+                try { m = window.__kmrInstance.measure(); } catch (_) {}
+            }
+            return {
+                ok: true,
+                w: (m && Number.isFinite(m.w)) ? Number(m.w) : 0,
+                h: (m && Number.isFinite(m.h)) ? Number(m.h) : 0
+            };
             """,
             arguments: ["payload": payload],
             in: nil,
             in: .page
         ) { [weak self] result in
-            guard let self else { return }
-            if case .success(let value) = result, (value as? Bool) == true {
+            guard let self, self.mountGeneration == expectedGen, !self.useFallback else { return }
+            if case .success(let value) = result,
+                let dict = value as? [String: Any],
+                (dict["ok"] as? Bool) == true
+            {
                 self.webReady = true
                 self.webProcessTerminations = 0
+                self.lastPushedFingerprint = fp
+                self.lastMeasuredAssetRevision = measuredAssetRev
+                self.lastMeasuredMode = measuredMode
+                self.lastMeasuredScaleIndex = measuredScaleIdx
+                if let w = dict["w"] as? Double, let h = dict["h"] as? Double, w > 0, h > 0 {
+                    self.applyMeasuredSize(NSSize(width: w, height: h))
+                } else {
+                    self.placeAtomically(on: self.preferredScreen(), forcePlace: true)
+                }
                 if self.needsPostMountSync {
                     self.needsPostMountSync = false
-                    self.syncState()
+                    self.syncState(force: true)
                 }
+                if self.pendingWearSignal {
+                    self.pendingWearSignal = false
+                    self.sendSignal("wear", value: 0)
+                }
+                self.updateMouseIgnoreForCurrentState()
+                self.updateProbeTimerState()
             } else {
                 self.activateFallback()
             }
@@ -1008,6 +1249,9 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func handleWebProcessTerminated() {
         webReady = false
+        probeGeneration += 1
+        probeInFlight = false
+        stopProbeTimer(sendLeaveProbe: false)
         guard !useFallback else { return }
         if webProcessTerminations < 1 {
             webProcessTerminations += 1
@@ -1020,16 +1264,30 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     private func activateFallback() {
         useFallback = true
         webReady = false
+        mountGeneration += 1
+        measureGeneration += 1
+        probeGeneration += 1
+        probeInFlight = false
+        stopProbeTimer(sendLeaveProbe: false)
         if let webView {
+            webView.callAsyncJavaScript(
+                "if (window.__kmrInstance && typeof window.__kmrInstance.destroy === 'function') { try { window.__kmrInstance.destroy(); } catch (_) {} }",
+                arguments: [:],
+                in: nil,
+                in: .page,
+                completionHandler: nil)
             webView.stopLoading()
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
+            webView.configuration.userContentController.removeAllUserScripts()
             webView.removeFromSuperview()
             self.webView = nil
             self.webDelegate = nil
         }
         ensureFallbackHost()
-        syncState()
+        updateMouseIgnoreForCurrentState()
+        placeAtomically(on: preferredScreen(), forcePlace: true)
+        syncState(force: true)
     }
 
     private func ensureFallbackHost() {
@@ -1050,17 +1308,35 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     private func syncPanelAppearanceOnly() {
         panel?.level = options.pinned ? .floating : .normal
         panel?.alphaValue = options.opacity
-        panel?.ignoresMouseEvents = clickThrough
+        updateMouseIgnoreForCurrentState()
+    }
+
+    private func updateMouseIgnoreForCurrentState() {
+        guard let panel else { return }
+        if clickThrough {
+            panel.ignoresMouseEvents = true
+            return
+        }
+        if useFallback || !webReady {
+            panel.ignoresMouseEvents = false
+            return
+        }
+        if dragging || inputOverlay?.isPointerDown == true {
+            panel.ignoresMouseEvents = false
+            return
+        }
+        panel.ignoresMouseEvents = (lastProbeHit == .none)
     }
 
     private func apply() {
         if isEffectivelyHidden {
             timer = nil
-            inputOverlay?.clearHoverIfNeeded()
-            inputOverlay?.cancelDragIfNeeded()
+            stopProbeTimer(sendLeaveProbe: true)
+            inputOverlay?.clearFallbackHoverIfNeeded()
+            inputOverlay?.cancelInteraction(notifyCancel: true)
             releaseKeyboardFocus()
             if webReady {
-                pushPayloadToWeb(makePayload())
+                syncState(force: true)
             }
             panel?.orderOut(nil)
             if !options.enabled {
@@ -1076,18 +1352,30 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         syncPanelAppearanceOnly()
 
         let mode = effectiveMode
-        let targetSize = logicalWindowSize(for: mode)
+        let modeChanged = (mode != lastAppliedMode)
+        let scaleChanged = (options.size != lastAppliedScaleIndex)
         let positionChanged =
             options.x != lastAppliedX
             || options.y != lastAppliedY
             || options.displayID != lastAppliedDisplayID
-        if !dragging && (targetSize != lastAppliedSize || mode != lastAppliedMode || positionChanged || !panel.isVisible) {
-            lastAppliedSize = targetSize
+
+        if modeChanged && lastAppliedMode == "buddy" && mode != "buddy" && lastKnownTucked {
+            lastKnownTucked = false
+            if webReady && !useFallback {
+                sendSignal("reset", value: 0)
+            }
+        }
+
+        if !dragging && (modeChanged || scaleChanged || positionChanged || !panel.isVisible) {
             lastAppliedMode = mode
+            lastAppliedScaleIndex = options.size
             lastAppliedX = options.x
             lastAppliedY = options.y
             lastAppliedDisplayID = options.displayID
-            placeAtomically(size: targetSize, on: preferredScreen())
+            if !hasMeasuredSize || useFallback {
+                measuredSize = defaultVisibleSize(for: mode)
+            }
+            placeAtomically(on: preferredScreen(), forcePlace: false)
         }
 
         if !useFallback && !webLoaded {
@@ -1096,6 +1384,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
         syncState()
         panel.orderFrontRegardless()
+        updateProbeTimerState()
 
         if timer == nil {
             timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect().sink { [weak self] _ in
@@ -1107,15 +1396,20 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     private func handleTick() {
         guard !isEffectivelyHidden else { return }
         if assetCache.reloadIfNeeded() {
+            if webReady && !useFallback && assetCache.hasCompanion {
+                pendingWearSignal = true
+            }
             apply()
             return
         }
         let state = currentSnapshot()
-        if !dragging {
+        if !dragging && inputOverlay?.isPointerDown != true {
             syncState(snapshot: state)
         }
         checkMilestonesIfNeeded(active: state.active, rest: state.rest, mode: state.mode)
     }
+
+    // MARK: - Snapshot & Payload
 
     private struct ActivitySnapshot {
         let mode: String
@@ -1160,6 +1454,26 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             goals: goals)
     }
 
+    private func makeFingerprint(snapshot s: ActivitySnapshot) -> PayloadFingerprint {
+        PayloadFingerprint(
+            assetRevision: assetCache.revision,
+            mode: s.mode,
+            en: L10n.isEnglish,
+            dark: isDarkAppearance,
+            active: s.active,
+            rest: s.rest,
+            status: s.status,
+            presses: s.presses,
+            metersDeci: Int((s.meters * 10.0).rounded()),
+            pressGoal: s.goals.dailyPressGoal,
+            meterGoalDeci: Int((s.goals.dailyCursorGoalMeters * 10.0).rounded()),
+            reduced: isReducedMotion,
+            hidden: isEffectivelyHidden,
+            scaleIndex: options.size,
+            talk: Options.normalizedTalk(options.talk),
+            autoHide: options.autoHide)
+    }
+
     private func makePayload(snapshot: ActivitySnapshot? = nil) -> [String: Any] {
         let s = snapshot ?? currentSnapshot()
         let gearValue: Any = assetCache.parsedGear ?? NSNull()
@@ -1179,6 +1493,9 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             "meterGoal": s.goals.dailyCursorGoalMeters,
             "reduced": isReducedMotion,
             "hidden": isEffectivelyHidden,
+            "scale": Double(scale),
+            "talk": Options.normalizedTalk(options.talk),
+            "autoHide": options.autoHide,
         ]
     }
 
@@ -1194,7 +1511,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             hello: hello,
             legend: legend,
             greeting: fallbackGreeting,
-            hovered: fallbackHovered,
+            talk: Options.normalizedTalk(options.talk),
             status: s.status,
             active: s.active,
             rest: s.rest,
@@ -1205,7 +1522,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             reduced: isReducedMotion)
     }
 
-    private func syncState(snapshot: ActivitySnapshot? = nil) {
+    private func syncState(snapshot: ActivitySnapshot? = nil, force: Bool = false) {
         let s = snapshot ?? currentSnapshot()
         if useFallback {
             ensureFallbackHost()
@@ -1216,7 +1533,36 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             needsPostMountSync = true
             return
         }
-        pushPayloadToWeb(makePayload(snapshot: s))
+
+        let fp = makeFingerprint(snapshot: s)
+        let needsMeasure =
+            assetCache.revision != lastMeasuredAssetRevision
+            || s.mode != lastMeasuredMode
+            || options.size != lastMeasuredScaleIndex
+        guard force || fp != lastPushedFingerprint || needsMeasure else { return }
+
+        lastPushedFingerprint = fp
+        let payload = makePayload(snapshot: s)
+
+        if needsMeasure {
+            let assetRev = assetCache.revision
+            let mode = s.mode
+            let scaleIdx = options.size
+            let triggerWear = pendingWearSignal
+            pendingWearSignal = false
+            pushPayloadAndMeasure(
+                payload,
+                assetRevision: assetRev,
+                mode: mode,
+                scaleIndex: scaleIdx,
+                triggerWear: triggerWear)
+        } else {
+            pushPayloadToWeb(payload)
+            if pendingWearSignal {
+                pendingWearSignal = false
+                sendSignal("wear", value: 0)
+            }
+        }
     }
 
     private func pushPayloadToWeb(_ payload: [String: Any]) {
@@ -1224,6 +1570,83 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         webView.callAsyncJavaScript(
             "if (window.__kmrInstance && typeof window.__kmrInstance.update === 'function') { window.__kmrInstance.update(payload); }",
             arguments: ["payload": payload],
+            in: nil,
+            in: .page,
+            completionHandler: nil)
+    }
+
+    private func pushPayloadAndMeasure(
+        _ payload: [String: Any],
+        assetRevision: Int,
+        mode: String,
+        scaleIndex: Int,
+        triggerWear: Bool
+    ) {
+        guard let webView, webReady, !useFallback else { return }
+        measureGeneration += 1
+        let expectedGen = measureGeneration
+        lastMeasuredAssetRevision = assetRevision
+        lastMeasuredMode = mode
+        lastMeasuredScaleIndex = scaleIndex
+
+        webView.callAsyncJavaScript(
+            """
+            const inst = window.__kmrInstance;
+            if (!inst || typeof inst.update !== 'function') return null;
+            inst.update(payload);
+            if (typeof inst.measure !== 'function') return null;
+            const m = inst.measure();
+            if (!m || !Number.isFinite(m.w) || !Number.isFinite(m.h)) return null;
+            return { w: Number(m.w), h: Number(m.h) };
+            """,
+            arguments: ["payload": payload],
+            in: nil,
+            in: .page
+        ) { [weak self] result in
+            guard let self, self.measureGeneration == expectedGen, self.webReady, !self.useFallback else { return }
+            if case .success(let value) = result,
+                let dict = value as? [String: Any],
+                let w = dict["w"] as? Double,
+                let h = dict["h"] as? Double,
+                w > 0, h > 0
+            {
+                self.applyMeasuredSize(NSSize(width: w, height: h))
+            } else {
+                self.placeAtomically(on: self.preferredScreen(), forcePlace: true)
+            }
+            if triggerWear {
+                self.sendSignal("wear", value: 0)
+            }
+        }
+    }
+
+    private func applyMeasuredSize(_ rawSize: NSSize) {
+        let clamped = NSSize(
+            width: max(32.0, rawSize.width.rounded()),
+            height: max(32.0, rawSize.height.rounded()))
+        measuredSize = clamped
+        hasMeasuredSize = true
+        if !dragging && !isEffectivelyHidden {
+            placeAtomically(on: preferredScreen(), forcePlace: true)
+        }
+    }
+
+    private func sendPlace(_ state: PlaceState, force: Bool = false) {
+        guard let webView, webReady, !useFallback else { return }
+        guard force || state != lastPlacedState else { return }
+        lastPlacedState = state
+        let arg: [String: Any] = [
+            "x": state.x,
+            "y": state.y,
+            "left": state.left,
+            "right": state.right,
+            "top": state.top,
+            "bottom": state.bottom,
+            "shared": state.shared,
+        ]
+        webView.callAsyncJavaScript(
+            "if (window.__kmrInstance && typeof window.__kmrInstance.place === 'function') { window.__kmrInstance.place(info); }",
+            arguments: ["info": arg],
             in: nil,
             in: .page,
             completionHandler: nil)
@@ -1239,74 +1662,395 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             completionHandler: nil)
     }
 
+    // MARK: - 30Hz Local Hit-Test Probe & Dynamic Click-Through
+
+    private func updateProbeTimerState() {
+        let shouldPoll = !isEffectivelyHidden && !clickThrough && webReady && !useFallback
+        if shouldPoll {
+            if probeTimer == nil {
+                let t = Timer(timeInterval: Self.probeInterval, repeats: true) { [weak self] timer in
+                    guard let self else {
+                        timer.invalidate()
+                        return
+                    }
+                    Task { @MainActor [weak self] in
+                        self?.pollPointerProbe()
+                    }
+                }
+                RunLoop.main.add(t, forMode: .common)
+                probeTimer = t
+            }
+        } else {
+            stopProbeTimer(sendLeaveProbe: webReady && !useFallback)
+        }
+    }
+
+    private func stopProbeTimer(sendLeaveProbe: Bool) {
+        probeTimer?.invalidate()
+        probeTimer = nil
+        probeGeneration += 1
+        probeInFlight = false
+        if sendLeaveProbe && probeWasActive && webReady && !useFallback {
+            probeWasActive = false
+            sendNegativeProbe()
+        }
+        lastProbeHit = .none
+    }
+
+    private func sendNegativeProbe() {
+        guard let webView, webReady, !useFallback else { return }
+        webView.callAsyncJavaScript(
+            "if (window.__kmrInstance && typeof window.__kmrInstance.probe === 'function') { window.__kmrInstance.probe(-9999, -9999); }",
+            arguments: [:],
+            in: nil,
+            in: .page,
+            completionHandler: nil)
+    }
+
+    private func pollPointerProbe() {
+        guard !isEffectivelyHidden, !clickThrough, webReady, !useFallback, let panel, let webView else {
+            return
+        }
+
+        // Detect mouse capture loss while pointer is down without installing any global monitor.
+        if inputOverlay?.isPointerDown == true {
+            if (NSEvent.pressedMouseButtons & 1) == 0 {
+                inputOverlay?.cancelInteraction(notifyCancel: true)
+            }
+            return
+        }
+        guard !dragging else { return }
+
+        let mouse = NSEvent.mouseLocation
+        let margin = max(96.0, 120.0 * scale)
+        let proximityFrame = panel.frame.insetBy(dx: -margin, dy: -margin)
+
+        if !proximityFrame.contains(mouse) {
+            if lastProbeHit != .none {
+                lastProbeHit = .none
+                if !clickThrough {
+                    panel.ignoresMouseEvents = true
+                }
+            }
+            if probeWasActive && !probeInFlight {
+                probeWasActive = false
+                sendNegativeProbe()
+            }
+            return
+        }
+
+        guard !probeInFlight else { return }
+        probeInFlight = true
+        probeWasActive = true
+
+        let localX = Double(mouse.x - panel.frame.minX)
+        let localY = Double(panel.frame.maxY - mouse.y)
+        let expectedGen = probeGeneration
+
+        webView.callAsyncJavaScript(
+            """
+            const inst = window.__kmrInstance;
+            if (!inst || typeof inst.probe !== 'function') return null;
+            const hit = inst.probe(x, y) || '';
+            const tucked = typeof inst.tucked === 'function' ? Boolean(inst.tucked()) : false;
+            return { hit: String(hit), tucked };
+            """,
+            arguments: ["x": localX, "y": localY],
+            in: nil,
+            in: .page
+        ) { [weak self] result in
+            guard let self else { return }
+            self.probeInFlight = false
+            guard self.probeGeneration == expectedGen,
+                !self.isEffectivelyHidden,
+                !self.clickThrough,
+                !self.dragging,
+                self.inputOverlay?.isPointerDown != true,
+                let panel = self.panel
+            else {
+                return
+            }
+            if case .success(let value) = result, let dict = value as? [String: Any] {
+                let rawHit = (dict["hit"] as? String) ?? ""
+                let hit = ProbeHit(rawValue: rawHit) ?? .none
+                self.lastProbeHit = hit
+                if let tucked = dict["tucked"] as? Bool {
+                    self.lastKnownTucked = tucked
+                }
+                panel.ignoresMouseEvents = (hit == .none)
+            }
+        }
+    }
+
     // MARK: - Interaction Handlers
 
-    private func handleHover(_ norm: Double) {
-        guard !isEffectivelyHidden, !clickThrough else { return }
-        if useFallback {
-            if !fallbackHovered {
-                fallbackHovered = true
-                syncState()
-            }
-        } else {
-            sendSignal("hover", value: norm)
+    private func resolvePointerDown(at topLeftPoint: NSPoint) -> (hit: ProbeHit, tucked: Bool) {
+        guard !isEffectivelyHidden, !clickThrough else { return (.none, false) }
+        probeGeneration += 1
+        probeInFlight = false
+        panel?.ignoresMouseEvents = false
+
+        if useFallback || !webReady {
+            let mode = effectiveMode
+            return (mode == "counts" ? .stats : .trick, false)
+        }
+        return (lastProbeHit, lastKnownTucked)
+    }
+
+    private func handlePressStart(_ hit: ProbeHit) {
+        guard !isEffectivelyHidden, !clickThrough, hit.isBuddy else { return }
+        if !useFallback && webReady {
+            sendSignal("press", value: 0)
         }
     }
 
-    private func handleLeave() {
+    private func handlePressCancel() {
+        guard !useFallback, webReady else { return }
+        sendSignal("cancel", value: 0)
+    }
+
+    private func handleSingleClick(_ hit: ProbeHit) {
+        guard !isEffectivelyHidden, !clickThrough, hit.isBuddy, effectiveMode != "counts" else { return }
         if useFallback {
-            if fallbackHovered {
-                fallbackHovered = false
-                syncState()
-            }
-        } else {
-            sendSignal("leave", value: 0)
+            triggerFallbackGreeting()
+        } else if webReady {
+            sendSignal(hit.rawValue, value: 0)
         }
     }
 
-    private func handleDragStart() {
+    private func handleDoubleClick() {
+        guard !isEffectivelyHidden, !clickThrough, effectiveMode != "counts" else { return }
+        openCompanionsTab()
+    }
+
+    private func handleTripleClick() {
+        guard !isEffectivelyHidden, !clickThrough, effectiveMode != "counts" else { return }
+        if useFallback {
+            triggerFallbackGreeting()
+        } else if webReady {
+            sendSignal("combo", value: 0)
+        }
+    }
+
+    private func handleLongPressJump(durationMs: Double) {
+        guard !isEffectivelyHidden, !clickThrough, effectiveMode != "counts" else { return }
+        if useFallback {
+            triggerFallbackGreeting()
+        } else if webReady {
+            sendSignal("jump", value: durationMs)
+        }
+    }
+
+    private func handleTuckedReunionClick() {
+        guard !isEffectivelyHidden, !clickThrough, effectiveMode != "counts" else { return }
+        lastKnownTucked = false
+        if !useFallback && webReady {
+            sendSignal("reunion", value: 0)
+        }
+    }
+
+    private func handleFallbackHover() {
+        // In V1.5.1, hover never reveals statistics in buddy-only mode.
+    }
+
+    private func handleDragStart(tucked: Bool) {
         dragging = true
+        probeGeneration += 1
+        probeInFlight = false
+        panel?.ignoresMouseEvents = false
+        dragStartVisOrigin = currentVisRect.origin
+        dragStartedTucked = tucked
+        currentPushRatio = 0
+        lastPushSignalTime = 0
     }
 
-    private func handleDragMove(proposedOrigin: NSPoint, pointer: NSPoint) {
+    private func handleDragMove(delta: NSPoint, pointer: NSPoint) {
         guard let panel, dragging else { return }
-        let adjusted = snappedOriginDuringDrag(proposedOrigin: proposedOrigin, size: panel.frame.size, pointer: pointer)
-        panel.setFrameOrigin(adjusted)
+        let visSize = currentVisibleSize()
+        let proposedVisOrigin = NSPoint(
+            x: dragStartVisOrigin.x + delta.x,
+            y: dragStartVisOrigin.y + delta.y)
+        let proposedVisRect = NSRect(origin: proposedVisOrigin, size: visSize)
+        guard let screen = screenForDrag(proposedVisRect: proposedVisRect, pointer: pointer) else { return }
+
+        let visible = screen.visibleFrame
+        let hasLeftAdj = hasAdjacentScreen(to: screen, edge: .left, matching: proposedVisRect)
+        let hasRightAdj = hasAdjacentScreen(to: screen, edge: .right, matching: proposedVisRect)
+        let hasTopAdj = hasAdjacentScreen(to: screen, edge: .top, matching: proposedVisRect)
+        let hasBottomAdj = hasAdjacentScreen(to: screen, edge: .bottom, matching: proposedVisRect)
+
+        var visOrigin = proposedVisOrigin
+
+        if !hasTopAdj {
+            let maxY = visible.maxY - visSize.height
+            if visOrigin.y > maxY { visOrigin.y = maxY }
+        }
+        if !hasBottomAdj {
+            if visOrigin.y < visible.minY { visOrigin.y = visible.minY }
+        }
+        if !hasLeftAdj {
+            if visOrigin.x < visible.minX { visOrigin.x = visible.minX }
+        }
+        if !hasRightAdj {
+            let maxX = visible.maxX - visSize.width
+            if visOrigin.x > maxX { visOrigin.x = maxX }
+        }
+
+        if options.edgeSnap {
+            let t = Self.edgeSnapThreshold
+            if !hasLeftAdj, abs(visOrigin.x - visible.minX) <= t {
+                visOrigin.x = visible.minX
+            } else if !hasRightAdj, abs((visOrigin.x + visSize.width) - visible.maxX) <= t {
+                visOrigin.x = visible.maxX - visSize.width
+            }
+            if !hasBottomAdj, abs(visOrigin.y - visible.minY) <= t {
+                visOrigin.y = visible.minY
+            } else if !hasTopAdj, abs((visOrigin.y + visSize.height) - visible.maxY) <= t {
+                visOrigin.y = visible.maxY - visSize.height
+            }
+        }
+
+        let nextVisRect = NSRect(
+            x: visOrigin.x.rounded(),
+            y: visOrigin.y.rounded(),
+            width: visSize.width,
+            height: visSize.height)
+        currentVisRect = nextVisRect
+
+        let crossingSharedEdge =
+            (hasLeftAdj && nextVisRect.minX < visible.minX)
+            || (hasRightAdj && nextVisRect.maxX > visible.maxX)
+            || (hasTopAdj && nextVisRect.maxY > visible.maxY)
+            || (hasBottomAdj && nextVisRect.minY < visible.minY)
+
+        let nextPanelRect = computeHostFrame(
+            for: nextVisRect,
+            in: visible,
+            mode: effectiveMode,
+            clampToVisible: !crossingSharedEdge)
+        if panel.frame.size == nextPanelRect.size {
+            if panel.frame.origin != nextPanelRect.origin {
+                panel.setFrameOrigin(nextPanelRect.origin)
+            }
+        } else {
+            panel.setFrame(nextPanelRect, display: true)
+        }
+        updateFocusRingRect(visRect: nextVisRect, panelRect: nextPanelRect)
+
+        let place = makePlaceState(visRect: nextVisRect, panelRect: nextPanelRect, on: screen)
+        sendPlace(place)
+
+        // Edge push detection (buddy mode only, non-shared edges, not already tucked)
+        if effectiveMode == "buddy" && !dragStartedTucked && webReady && !useFallback {
+            let leftOver = !hasLeftAdj ? max(0, visible.minX - proposedVisOrigin.x) : 0
+            let rightOver = !hasRightAdj ? max(0, (proposedVisOrigin.x + visSize.width) - visible.maxX) : 0
+            let bottomOver = !hasBottomAdj ? max(0, visible.minY - proposedVisOrigin.y) : 0
+            let topOver = !hasTopAdj ? max(0, (proposedVisOrigin.y + visSize.height) - visible.maxY) : 0
+            let maxOver = max(max(leftOver, rightOver), max(bottomOver, topOver))
+            let fullDist = max(48.0 * scale, min(visSize.width, visSize.height) * 0.65)
+            let ratio = min(1.0, max(0.0, Double(maxOver / fullDist)))
+            let now = ProcessInfo.processInfo.systemUptime
+            if ratio > 0 {
+                let changedSignificantly = abs(ratio - currentPushRatio) >= 0.02 || currentPushRatio == 0 || ratio >= 1.0
+                if changedSignificantly && (now - lastPushSignalTime >= 0.016 || currentPushRatio == 0 || ratio >= 1.0) {
+                    currentPushRatio = ratio
+                    lastPushSignalTime = now
+                    sendSignal("push", value: ratio)
+                } else {
+                    currentPushRatio = ratio
+                }
+            } else if currentPushRatio > 0 {
+                currentPushRatio = 0
+                lastPushSignalTime = now
+                sendSignal("push", value: 0)
+            }
+        }
     }
 
     private func handleDragVelocity(_ velocity: Double) {
-        guard dragging, !isEffectivelyHidden else { return }
+        guard dragging, !isEffectivelyHidden, !useFallback, webReady else { return }
         sendSignal("drag", value: velocity)
     }
 
-    private func handleDragEnd() {
-        guard let panel else {
-            dragging = false
+    private func handleDragEnd(cancelled: Bool) {
+        let wasTucked = dragStartedTucked
+        let pushRatio = currentPushRatio
+        dragStartedTucked = false
+        currentPushRatio = 0
+        dragging = false
+
+        guard let panel else { return }
+
+        if cancelled {
+            if !isEffectivelyHidden {
+                placeAtomically(on: preferredScreen(), forcePlace: true)
+            }
+            if !useFallback && webReady {
+                sendSignal("cancel", value: 0)
+            }
+            updateMouseIgnoreForCurrentState()
             return
         }
-        let targetScreen = screenForFrame(panel.frame, pointer: NSEvent.mouseLocation)
+
+        let targetScreen = screenForFrame(currentVisRect, pointer: NSEvent.mouseLocation)
+        var finalPlace: PlaceState?
         if let targetScreen {
-            let finalRect = clampedFrame(
-                origin: panel.frame.origin,
-                size: panel.frame.size,
+            let finalVis = clampedVisibleRect(
+                origin: currentVisRect.origin,
+                size: currentVisibleSize(),
                 on: targetScreen,
                 snap: options.edgeSnap)
-            if finalRect.origin != panel.frame.origin {
-                panel.setFrameOrigin(finalRect.origin)
+            currentVisRect = finalVis
+            let finalPanel = computeHostFrame(
+                for: finalVis,
+                in: targetScreen.visibleFrame,
+                mode: effectiveMode,
+                clampToVisible: true)
+            if panel.frame != finalPanel {
+                panel.setFrame(finalPanel, display: true)
             }
-            persistNormalizedPosition(for: finalRect, on: targetScreen)
+            updateFocusRingRect(visRect: finalVis, panelRect: finalPanel)
+            let place = makePlaceState(visRect: finalVis, panelRect: finalPanel, on: targetScreen)
+            finalPlace = place
+            sendPlace(place, force: true)
+            persistNormalizedPosition(for: finalVis, on: targetScreen)
         }
-        dragging = false
-        sendSignal("land", value: 0)
+
+        if !useFallback && webReady {
+            if wasTucked {
+                lastKnownTucked = false
+                sendSignal("reunion", value: 0)
+            } else if effectiveMode == "buddy",
+                pushRatio >= Self.pushHideThreshold,
+                let p = finalPlace,
+                !p.shared,
+                (p.left || p.right || p.top || p.bottom)
+            {
+                lastKnownTucked = true
+                sendSignal("hide", value: 0)
+            } else {
+                if pushRatio > 0 {
+                    sendSignal("push", value: 0)
+                }
+                sendSignal("land", value: 0)
+            }
+        }
+
+        updateMouseIgnoreForCurrentState()
     }
 
-    private func handleSingleClick() {
+    private func handleKeyboardAction() {
         let s = currentSnapshot()
-        guard !isEffectivelyHidden, s.active, !s.rest, s.mode != "counts" else { return }
+        guard !isEffectivelyHidden, s.mode != "counts" else { return }
         if useFallback {
             triggerFallbackGreeting()
-        } else {
-            sendSignal("greet", value: 0)
+        } else if webReady {
+            if lastKnownTucked {
+                lastKnownTucked = false
+                sendSignal("reunion", value: 0)
+            } else {
+                sendSignal("greet", value: 0)
+            }
         }
     }
 
@@ -1332,13 +2076,25 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func nudgeBy(dx: CGFloat, dy: CGFloat) {
         guard let panel, !isEffectivelyHidden else { return }
-        let proposed = NSPoint(x: panel.frame.origin.x + dx, y: panel.frame.origin.y + dy)
-        guard let screen = screenForFrame(NSRect(origin: proposed, size: panel.frame.size), pointer: nil) else {
+        let visSize = currentVisibleSize()
+        let proposedOrigin = NSPoint(x: currentVisRect.origin.x + dx, y: currentVisRect.origin.y + dy)
+        guard let screen = screenForFrame(NSRect(origin: proposedOrigin, size: visSize), pointer: nil) else {
             return
         }
-        let clamped = clampedFrame(origin: proposed, size: panel.frame.size, on: screen, snap: false)
-        panel.setFrameOrigin(clamped.origin)
-        persistNormalizedPosition(for: clamped, on: screen)
+        let clampedVis = clampedVisibleRect(origin: proposedOrigin, size: visSize, on: screen, snap: false)
+        currentVisRect = clampedVis
+        let panelRect = computeHostFrame(for: clampedVis, in: screen.visibleFrame, mode: effectiveMode, clampToVisible: true)
+        if panel.frame != panelRect {
+            panel.setFrame(panelRect, display: true)
+        }
+        updateFocusRingRect(visRect: clampedVis, panelRect: panelRect)
+        let place = makePlaceState(visRect: clampedVis, panelRect: panelRect, on: screen)
+        sendPlace(place)
+        if lastKnownTucked && !useFallback && webReady {
+            lastKnownTucked = false
+            sendSignal("reset", value: 0)
+        }
+        persistNormalizedPosition(for: clampedVis, on: screen)
     }
 
     private func enableKeyboardFocus() {
@@ -1411,13 +2167,148 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
-    // MARK: - Multi-Screen Placement & Snapping
+    // MARK: - Multi-Screen Placement, Sizing & Snapping
 
-    private func logicalWindowSize(for mode: String) -> NSSize {
-        let baseHeight: CGFloat = (mode == "counts") ? 84.0 : 230.0
+    private func defaultVisibleSize(for mode: String) -> NSSize {
+        if useFallback {
+            switch mode {
+            case "counts":
+                return NSSize(width: (240.0 * scale).rounded(), height: (84.0 * scale).rounded())
+            case "buddy":
+                return NSSize(width: (168.0 * scale).rounded(), height: (168.0 * scale).rounded())
+            default:
+                return NSSize(width: (248.0 * scale).rounded(), height: (224.0 * scale).rounded())
+            }
+        }
+        switch mode {
+        case "counts":
+            return NSSize(width: (200.0 * scale).rounded(), height: (52.0 * scale).rounded())
+        case "buddy":
+            return NSSize(width: (128.0 * scale).rounded(), height: (128.0 * scale).rounded())
+        default:
+            return NSSize(width: (200.0 * scale).rounded(), height: (188.0 * scale).rounded())
+        }
+    }
+
+    private func currentVisibleSize() -> NSSize {
+        if useFallback || !hasMeasuredSize {
+            return defaultVisibleSize(for: effectiveMode)
+        }
+        return measuredSize
+    }
+
+    private func hostWindowSize(for mode: String, visSize: NSSize, in visible: NSRect) -> NSSize {
+        if useFallback {
+            return NSSize(
+                width: min(visible.width, visSize.width).rounded(),
+                height: min(visible.height, visSize.height).rounded())
+        }
+        let targetW: CGFloat
+        let targetH: CGFloat
+        if mode == "counts" {
+            targetW = max(visSize.width + 48.0 * scale, 260.0 * scale)
+            targetH = max(visSize.height + 40.0 * scale, 110.0 * scale)
+        } else {
+            targetW = max(visSize.width + 64.0 * scale, 420.0 * scale)
+            targetH = max(visSize.height + 64.0 * scale, 760.0 * scale)
+        }
         return NSSize(
-            width: (272.0 * scale).rounded(),
-            height: (baseHeight * scale).rounded())
+            width: min(visible.width, max(visSize.width, targetW)).rounded(),
+            height: min(visible.height, max(visSize.height, targetH)).rounded())
+    }
+
+    private func computeHostFrame(
+        for visRect: NSRect,
+        in visible: NSRect,
+        mode: String,
+        clampToVisible: Bool
+    ) -> NSRect {
+        let winSize = hostWindowSize(for: mode, visSize: visRect.size, in: visible)
+        if useFallback {
+            return NSRect(origin: visRect.origin, size: winSize)
+        }
+
+        var winX = visRect.midX - winSize.width / 2.0
+        var winY: CGFloat
+
+        if mode == "counts" {
+            winY = visRect.midY - winSize.height / 2.0
+        } else {
+            let jumpHeadroom = 4.5 * visRect.height
+            let spaceAbove = visible.maxY - visRect.minY
+            let spaceBelow = visRect.maxY - visible.minY
+            let nearTop = (visRect.maxY >= visible.maxY - 2.0) || (spaceAbove < jumpHeadroom && spaceBelow > spaceAbove)
+
+            if nearTop {
+                let desiredAboveTop = min(
+                    max(36.0 * scale, winSize.height - jumpHeadroom),
+                    (winSize.height - visRect.height) * 0.5)
+                winY = visRect.maxY + desiredAboveTop - winSize.height
+            } else {
+                let desiredBelowFeet = min(
+                    max(48.0 * scale, winSize.height - jumpHeadroom),
+                    (winSize.height - visRect.height) * 0.5)
+                winY = visRect.minY - desiredBelowFeet
+            }
+        }
+
+        if clampToVisible {
+            let minX = max(visible.minX, visRect.maxX - winSize.width)
+            let maxX = min(visible.maxX - winSize.width, visRect.minX)
+            if minX <= maxX {
+                winX = min(maxX, max(minX, winX))
+            } else {
+                winX = visible.minX
+            }
+
+            let minY = max(visible.minY, visRect.maxY - winSize.height)
+            let maxY = min(visible.maxY - winSize.height, visRect.minY)
+            if minY <= maxY {
+                winY = min(maxY, max(minY, winY))
+            } else {
+                winY = visible.minY
+            }
+        } else {
+            winX = min(visRect.minX, max(visRect.maxX - winSize.width, winX))
+            winY = min(visRect.minY, max(visRect.maxY - winSize.height, winY))
+        }
+
+        return NSRect(x: winX.rounded(), y: winY.rounded(), width: winSize.width, height: winSize.height)
+    }
+
+    private func makePlaceState(visRect: NSRect, panelRect: NSRect, on screen: NSScreen) -> PlaceState {
+        let visible = screen.visibleFrame
+        let tol: CGFloat = 1.0
+        let left = abs(visRect.minX - visible.minX) <= tol
+        let right = abs(visRect.maxX - visible.maxX) <= tol
+        let top = abs(visRect.maxY - visible.maxY) <= tol
+        let bottom = abs(visRect.minY - visible.minY) <= tol
+
+        let shared =
+            (left && hasAdjacentScreen(to: screen, edge: .left, matching: visRect))
+            || (right && hasAdjacentScreen(to: screen, edge: .right, matching: visRect))
+            || (top && hasAdjacentScreen(to: screen, edge: .top, matching: visRect))
+            || (bottom && hasAdjacentScreen(to: screen, edge: .bottom, matching: visRect))
+
+        let localX = Double((visRect.minX - panelRect.minX).rounded())
+        let localY = Double((panelRect.maxY - visRect.maxY).rounded())
+        return PlaceState(
+            x: max(0.0, localX),
+            y: max(0.0, localY),
+            left: left,
+            right: right,
+            top: top,
+            bottom: bottom,
+            shared: shared)
+    }
+
+    private func updateFocusRingRect(visRect: NSRect, panelRect: NSRect) {
+        let localRect = NSRect(
+            x: visRect.minX - panelRect.minX,
+            y: visRect.minY - panelRect.minY,
+            width: visRect.width,
+            height: visRect.height)
+        inputOverlay?.focusRingRect = localRect
     }
 
     private func screenID(for screen: NSScreen) -> UInt32? {
@@ -1434,6 +2325,13 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             return current
         }
         return NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func screenForDrag(proposedVisRect: NSRect, pointer: NSPoint) -> NSScreen? {
+        if let match = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) {
+            return match
+        }
+        return screenForFrame(proposedVisRect, pointer: pointer)
     }
 
     private func screenForFrame(_ rect: NSRect, pointer: NSPoint?) -> NSScreen? {
@@ -1456,13 +2354,14 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         return preferredScreen()
     }
 
-    private func hasAdjacentScreen(to screen: NSScreen, edge: ScreenEdge) -> Bool {
+    private func hasAdjacentScreen(to screen: NSScreen, edge: ScreenEdge, matching rect: NSRect? = nil) -> Bool {
         let f = screen.frame
+        let ref = rect ?? f
         let tol: CGFloat = 4.0
         for other in NSScreen.screens where other !== screen {
             let o = other.frame
-            let overlapY = min(f.maxY, o.maxY) - max(f.minY, o.minY) > 10
-            let overlapX = min(f.maxX, o.maxX) - max(f.minX, o.minX) > 10
+            let overlapY = min(ref.maxY, o.maxY) - max(ref.minY, o.minY) > 4
+            let overlapX = min(ref.maxX, o.maxX) - max(ref.minX, o.minX) > 4
             switch edge {
             case .left:
                 if overlapY && abs(o.maxX - f.minX) <= tol { return true }
@@ -1477,100 +2376,74 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         return false
     }
 
-    private func snappedOriginDuringDrag(proposedOrigin: NSPoint, size: NSSize, pointer: NSPoint) -> NSPoint {
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? preferredScreen() else {
-            return proposedOrigin
-        }
+    private func clampedVisibleRect(origin: NSPoint, size: NSSize, on screen: NSScreen, snap: Bool) -> NSRect {
         let visible = screen.visibleFrame
-        var origin = proposedOrigin
-
-        if !hasAdjacentScreen(to: screen, edge: .top) {
-            let maxY = visible.maxY - size.height
-            if origin.y > maxY { origin.y = maxY }
-        }
-        if !hasAdjacentScreen(to: screen, edge: .bottom) {
-            if origin.y < visible.minY { origin.y = visible.minY }
-        }
-        if !hasAdjacentScreen(to: screen, edge: .left) {
-            if origin.x < visible.minX { origin.x = visible.minX }
-        }
-        if !hasAdjacentScreen(to: screen, edge: .right) {
-            let maxX = visible.maxX - size.width
-            if origin.x > maxX { origin.x = maxX }
-        }
-
-        if options.edgeSnap {
-            let t = Self.edgeSnapThreshold
-            if !hasAdjacentScreen(to: screen, edge: .left), abs(origin.x - visible.minX) <= t {
-                origin.x = visible.minX
-            } else if !hasAdjacentScreen(to: screen, edge: .right),
-                abs((origin.x + size.width) - visible.maxX) <= t
-            {
-                origin.x = visible.maxX - size.width
-            }
-            if !hasAdjacentScreen(to: screen, edge: .bottom), abs(origin.y - visible.minY) <= t {
-                origin.y = visible.minY
-            } else if !hasAdjacentScreen(to: screen, edge: .top),
-                abs((origin.y + size.height) - visible.maxY) <= t
-            {
-                origin.y = visible.maxY - size.height
-            }
-        }
-
-        return origin
-    }
-
-    private func clampedFrame(origin: NSPoint, size: NSSize, on screen: NSScreen, snap: Bool) -> NSRect {
-        let visible = screen.visibleFrame
-        let maxOriginX = max(visible.minX, visible.maxX - size.width)
-        let maxOriginY = max(visible.minY, visible.maxY - size.height)
+        let clampedW = min(visible.width, size.width)
+        let clampedH = min(visible.height, size.height)
+        let maxOriginX = max(visible.minX, visible.maxX - clampedW)
+        let maxOriginY = max(visible.minY, visible.maxY - clampedH)
         var x = min(maxOriginX, max(visible.minX, origin.x))
         var y = min(maxOriginY, max(visible.minY, origin.y))
 
+        let candidate = NSRect(x: x, y: y, width: clampedW, height: clampedH)
         if snap {
             let t = Self.edgeSnapThreshold
-            if !hasAdjacentScreen(to: screen, edge: .left), abs(x - visible.minX) <= t {
+            if !hasAdjacentScreen(to: screen, edge: .left, matching: candidate), abs(x - visible.minX) <= t {
                 x = visible.minX
-            } else if !hasAdjacentScreen(to: screen, edge: .right), abs(x - maxOriginX) <= t {
+            } else if !hasAdjacentScreen(to: screen, edge: .right, matching: candidate), abs(x - maxOriginX) <= t {
                 x = maxOriginX
             }
-            if !hasAdjacentScreen(to: screen, edge: .bottom), abs(y - visible.minY) <= t {
+            if !hasAdjacentScreen(to: screen, edge: .bottom, matching: candidate), abs(y - visible.minY) <= t {
                 y = visible.minY
-            } else if !hasAdjacentScreen(to: screen, edge: .top), abs(y - maxOriginY) <= t {
+            } else if !hasAdjacentScreen(to: screen, edge: .top, matching: candidate), abs(y - maxOriginY) <= t {
                 y = maxOriginY
             }
         }
 
-        return NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+        return NSRect(x: x.rounded(), y: y.rounded(), width: clampedW.rounded(), height: clampedH.rounded())
     }
 
-    private func placeAtomically(size: NSSize? = nil, on screen: NSScreen?) {
+    private func placeAtomically(on screen: NSScreen?, forcePlace: Bool) {
         guard let panel, let screen, !dragging else { return }
-        let targetSize = size ?? logicalWindowSize(for: effectiveMode)
         let visible = screen.visibleFrame
-        let dx = max(0, visible.width - targetSize.width)
-        let dy = max(0, visible.height - targetSize.height)
+        let rawVisSize = currentVisibleSize()
+        let visSize = NSSize(
+            width: min(visible.width, rawVisSize.width).rounded(),
+            height: min(visible.height, rawVisSize.height).rounded())
+        let dx = max(0, visible.width - visSize.width)
+        let dy = max(0, visible.height - visSize.height)
         let nx = min(1.0, max(0.0, options.x.isFinite ? options.x : 0.8))
         let ny = min(1.0, max(0.0, options.y.isFinite ? options.y : 0.1))
-        let origin = NSPoint(
+        let visOrigin = NSPoint(
             x: (visible.minX + dx * CGFloat(nx)).rounded(),
             y: (visible.minY + dy * CGFloat(1.0 - ny)).rounded())
-        let rect = NSRect(origin: origin, size: targetSize)
-        if panel.frame != rect {
-            panel.setFrame(rect, display: true)
+        let visRect = NSRect(origin: visOrigin, size: visSize)
+        currentVisRect = visRect
+
+        let panelRect = computeHostFrame(
+            for: visRect,
+            in: visible,
+            mode: effectiveMode,
+            clampToVisible: true)
+        if panel.frame != panelRect {
+            panel.setFrame(panelRect, display: true)
         }
+        updateFocusRingRect(visRect: visRect, panelRect: panelRect)
+
+        let place = makePlaceState(visRect: visRect, panelRect: panelRect, on: screen)
+        sendPlace(place, force: forcePlace)
     }
 
-    private func persistNormalizedPosition(for frame: NSRect, on screen: NSScreen) {
+    private func persistNormalizedPosition(for visRect: NSRect, on screen: NSScreen) {
         let visible = screen.visibleFrame
-        let dx = visible.width - frame.width
-        let dy = visible.height - frame.height
+        let dx = visible.width - visRect.width
+        let dy = visible.height - visRect.height
         var next = options
         if dx > 0 {
-            next.x = min(1.0, max(0.0, Double((frame.minX - visible.minX) / dx)))
+            next.x = min(1.0, max(0.0, Double((visRect.minX - visible.minX) / dx)))
         }
         if dy > 0 {
-            next.y = min(1.0, max(0.0, Double((visible.maxY - frame.maxY) / dy)))
+            next.y = min(1.0, max(0.0, Double((visible.maxY - visRect.maxY) / dy)))
         }
         next.displayID = screenID(for: screen)
         lastAppliedX = next.x
@@ -1599,7 +2472,10 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
                 in: .page,
                 completionHandler: nil)
         }
-        syncState()
+        if let screen = preferredScreen(), !dragging {
+            placeAtomically(on: screen, forcePlace: true)
+        }
+        syncState(force: true)
     }
 
     // MARK: - Context Menu
@@ -1621,7 +2497,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             action: #selector(menuGreet),
             keyEquivalent: "")
         greetItem.target = self
-        greetItem.isEnabled = snap.active && !snap.rest && snap.mode != "counts"
+        greetItem.isEnabled = snap.mode != "counts"
         menu.addItem(greetItem)
 
         menu.addItem(.separator())
@@ -1666,6 +2542,25 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         sizeParent.submenu = sizeMenu
         menu.addItem(sizeParent)
 
+        // Talk frequency submenu
+        let talkParent = NSMenuItem(title: L10n.t("对白频率", "Speech bubbles"), action: nil, keyEquivalent: "")
+        let talkMenu = NSMenu()
+        let currentTalk = Options.normalizedTalk(options.talk)
+        let talkEntries: [(String, String, Int)] = [
+            (L10n.t("每次", "Always"), "all", 0),
+            (L10n.t("偶尔", "Sometimes"), "some", 1),
+            (L10n.t("关闭", "Off"), "off", 2),
+        ]
+        for (title, value, tag) in talkEntries {
+            let item = NSMenuItem(title: title, action: #selector(menuSetTalk(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            item.state = (currentTalk == value) ? .on : .off
+            talkMenu.addItem(item)
+        }
+        talkParent.submenu = talkMenu
+        menu.addItem(talkParent)
+
         // Opacity submenu
         let opacityParent = NSMenuItem(title: L10n.t("透明度", "Opacity"), action: nil, keyEquivalent: "")
         let opacityMenu = NSMenu()
@@ -1697,6 +2592,14 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         snapItem.target = self
         snapItem.state = options.edgeSnap ? .on : .off
         menu.addItem(snapItem)
+
+        let autoHideItem = NSMenuItem(
+            title: L10n.t("贴边自动躲藏", "Auto-hide at edge"),
+            action: #selector(menuToggleAutoHide),
+            keyEquivalent: "")
+        autoHideItem.target = self
+        autoHideItem.state = options.autoHide ? .on : .off
+        menu.addItem(autoHideItem)
 
         let motionItem = NSMenuItem(
             title: L10n.t("减少动态效果", "Reduce motion"),
@@ -1742,7 +2645,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     @objc private func menuOpenCompanions() { openCompanionsTab() }
-    @objc private func menuGreet() { handleSingleClick() }
+    @objc private func menuGreet() { handleKeyboardAction() }
 
     @objc private func menuSetMode(_ sender: NSMenuItem) {
         let show = sender.tag != 0
@@ -1761,6 +2664,12 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         options.size = sender.tag
     }
 
+    @objc private func menuSetTalk(_ sender: NSMenuItem) {
+        let values = ["all", "some", "off"]
+        guard values.indices.contains(sender.tag) else { return }
+        options.talk = values[sender.tag]
+    }
+
     @objc private func menuSetOpacity(_ sender: NSMenuItem) {
         let value = min(1.0, max(0.5, Double(sender.tag) / 100.0))
         options.opacity = value
@@ -1768,6 +2677,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     @objc private func menuTogglePinned() { options.pinned.toggle() }
     @objc private func menuToggleEdgeSnap() { options.edgeSnap.toggle() }
+    @objc private func menuToggleAutoHide() { options.autoHide.toggle() }
     @objc private func menuToggleReducedMotion() {
         options.reducedMotion.toggle()
         syncState()
@@ -1872,6 +2782,14 @@ struct FloatingSettings: View {
                 }.frame(maxWidth: 170)
                 Slider(value: $panel.options.opacity, in: 0.5...1, step: 0.01) { Text(L10n.t("透明度", "Opacity")) }
                 Text(panel.options.opacity.formatted(.percent)).monospacedDigit()
+            }
+            HStack {
+                Picker(L10n.t("对白频率", "Speech bubbles"), selection: $panel.options.talk) {
+                    Text(L10n.t("每次", "Always")).tag("all")
+                    Text(L10n.t("偶尔", "Sometimes")).tag("some")
+                    Text(L10n.t("关闭", "Off")).tag("off")
+                }.frame(maxWidth: 200)
+                Toggle(L10n.t("贴边自动躲藏", "Auto-hide at edge"), isOn: $panel.options.autoHide)
             }
             HStack {
                 Toggle(L10n.t("置顶", "Pin"), isOn: $panel.options.pinned)

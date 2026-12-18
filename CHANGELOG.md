@@ -2,7 +2,29 @@
 
 # 更新日志 (Changelog)
 
-本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.5.0` 语义化版本，对应好友榜协议版本为 `v1.5`。
+本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.5.1` 语义化版本，对应好友榜协议版本为 `v1.5`。
+
+---
+
+## [v1.5.1]
+
+### 桌面伙伴交互
+
+- **102 位键帽伙伴按角色回应**。开启追踪时支持摸头、点身体、双击打开衣橱与三击彩蛋，并可调节伙伴对白频率。
+- **蓄力弹跳与边缘躲藏**。持续按压并松手可按蓄力弹起约自身高度的 1.5 到 3 倍（受可用空间与减少动态效果限制），支持拖动贴边、向边缘推入躲藏以及拉回重逢。贴边自动躲藏默认关闭。
+- **悬浮窗轮廓与模式细节**。按可见轮廓与装扮贴边，透明区域可穿透，仅伙伴模式下悬停不显示统计数字。
+
+### 修复
+
+- **Windows 好友榜滚动**。修复 Windows 端好友榜滚动时「双人赛 · 猜默契」卡片重复堆积的问题。
+
+### 兼容性与下载
+
+- **协议与数据兼容**。v1.5.1（2026-12-18）面向 macOS 13+ 与 Windows x64，沿用好友榜协议 1.5 与本地数据格式，无服务端改动或新增共享字段。
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank-1.5.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank-1.5.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank_1.5.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/SHA256SUMS.txt)
+
+[上一版 v1.5.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.0) · [查看代码差异](https://github.com/wangerpan/KeyMouseRank/compare/v1.5.0...v1.5.1) · [English](https://github.com/wangerpan/KeyMouseRank/blob/v1.5.1/CHANGELOG.en.md)
 
 ---
 
