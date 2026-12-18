@@ -1016,6 +1016,7 @@ export function FriendsView({
               <div className="row-bar">
                 <strong>🌊 {t("本周挑战 · 滚轮冲浪手", "Weekly Challenge · Scroll Surfer", lang)}</strong>
                 <span style={{ fontSize: 12, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                  {t("约 ", "~", lang)}
                   {Math.min(activeChallenge.scrollGoal ?? 100, activeChallenge.scrollMeters).toFixed(1)} /{" "}
                   {(activeChallenge.scrollGoal ?? 100).toFixed(0)} m
                 </span>
@@ -1033,11 +1034,12 @@ export function FriendsView({
                 <span>
                   {activeChallenge.scrollComplete
                     ? t("已达成小组滚轮冲浪手奖章", "Scroll Surfer badge unlocked!", lang)
-                    : t("全组共同滚轮冲刺 100 米", "Group sprint to 100 m total scroll", lang)}
+                    : t("全组共同滚轮冲刺 100 米（估算）", "Group sprint to 100 m total scroll (est.)", lang)}
                 </span>
                 {(activeChallenge.ownScrollMeters ?? 0) > 0 && (
                   <span>
-                    {t("我的贡献", "My scroll", lang)}: {(activeChallenge.ownScrollMeters ?? 0).toFixed(1)} m
+                    {t("我的贡献", "My scroll", lang)}: {t("约 ", "~", lang)}
+                    {(activeChallenge.ownScrollMeters ?? 0).toFixed(1)} m{t("（估算）", " (est.)", lang)}
                   </span>
                 )}
               </div>

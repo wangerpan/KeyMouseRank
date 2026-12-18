@@ -244,8 +244,8 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
   ];
   const labels: Record<Metric, string> = {
     presses: t("按键", "Keys"),
-    cursor: t("光标", "Cursor"),
-    scroll: t("滚轮", "Scroll"),
+    cursor: t("屏幕光标", "Screen cursor"),
+    scroll: t("滚轮（估算）", "Scroll (est.)"),
     shortcuts: axes[2],
     left: t("左键", "Left"),
     right: t("右键", "Right"),
@@ -254,8 +254,14 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
     notches: t("滚轮格数", "Notches"),
     minutes: t("活跃分钟", "Active min"),
   };
+  const fmtMeters = (v: number) => {
+    if (v === 0) return "0 m";
+    if (v > 0 && v < 0.01) return t("小于 0.01 m", "<0.01 m");
+    if (v < 0 && v > -0.01) return t("大于 -0.01 m", ">-0.01 m");
+    return num(v, Math.abs(v) < 1 ? 2 : 1) + " m";
+  };
   const fmt = (k: Metric, v?: number | null, avg = false) =>
-    v == null ? "—" : k === "cursor" || k === "scroll" ? num(v, 1) + " m" : num(v, avg ? 1 : 0);
+    v == null ? "—" : k === "cursor" || k === "scroll" ? fmtMeters(v) : num(v, avg ? 1 : 0);
   const dayView = (day: string) =>
     index[day] ? (
       <div className="grow-line">
@@ -309,7 +315,7 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
             <p>{label(p)}</p>
             <p>
               {t("日均按键", "Keys/day")} <b>{num(p.sample("presses", true).value)}</b> ·{" "}
-              {num(p.sample("cursor", true).value, 1)} m
+              {fmt("cursor", p.sample("cursor", true).value, true)}
             </p>
             {now.kind === "forming" ? (
               <p>
@@ -323,7 +329,7 @@ export function InsightView({ snapshot: s, catalog, lang, entry, initialDays, cl
                     [t("日期", "Dates"), label(p)],
                     [
                       t("精确数值", "Exact counts"),
-                      num(now.ratios[0][0]) + " " + labels.presses + " · " + num(now.ratios[1][0], 1) + " m",
+                      num(now.ratios[0][0]) + " " + labels.presses + " · " + fmt("cursor", now.ratios[1][0]),
                     ],
                   ];
                   if (now.peak != null) fields.push([t("高峰时段", "Peak hour"), now.peak + ":00"]);

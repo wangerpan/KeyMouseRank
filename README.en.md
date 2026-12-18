@@ -7,8 +7,8 @@
 [简体中文](README.md) · [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.1/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.5.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.1)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
+[![Version](https://img.shields.io/badge/Release-v1.5.2-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.2)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,11 +17,11 @@
 
 **KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
 
-**[Download v1.5.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank-1.5.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank-1.5.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/KeyMouseRank_1.5.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.1/SHA256SUMS.txt)
+**[Download v1.5.2](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.2)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank_1.5.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/SHA256SUMS.txt)
 
-v1.5.1 refines desktop companion interactions for all 102 existing keycap characters on macOS 13+ and Windows x64 with head pats, body taps, double-click access to the wardrobe, triple-click Easter eggs, charge-and-release jumps, and edge hiding, while fixing duplicate Pair Guess card stacking during Windows leaderboard scrolling.
+v1.5.2 (2026-12-18) upgrades cursor distance and scroll tracking on macOS 13+ and Windows x64, segmenting cursor travel per display without double-counting overlaps and keeping conversions consistent across views. Standard mouse wheel notches and continuous scroll input are shown separately, with scroll meters marked as estimates distinct from on-page scroll pixels.
 
-v1.5.1 keeps leaderboard protocol 1.5 and the existing local data format with no server changes or new shared fields. Both the hosted Worker and self-hosted Python server support `pair_guess_v1` opt-in, and older servers degrade gracefully while keeping existing leaderboard and challenge features. [Release notes](CHANGELOG.en.md)
+Existing local data is preserved without recalculation or backfilling missing historical breakdowns. Local storage adds optional aggregates while keeping leaderboard protocol 1.5 with no server changes, no new upload fields, and no coordinate trail logging. [Release notes](CHANGELOG.en.md)
 
 ## Key Features
 
@@ -33,6 +33,7 @@ v1.5.1 keeps leaderboard protocol 1.5 and the existing local data format with no
   - **Personal Growth & Exploration (v1.4)**: Locally derived personal profile with 5-axis radar, freeform dual-range historical comparison, personal records & milestone timelines, per-platform shortcut practice plans, multi-device contribution analytics, and 5 privacy-first 3× PNG share templates.
   - **Growth & Badge Collection (v1.5)**. Awards 10 XP per completed Beijing Time day from local history, tracks 48 personal badges across 7 series with up to 3 pinned badges (badge #33 confirmed by server-side weekly participation), and exports 17 PNG share card templates with static badge artwork and privacy-first defaults.
   - **Desktop Companion & Floating Window (v1.5.1)**. Includes 102 original character-specific vector animations and 30 accessories. The floating window defaults to off with compact counters, buddy only, or both, and hides stat numbers on hover in buddy-only mode. Dragging remembers positions, saving an outfit shows the buddy automatically, edge snapping follows the visible silhouette and accessories, and transparent areas pass clicks through. During active tracking, characters respond to head pats and body taps by role, open the wardrobe on double-click, trigger Easter eggs on triple-click, bounce 1.5 to 3 times their height depending on hold duration on release within available space and Reduce Motion limits, tuck into screen edges when pushed and reunite when pulled back, and offer adjustable dialogue frequency and right-click options with auto-hide on edge snap off by default.
+  - **Cursor Path Distance & Scroll Breakdown (v1.5.2)**. Segments cursor travel by each display's physical size or native DPI while isolating permission and pause boundaries, falling back to estimation when dimensions are missing without logging coordinate trails. Scroll tracking separates wheel notches from continuous input, with macOS counting points while filtering inertia and Windows relying on driver-reported raw wheel deltas to detect non-notch movement.
   - **macOS Desktop Widgets** (WidgetKit Small & Medium) showing daily totals, streak, and friends rank summaries.
 - **Cross-Platform Friends Leaderboard & Group Challenges**
   - Supports multiple groups, 8-character invite codes (with `/join/<CODE>` web landing page), nickname updates, owner transfer, and **single-use 7-day recovery codes (`KMR-REC-...`)** for cross-device migration.
@@ -46,7 +47,7 @@ v1.5.1 keeps leaderboard protocol 1.5 and the existing local data format with no
 ## Data & Privacy Methodology
 
 - **Days align to Beijing Time (`Asia/Shanghai`, UTC+8)** so rankings and streaks remain consistent across time zones.
-- **Cursor Distance**: Only total daily travel distance is accumulated; scroll wheels and middle clicks are tracked separately without polluting cursor distance.
+- **Cursor Distance & Scroll**. Cursor path distance is segmented per display by physical size or native DPI for daily travel estimation without logging coordinate trails or correlating with keystrokes or screen positions. Scroll wheels and middle clicks are tracked separately without polluting cursor distance, and scroll meters are estimates distinct from actual page scroll pixels.
 - **Credential & Transport Security**:
   - Group tokens are stored in the OS credential store (macOS Keychain / Windows Credential Manager).
   - Remote friends endpoints enforce HTTPS (plain HTTP is allowed only for loopback `127.0.0.1` / `localhost`), and all clients explicitly disable HTTP redirects.
@@ -114,6 +115,7 @@ For multi-device LAN HTTPS (Caddy), Docker deployment, consistent SQLite WAL bac
 ## Documentation Index
 
 - **Changelog**: [CHANGELOG.en.md](CHANGELOG.en.md) ([简体中文](CHANGELOG.md))
+- **V1.5.2 Spec & Implementation Notes** — [docs/v1.5.2/roadmap_and_spec.md](docs/v1.5.2/roadmap_and_spec.md), [Implementation Notes](docs/v1.5.2/implementation.en.md)
 - **V1.5.1 Spec, Motion Prototype & Implementation Notes** — [docs/v1.5.1/roadmap_and_spec.md](docs/v1.5.1/roadmap_and_spec.md), [Companion Motion](docs/v1.5.1/companion_motion.html), [Implementation Notes](docs/v1.5.1/implementation.en.md)
 - **V1.5.0 Spec, Prototypes & Implementation Notes** — [docs/v1.5.0/roadmap_and_spec.md](docs/v1.5.0/roadmap_and_spec.md), [UI Prototype](docs/v1.5.0/ui_design.html), [Companion Motion](docs/v1.5.0/companion_motion.html), [Implementation Notes](docs/v1.5.0/implementation.en.md)
 - **V1.4 Spec & UI Prototype**: [docs/v1.4.0/roadmap_and_spec.md](docs/v1.4.0/roadmap_and_spec.md) ([Interactive Prototype](docs/v1.4.0/ui_design.html))

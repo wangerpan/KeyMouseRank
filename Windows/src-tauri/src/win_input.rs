@@ -20,7 +20,10 @@ pub mod platform {
     use windows_sys::Win32::System::RemoteDesktop::{
         WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
     };
-    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows_sys::Win32::UI::HiDpi::{
+        GetDpiForMonitor, SetThreadDpiAwarenessContext,
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI, MDT_RAW_DPI,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::Input::{
         GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
@@ -29,11 +32,12 @@ pub mod platform {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW,
-        RegisterClassW, TranslateMessage, MSG, RI_KEY_BREAK, RI_KEY_E0, RI_MOUSE_HWHEEL,
-        RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_DOWN,
-        RI_MOUSE_MIDDLE_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP,
-        RI_MOUSE_WHEEL, WM_DISPLAYCHANGE, WM_INPUT, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
-        WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        RegisterClassW, SystemParametersInfoW, TranslateMessage, MSG, RI_KEY_BREAK, RI_KEY_E0,
+        RI_MOUSE_HWHEEL, RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP,
+        RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_DOWN,
+        RI_MOUSE_RIGHT_BUTTON_UP, RI_MOUSE_WHEEL, SPI_GETWHEELSCROLLCHARS,
+        SPI_GETWHEELSCROLLLINES, WM_DISPLAYCHANGE, WM_INPUT, WM_POWERBROADCAST, WM_SETTINGCHANGE,
+        WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
 
     use crate::model::{DisplaySpec, MouseButton};
@@ -84,6 +88,50 @@ pub mod platform {
         (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
     }
 
+    fn is_reasonable_dpi(dpi_x: u32, dpi_y: u32) -> bool {
+        (48..=960).contains(&dpi_x) && (48..=960).contains(&dpi_y)
+    }
+
+    fn sanitize_wheel_units(raw: u32) -> Option<u32> {
+        if raw == u32::MAX || raw > 100 {
+            None
+        } else {
+            Some(raw)
+        }
+    }
+
+    pub fn query_wheel_scroll_settings() -> (Option<u32>, Option<u32>) {
+        let mut lines: u32 = 0;
+        let mut chars: u32 = 0;
+        let vertical = unsafe {
+            if SystemParametersInfoW(
+                SPI_GETWHEELSCROLLLINES,
+                0,
+                &mut lines as *mut u32 as *mut _,
+                0,
+            ) != 0
+            {
+                sanitize_wheel_units(lines)
+            } else {
+                None
+            }
+        };
+        let horizontal = unsafe {
+            if SystemParametersInfoW(
+                SPI_GETWHEELSCROLLCHARS,
+                0,
+                &mut chars as *mut u32 as *mut _,
+                0,
+            ) != 0
+            {
+                sanitize_wheel_units(chars)
+            } else {
+                None
+            }
+        };
+        (vertical, horizontal)
+    }
+
     unsafe extern "system" fn enum_monitor_cb(
         hmon: HMONITOR,
         _hdc: HDC,
@@ -97,16 +145,36 @@ pub mod platform {
             let r = info.monitorInfo.rcMonitor;
             let width = (r.right - r.left) as f64;
             let height = (r.bottom - r.top) as f64;
-            let mut dpi_x: u32 = 96;
-            let mut dpi_y: u32 = 96;
-            let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-            if let Some(spec) = DisplaySpec::from_dpi(
+
+            let mut eff_x: u32 = 0;
+            let mut eff_y: u32 = 0;
+            let eff_ok = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut eff_x, &mut eff_y) == 0
+                && is_reasonable_dpi(eff_x, eff_y);
+            let (effective_dpi_x, effective_dpi_y) = if eff_ok {
+                (eff_x as f64, eff_y as f64)
+            } else {
+                (96.0, 96.0)
+            };
+
+            let mut raw_x: u32 = 0;
+            let mut raw_y: u32 = 0;
+            let raw_ok = GetDpiForMonitor(hmon, MDT_RAW_DPI, &mut raw_x, &mut raw_y) == 0
+                && is_reasonable_dpi(raw_x, raw_y);
+            let (phys_dpi_x, phys_dpi_y) = if raw_ok {
+                (raw_x as f64, raw_y as f64)
+            } else {
+                (effective_dpi_x, effective_dpi_y)
+            };
+
+            if let Some(spec) = DisplaySpec::from_dpi_with_effective(
                 r.left as f64,
                 r.top as f64,
                 width,
                 height,
-                dpi_x.max(72) as f64,
-                dpi_y.max(72) as f64,
+                phys_dpi_x,
+                phys_dpi_y,
+                effective_dpi_x,
+                effective_dpi_y,
             ) {
                 displays.push(spec);
             }
@@ -117,12 +185,16 @@ pub mod platform {
     pub fn enumerate_displays() -> Vec<DisplaySpec> {
         let mut displays = Vec::new();
         unsafe {
+            let prev_ctx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             EnumDisplayMonitors(
                 ptr::null_mut(),
                 ptr::null(),
                 Some(enum_monitor_cb),
                 &mut displays as *mut _ as LPARAM,
             );
+            if !prev_ctx.is_null() {
+                SetThreadDpiAwarenessContext(prev_ctx);
+            }
         }
         displays
     }
@@ -154,10 +226,28 @@ pub mod platform {
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_DISPLAYCHANGE => {
-                if let Some(lock) = HOOK_STATE.get() {
-                    if let Ok(state) = lock.lock() {
-                        if let Ok(mut eng) = state.engine.lock() {
-                            eng.set_displays(enumerate_displays());
+                let displays = enumerate_displays();
+                if let Some(engine) = HOOK_STATE
+                    .get()
+                    .and_then(|lock| lock.lock().ok().map(|s| Arc::clone(&s.engine)))
+                {
+                    if let Ok(mut eng) = engine.lock() {
+                        eng.set_displays(displays);
+                    }
+                }
+                0
+            }
+            WM_SETTINGCHANGE => {
+                let (lines, chars) = query_wheel_scroll_settings();
+                let displays = enumerate_displays();
+                if let Some(engine) = HOOK_STATE
+                    .get()
+                    .and_then(|lock| lock.lock().ok().map(|s| Arc::clone(&s.engine)))
+                {
+                    if let Ok(mut eng) = engine.lock() {
+                        eng.set_wheel_scroll_settings(lines, chars);
+                        if eng.displays != displays {
+                            eng.set_displays(displays);
                         }
                     }
                 }
@@ -311,16 +401,17 @@ pub mod platform {
                     }
                 }
             }
+            let cursor_pos = has_pt.then_some((pt.x as f64, pt.y as f64));
             if (flags & RI_MOUSE_WHEEL) != 0 {
                 let delta = mouse.Anonymous.Anonymous.usButtonData as i16;
                 if let Ok(mut eng) = state.engine.lock() {
-                    eng.record_scroll_at(now, delta, false);
+                    eng.record_scroll_at_pos(now, delta, false, cursor_pos);
                 }
             }
             if (flags & RI_MOUSE_HWHEEL) != 0 {
                 let delta = mouse.Anonymous.Anonymous.usButtonData as i16;
                 if let Ok(mut eng) = state.engine.lock() {
-                    eng.record_scroll_at(now, delta, true);
+                    eng.record_scroll_at_pos(now, delta, true, cursor_pos);
                 }
             }
             if has_pt && (mouse.lLastX != 0 || mouse.lLastY != 0) {
@@ -333,8 +424,10 @@ pub mod platform {
 
     pub fn spawn_raw_input_listener(engine: Arc<Mutex<ActivityEngine>>, app_handle: Option<AppHandle>) {
         let displays = enumerate_displays();
+        let (scroll_lines, scroll_chars) = query_wheel_scroll_settings();
         if let Ok(mut eng) = engine.lock() {
             eng.set_displays(displays);
+            eng.set_wheel_scroll_settings(scroll_lines, scroll_chars);
         }
         let reveal_msg = win_system::reveal_window_message_id();
         let _ = HOOK_STATE.set(Mutex::new(HookState {
@@ -353,6 +446,7 @@ pub mod platform {
         std::thread::Builder::new()
             .name("kmr-raw-input".to_string())
             .spawn(move || unsafe {
+                let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 let hinstance = GetModuleHandleW(ptr::null());
                 let class_name = wide("KeyMouseRankRawInputWindow_v1");
                 let wc = WNDCLASSW {

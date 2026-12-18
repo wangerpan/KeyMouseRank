@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { DashboardSnapshot, RhythmBucket } from "../types";
 import { t, type ResolvedLang } from "../i18n";
-import { cursorMeters } from "../utils/metrics";
+import { cursorMeters, formatScrollDetails, scrollMeters } from "../utils/metrics";
 import { computeDayTags } from "../utils/dayTags";
 
 function slotLabel(slot: number): string {
@@ -33,7 +33,8 @@ export function RhythmView({ snapshot, lang }: { snapshot: DashboardSnapshot; la
   );
 
   const cMeters = cursorMeters(stats, snapshot.estimatedMetersPerPoint);
-  const sMeters = stats.scroll ? (stats.scroll.verticalPoints + stats.scroll.horizontalPoints) * (0.0254 / 72) : 0;
+  const sMeters = scrollMeters(stats);
+  const scrollSummary = formatScrollDetails(stats, lang);
   const dayTags = useMemo(() => computeDayTags(stats, cMeters, sMeters, lang), [stats, cMeters, sMeters, lang]);
 
   const goals = snapshot.settings.goals ?? {
@@ -135,6 +136,12 @@ export function RhythmView({ snapshot, lang }: { snapshot: DashboardSnapshot; la
           <span>18:00</span>
           <span>24:00</span>
         </div>
+        {scrollSummary && (
+          <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.4 }}>
+            {t("今日滚动：", "Today's scroll: ", lang)}
+            {scrollSummary}
+          </div>
+        )}
       </div>
 
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>

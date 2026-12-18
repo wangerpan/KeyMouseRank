@@ -2,7 +2,25 @@
 
 # 更新日志 (Changelog)
 
-本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.5.1` 语义化版本，对应好友榜协议版本为 `v1.5`。
+本文档记录 KeyMouseRank 的主要版本变更。版本号在客户端包配置中遵循 `1.5.2` 语义化版本，对应好友榜协议版本为 `v1.5`。
+
+---
+
+## [v1.5.2]
+
+### 统计口径与换算
+
+- **分屏光标路径里程**。统计光标在屏幕上的移动路径里程，按各显示器物理尺寸或原始 DPI 分段计算，重叠区域不重复计入，缺失物理尺寸时回退估算。
+- **跨视图统一换算**。新增里程在相同设备、统计范围与共享时段下的概览、历史、分享、好友榜与挑战中保持统一换算，并隔离授权与暂停状态边界。
+- **滚轮格数与连续输入**。普通鼠标滚轮显示格数，连续输入另行统计，macOS 记录点数并过滤惯性滚动，Windows 按原始滚轮增量识别非整格并累计等效点，不保证能识别所有驱动。滚动米数标明为估算值，不同于页面实际滚动像素。
+
+### 兼容性与下载
+
+- **数据与协议兼容**。v1.5.2（2026-12-18）面向 macOS 13+ 与 Windows x64，保留旧数据不重算且不补写历史缺失分项。本地新增可选聚合项，不记录坐标轨迹，沿用好友榜协议 1.5，无服务端改动或新增上传字段。
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank_1.5.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/SHA256SUMS.txt)
+
+[上一版 v1.5.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.1) · [查看代码差异](https://github.com/wangerpan/KeyMouseRank/compare/v1.5.1...v1.5.2) · [English](https://github.com/wangerpan/KeyMouseRank/blob/v1.5.2/CHANGELOG.en.md)
 
 ---
 

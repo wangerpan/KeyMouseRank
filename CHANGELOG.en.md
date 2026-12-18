@@ -2,7 +2,25 @@
 
 # Changelog
 
-This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.5.1` targeting leaderboard server protocol `v1.5`.
+This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.5.2` targeting leaderboard server protocol `v1.5`.
+
+---
+
+## [v1.5.2]
+
+### Metrics & Conversions
+
+- **Per-Display Cursor Path Distance**. Tracks cursor path distance across screens using each display's physical size or native DPI per segment without double-counting overlaps, falling back to estimates when physical dimensions are unavailable.
+- **Unified Conversion Across Views**. Applies consistent distance conversion across Overview, History, Share, Friends, and Challenges for matching device, range, and shared-window scopes while isolating permission and pause boundaries.
+- **Scroll Notches & Continuous Input**. Standard mouse wheels report notches while continuous input is tracked separately, recording inertia-filtered points on macOS and accumulating equivalent points from non-detent raw wheel deltas on Windows without guaranteeing support for every driver. Estimated scroll meters are labeled as estimates and differ from actual page scroll pixels.
+
+### Compatibility & Downloads
+
+- **Data & Protocol Compatibility**. v1.5.2 (2026-12-18) targets macOS 13+ and Windows x64, preserving legacy data without recalculation or backfilling missing historical breakdowns. Local storage adds optional aggregates without recording coordinate trajectories, and leaderboard protocol 1.5 remains unchanged with no server updates or new upload fields.
+
+[macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank_1.5.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/SHA256SUMS.txt)
+
+[Previous release v1.5.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.1) · [Compare changes](https://github.com/wangerpan/KeyMouseRank/compare/v1.5.1...v1.5.2)
 
 ---
 

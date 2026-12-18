@@ -7,7 +7,8 @@ pub const REFERENCE_METERS_PER_POINT: f64 = 0.0254 / 72.0;
 /// Windows 96 DPI logical pixels scaled to macOS 72 pt/inch reference for fair leaderboard ranking.
 pub const WINDOWS_TO_REFERENCE_POINT_SCALE: f64 = 72.0 / 96.0;
 pub const POINTS_PER_NOTCH: f64 = 54.0;
-pub const WIN_WHEEL_DELTA: f64 = 120.0;
+pub const WIN_WHEEL_DELTA_UNITS: u32 = 120;
+pub const WIN_WHEEL_DELTA: f64 = WIN_WHEEL_DELTA_UNITS as f64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MouseButton {
@@ -25,7 +26,7 @@ pub struct CursorDistance {
     pub meters: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DisplaySpec {
     pub x: f64,
     pub y: f64,
@@ -33,6 +34,8 @@ pub struct DisplaySpec {
     pub height: f64,
     pub horizontal_meters_per_px: f64,
     pub vertical_meters_per_px: f64,
+    pub effective_dpi_x: f64,
+    pub effective_dpi_y: f64,
 }
 
 impl DisplaySpec {
@@ -47,16 +50,48 @@ impl DisplaySpec {
             height,
             horizontal_meters_per_px: mm_width / (1_000.0 * width),
             vertical_meters_per_px: mm_height / (1_000.0 * height),
+            effective_dpi_x: 96.0,
+            effective_dpi_y: 96.0,
         })
     }
 
     pub fn from_dpi(x: f64, y: f64, width: f64, height: f64, dpi_x: f64, dpi_y: f64) -> Option<Self> {
-        if width <= 0.0 || height <= 0.0 || dpi_x <= 0.0 || dpi_y <= 0.0 {
+        Self::from_dpi_with_effective(x, y, width, height, dpi_x, dpi_y, dpi_x, dpi_y)
+    }
+
+    pub fn from_dpi_with_effective(
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        dpi_x: f64,
+        dpi_y: f64,
+        effective_dpi_x: f64,
+        effective_dpi_y: f64,
+    ) -> Option<Self> {
+        if width <= 0.0
+            || height <= 0.0
+            || !dpi_x.is_finite()
+            || !dpi_y.is_finite()
+            || dpi_x <= 0.0
+            || dpi_y <= 0.0
+        {
             return None;
         }
         let mm_w = (width / dpi_x) * 25.4;
         let mm_h = (height / dpi_y) * 25.4;
-        Self::new(x, y, width, height, mm_w, mm_h)
+        let mut spec = Self::new(x, y, width, height, mm_w, mm_h)?;
+        spec.effective_dpi_x = if effective_dpi_x.is_finite() && effective_dpi_x > 0.0 {
+            effective_dpi_x
+        } else {
+            96.0
+        };
+        spec.effective_dpi_y = if effective_dpi_y.is_finite() && effective_dpi_y > 0.0 {
+            effective_dpi_y
+        } else {
+            96.0
+        };
+        Some(spec)
     }
 
     pub fn contains(&self, px: f64, py: f64) -> bool {
@@ -67,14 +102,22 @@ impl DisplaySpec {
         (dx * self.horizontal_meters_per_px).hypot(dy * self.vertical_meters_per_px)
     }
 
+    pub fn segment_interval(&self, start_x: f64, start_y: f64, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let (x0, x1) = interval(start_x, dx, self.x, self.x + self.width)?;
+        let (y0, y1) = interval(start_y, dy, self.y, self.y + self.height)?;
+        let lower = x0.max(y0);
+        let upper = x1.min(y1);
+        if upper > lower {
+            Some((lower, upper))
+        } else {
+            None
+        }
+    }
+
     pub fn fraction(&self, start_x: f64, start_y: f64, dx: f64, dy: f64) -> f64 {
-        let Some((x0, x1)) = interval(start_x, dx, self.x, self.x + self.width) else {
-            return 0.0;
-        };
-        let Some((y0, y1)) = interval(start_y, dy, self.y, self.y + self.height) else {
-            return 0.0;
-        };
-        (x1.min(y1) - x0.max(y0)).max(0.0)
+        self.segment_interval(start_x, start_y, dx, dy)
+            .map(|(lower, upper)| upper - lower)
+            .unwrap_or(0.0)
     }
 
     pub fn meters_per_point(&self) -> f64 {
@@ -102,12 +145,45 @@ impl CursorDistance {
             self.meters += display.distance(dx, dy);
             return;
         }
+        let mut uncovered: Vec<(f64, f64)> = vec![(0.0, 1.0)];
+        let mut covered_frac = 0.0_f64;
+        let mut covered_meters = 0.0_f64;
         for display in displays {
-            let frac = display.fraction(start_x, start_y, dx, dy);
-            if frac > 0.0 {
-                self.points += length * frac;
-                self.meters += display.distance(dx, dy) * frac;
+            let Some((d0, d1)) = display.segment_interval(start_x, start_y, dx, dy) else {
+                continue;
+            };
+            let mut next_uncovered = Vec::with_capacity(uncovered.len() + 1);
+            let mut display_frac = 0.0_f64;
+            for (u0, u1) in uncovered {
+                if d1 <= u0 || d0 >= u1 {
+                    next_uncovered.push((u0, u1));
+                } else {
+                    let o0 = u0.max(d0);
+                    let o1 = u1.min(d1);
+                    if o1 > o0 {
+                        display_frac += o1 - o0;
+                    }
+                    if o0 > u0 {
+                        next_uncovered.push((u0, o0));
+                    }
+                    if u1 > o1 {
+                        next_uncovered.push((o1, u1));
+                    }
+                }
             }
+            uncovered = next_uncovered;
+            if display_frac > 0.0 {
+                covered_frac += display_frac;
+                covered_meters += display.distance(dx, dy) * display_frac;
+            }
+            if uncovered.is_empty() {
+                break;
+            }
+        }
+        let clamped_frac = covered_frac.clamp(0.0, 1.0);
+        if clamped_frac > 0.0 {
+            self.points += length * clamped_frac;
+            self.meters += covered_meters;
         }
     }
 }
@@ -154,17 +230,22 @@ pub struct MouseScroll {
     pub horizontal_points: f64,
     #[serde(default)]
     pub notches: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discrete_notches: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuous_points: Option<f64>,
 }
 
 impl MouseScroll {
+    /// Stateless single-event conversion using the reference scroll scale (no cross-event remainder accumulation).
     pub fn normalize_wheel_delta(raw_delta: i16, horizontal: bool) -> (f64, f64, u64) {
-        let abs_delta = (raw_delta as i32).abs() as f64;
-        if abs_delta == 0.0 {
+        let abs_delta = (raw_delta as i32).unsigned_abs();
+        if abs_delta == 0 {
             return (0.0, 0.0, 0);
         }
-        let ticks = abs_delta / WIN_WHEEL_DELTA;
+        let ticks = abs_delta as f64 / WIN_WHEEL_DELTA;
         let pts = ticks * POINTS_PER_NOTCH;
-        let notches = (abs_delta / WIN_WHEEL_DELTA).round().max(1.0) as u64;
+        let notches = (abs_delta / WIN_WHEEL_DELTA_UNITS) as u64;
         if horizontal {
             (0.0, pts, notches)
         } else {
@@ -180,6 +261,36 @@ impl MouseScroll {
             self.horizontal_points += horizontal;
         }
         self.notches += notches;
+    }
+
+    pub fn record_with_continuous(
+        &mut self,
+        vertical: f64,
+        horizontal: f64,
+        notches: u64,
+        continuous: Option<f64>,
+    ) {
+        self.record_with_discrete(vertical, horizontal, notches, None, continuous);
+    }
+
+    pub fn record_with_discrete(
+        &mut self,
+        vertical: f64,
+        horizontal: f64,
+        notches: u64,
+        discrete_notches: Option<u64>,
+        continuous: Option<f64>,
+    ) {
+        self.discrete_notches = match (self.discrete_notches, discrete_notches) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(self.notches) + b.unwrap_or(notches)),
+        };
+        self.record(vertical, horizontal, notches);
+        if let Some(c) = continuous {
+            if c >= 0.0 && c.is_finite() {
+                self.continuous_points = Some(self.continuous_points.unwrap_or(0.0) + c);
+            }
+        }
     }
 
     pub fn total_meters(&self) -> f64 {
@@ -328,7 +439,13 @@ impl DailyActivity {
         }
         if let Some(sc) = &other.scroll {
             let target = self.scroll.get_or_insert_with(MouseScroll::default);
-            target.record(sc.vertical_points, sc.horizontal_points, sc.notches);
+            target.record_with_discrete(
+                sc.vertical_points,
+                sc.horizontal_points,
+                sc.notches,
+                sc.discrete_notches,
+                sc.continuous_points,
+            );
         }
     }
 }

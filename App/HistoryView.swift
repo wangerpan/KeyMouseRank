@@ -10,6 +10,7 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
     case middle = "中键"
     case clicks = "点击合计"
     case notches = "滚轮格数"
+    case continuousScroll = "连续滚动"
     case active = "活跃分钟"
 
     var id: Self { self }
@@ -18,13 +19,14 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
         switch self {
         case .presses: return L10n.t("按键次数", "Presses")
         case .distance: return L10n.t("光标距离", "Distance")
-        case .scroll: return L10n.t("滚轮距离", "Scroll")
+        case .scroll: return L10n.t("滚动估算距离", "Est. Scroll Distance")
         case .shortcuts: return L10n.t("快捷键", "Shortcuts")
         case .left: return L10n.t("左键", "Left Click")
         case .right: return L10n.t("右键", "Right Click")
         case .middle: return L10n.t("中键", "Middle Click")
         case .clicks: return L10n.t("点击合计", "Total clicks")
-        case .notches: return L10n.t("滚轮格数", "Notches")
+        case .notches: return L10n.t("滚轮格数", "Scroll Notches")
+        case .continuousScroll: return L10n.t("连续滚动", "Continuous Scroll")
         case .active: return L10n.t("活跃分钟", "Active Min")
         }
     }
@@ -32,15 +34,40 @@ enum HistoryMetric: String, CaseIterable, Identifiable {
     var unit: String {
         switch self {
         case .distance, .scroll: L10n.t("米", "m")
-        case .notches: L10n.t("格", "")
+        case .notches: L10n.t("格", "notches")
+        case .continuousScroll: L10n.t("点", "pt")
         case .active: L10n.t("分钟", "min")
         default: L10n.t("次", "")
         }
     }
 
+    var helpText: String? {
+        switch self {
+        case .distance:
+            return L10n.t("屏幕上的光标移动距离按显示器尺寸换算，旧记录按当前主屏幕估算。",
+                          "On-screen cursor distance is scaled by display DPI; older entries use main display.")
+        case .scroll:
+            return L10n.t("基于滚轮与触控滚动量按参考尺寸估算的距离。",
+                          "Estimated scroll distance scaled from wheel and continuous scroll points.")
+        case .notches:
+            return L10n.t("普通鼠标滚轮格数（不含连续滚动输入）。",
+                          "Mouse wheel notches (excluding continuous scroll input).")
+        case .continuousScroll:
+            return L10n.t("触控板等连续滚动输入的累计点数；旧记录未单独记录时显示为暂无。",
+                          "Accumulated continuous scroll points (such as trackpad input); older records without this field show no data.")
+        default:
+            return nil
+        }
+    }
+
     func formatted(_ value: Double?) -> String {
-        guard let value else { return L10n.t("暂无记录", "No data") }
+        guard let value, value.isFinite else { return L10n.t("暂无记录", "No data") }
         if self == .distance || self == .scroll { return CursorDistance.formatted(meters: value) }
+        if self == .continuousScroll {
+            let digits = abs(value) > 0 && abs(value) < 10 ? 2 : 1
+            let num = value.formatted(.number.precision(.fractionLength(0...digits)))
+            return unit.isEmpty ? num : "\(num) \(unit)"
+        }
         let num = value.formatted(.number.precision(.fractionLength(0)))
         return unit.isEmpty ? num : "\(num) \(unit)"
     }
@@ -62,6 +89,7 @@ struct HistoryDay {
         case .middle: return record.mouseClicks?.middle.map(Double.init)
         case .clicks: return record.mouseClicks.map { Double($0.totalCount) }
         case .notches: return record.scroll.map { Double($0.notches) }
+        case .continuousScroll: return record.scroll?.continuousPoints
         case .active: return record.rhythm.map { Double(RhythmDay($0).total.activeMinutes) }
         }
     }
@@ -176,7 +204,7 @@ struct HistoryView: View {
         switch metric {
         case .presses: MedalActions.view("keys", day: activity.today)
         case .clicks, .left, .right, .middle: MedalActions.view("clicks", day: activity.today)
-        case .scroll, .notches: MedalActions.view("scroll", day: activity.today)
+        case .scroll, .notches, .continuousScroll: MedalActions.view("scroll", day: activity.today)
         default: break
         }
     }
@@ -258,8 +286,8 @@ struct HistoryView: View {
                             L10n.t("日均 \(HistoryMetric.distance.formatted($0 / Double(distance.count)))",
                                    "Avg \(HistoryMetric.distance.formatted($0 / Double(distance.count)))/d") + deltaSuffix(current: distance.value, previous: previousRange.meters)
                         })
-                    .help(L10n.t("光标距离按显示器尺寸换算，旧记录按当前主屏幕估算。",
-                                 "Cursor distance is scaled by display DPI; older entries use main display."))
+                    .help(L10n.t("屏幕上的光标移动距离按显示器尺寸换算，旧记录按当前主屏幕估算。",
+                                 "On-screen cursor distance is scaled by display DPI; older entries use main display."))
                 summary(L10n.t("快捷键", "Shortcuts"), symbol: "command", value: HistoryMetric.shortcuts.formatted(shortcuts.value),
                         note: L10n.t("活跃 \(HistoryMetric.active.formatted(active.value))",
                                      "Active \(HistoryMetric.active.formatted(active.value))") + timingCoverage)
@@ -335,6 +363,7 @@ struct HistoryView: View {
                             Text(metric.formatted(day.value(metric))).fontWeight(.medium).monospacedDigit()
                         }
                         .font(.caption)
+                        .help(metric.helpText ?? "")
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -478,7 +507,7 @@ private struct HistoryTrend: View {
         let maximum = values.compactMap { $0 }.max() ?? 0
         let step = pow(10, floor(log10(maximum > 0 ? maximum : 1))) / 2
         let axisMax = maximum > 0 ? ceil(maximum / step) * step : 0
-        let axisDigits = axisMax >= 10 ? 0 : 2
+        let axisDigits = axisMax >= 10 ? 0 : (axisMax > 0 && axisMax < 0.01 ? 3 : 2)
         let axisFormat = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...axisDigits))
         return VStack(alignment: .leading, spacing: 5) {
             Text(metric.unit.isEmpty ? metric.displayName : "\(metric.displayName) (\(metric.unit))").font(.caption).foregroundStyle(.secondary)

@@ -20,10 +20,12 @@ pub fn validate(days: &Days, year: Option<&str>) -> Result<(), String> {
                 .screen_distance
                 .as_ref()
                 .is_some_and(|d| !valid(d.points) || !valid(d.meters))
-            || record
-                .scroll
-                .as_ref()
-                .is_some_and(|s| !valid(s.vertical_points) || !valid(s.horizontal_points))
+            || record.scroll.as_ref().is_some_and(|s| {
+                !valid(s.vertical_points)
+                    || !valid(s.horizontal_points)
+                    || s.discrete_notches.is_some_and(|d| d > s.notches)
+                    || s.continuous_points.is_some_and(|c| !valid(c))
+            })
             || record
                 .rhythm
                 .iter()

@@ -16,12 +16,12 @@ struct JourneyScreen: View {
           }.keyboardShortcut(.cancelAction)
           Text(date).font(.title2.bold())
           Text(L10n.t("本机按键", "Local keys") + " · " + row.presses.formatted())
-          Text(L10n.t("光标移动", "Pointer") + " · " + String(format: "%.1f m", row.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)))
+          Text(L10n.t("屏幕光标移动", "On-screen pointer") + " · " + String(format: "%.1f m", row.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)))
           if let clicks = row.mouseClicks {
             Text(L10n.t("点击", "Clicks") + " · " + clicks.totalCount.formatted())
           }
-          if let scroll = row.scroll {
-            Text(L10n.t("滚轮", "Scroll") + " · " + String(format: "%.2f m", scroll.totalMeters))
+          if let scrollSummary = row.scroll?.formattedSummary() {
+            Text(L10n.t("滚动", "Scroll") + " · " + scrollSummary)
           }
           ForEach(row.topKeys.prefix(5)) { key in
             Text("\(LocalizedKeyName.display(key.name)) × \(key.count)")

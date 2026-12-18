@@ -9,8 +9,9 @@ use crate::model::{
     normalize_appearance_name, normalize_keyboard_layout, normalize_language_name, normalize_theme_name,
     ActivityFile, AppSettings, BackupImportMode, ChallengeScore, CursorDistance, DailyActivity,
     DashboardSnapshot, DisplaySpec, ExternalDeviceSnapshot, ExternalDeviceSummary, LocalHistoryBackup,
-    MouseButton, MouseClicks, MouseScroll, SharedScore, TrackingStatus, REFERENCE_METERS_PER_POINT,
-    WINDOWS_TO_REFERENCE_POINT_SCALE,
+    MouseButton, MouseClicks, MouseScroll, SharedScore, TrackingStatus, POINTS_PER_NOTCH,
+    REFERENCE_METERS_PER_POINT, WINDOWS_TO_REFERENCE_POINT_SCALE, WIN_WHEEL_DELTA,
+    WIN_WHEEL_DELTA_UNITS,
 };
 use crate::time_util::{
     beijing_day_key, beijing_now, compute_workday_streak, is_valid_day_key, minute_stamp,
@@ -26,9 +27,7 @@ struct PendingMove {
     started_at_ms: i64,
     last_at: DateTime<FixedOffset>,
     ref_points: f64,
-    screen_points: f64,
-    screen_meters: f64,
-    rhythm_meters: f64,
+    meters: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -40,6 +39,8 @@ struct PendingScroll {
     vertical_points: f64,
     horizontal_points: f64,
     notches: u64,
+    discrete_notches: u64,
+    continuous_points: f64,
 }
 
 pub struct ActivityEngine {
@@ -75,6 +76,11 @@ pub struct ActivityEngine {
     observed_at: Option<DateTime<FixedOffset>>,
     pending_move: Option<PendingMove>,
     pending_scroll: Option<PendingScroll>,
+    wheel_remainder_day: Option<String>,
+    wheel_vertical_remainder: u32,
+    wheel_horizontal_remainder: u32,
+    wheel_scroll_lines: Option<u32>,
+    wheel_scroll_chars: Option<u32>,
     last_active_minute_stamp: Option<i64>,
     pub continuous_minutes: u32,
     last_rest_notified_sec: Option<i64>,
@@ -159,6 +165,11 @@ impl ActivityEngine {
             observed_at: None,
             pending_move: None,
             pending_scroll: None,
+            wheel_remainder_day: None,
+            wheel_vertical_remainder: 0,
+            wheel_horizontal_remainder: 0,
+            wheel_scroll_lines: None,
+            wheel_scroll_chars: None,
             last_active_minute_stamp: None,
             continuous_minutes: 0,
             last_rest_notified_sec: None,
@@ -198,11 +209,27 @@ impl ActivityEngine {
         self.reset_input_state();
     }
 
+    pub fn set_wheel_scroll_settings(
+        &mut self,
+        vertical_lines: Option<u32>,
+        horizontal_chars: Option<u32>,
+    ) {
+        self.wheel_scroll_lines = vertical_lines.filter(|&v| v <= 100);
+        self.wheel_scroll_chars = horizontal_chars.filter(|&v| v <= 100);
+    }
+
+    fn clear_wheel_remainders(&mut self) {
+        self.wheel_remainder_day = None;
+        self.wheel_vertical_remainder = 0;
+        self.wheel_horizontal_remainder = 0;
+    }
+
     pub fn set_collect_activity(&mut self, enabled: bool) {
         self.settings.collect_activity = enabled;
         self.save_settings();
         self.refresh_status();
         if !enabled {
+            self.clear_wheel_remainders();
             self.flush_pending();
             self.save();
         }
@@ -268,6 +295,7 @@ impl ActivityEngine {
 
     pub fn reset_input_state(&mut self) {
         self.flush_pending();
+        self.clear_wheel_remainders();
         self.last_point = None;
         self.last_point_day = None;
         self.last_active_minute_stamp = None;
@@ -327,6 +355,7 @@ impl ActivityEngine {
     pub fn set_active_groups(&mut self, shared: HashSet<String>, challenge: HashSet<String>) {
         if shared != self.active_shared_member_ids || challenge != self.active_challenge_member_ids {
             self.flush_pending();
+            self.clear_wheel_remainders();
             self.last_point = None;
             self.last_point_day = None;
             self.active_shared_member_ids = shared;
@@ -428,9 +457,9 @@ impl ActivityEngine {
         if !self.displays.is_empty() {
             movement.record(px, py, x, y, raw_px_segment, &self.displays);
         }
-        let screen_ref_points = movement.points * WINDOWS_TO_REFERENCE_POINT_SCALE;
-        let fallback_meters = (ref_points - screen_ref_points).max(0.0) * self.estimated_meters_per_point;
-        let rhythm_meters = movement.meters + fallback_meters;
+        let covered_ref_points = (movement.points * WINDOWS_TO_REFERENCE_POINT_SCALE).min(ref_points);
+        let fallback_meters = (ref_points - covered_ref_points).max(0.0) * self.estimated_meters_per_point;
+        let segment_meters = movement.meters + fallback_meters;
 
         let stamp = minute_stamp(now);
         let now_ms = now.timestamp_millis();
@@ -442,9 +471,7 @@ impl ActivityEngine {
         if let Some(move_buf) = self.pending_move.as_mut() {
             move_buf.last_at = now;
             move_buf.ref_points += ref_points;
-            move_buf.screen_points += screen_ref_points;
-            move_buf.screen_meters += movement.meters;
-            move_buf.rhythm_meters += rhythm_meters;
+            move_buf.meters += segment_meters;
             if now_ms - move_buf.started_at_ms >= MOVE_FLUSH_MS {
                 self.flush_move_buffer();
             }
@@ -455,9 +482,7 @@ impl ActivityEngine {
                 started_at_ms: now_ms,
                 last_at: now,
                 ref_points,
-                screen_points: screen_ref_points,
-                screen_meters: movement.meters,
-                rhythm_meters,
+                meters: segment_meters,
             });
         }
     }
@@ -492,20 +517,97 @@ impl ActivityEngine {
         self.ui_dirty = true;
     }
 
+    fn estimate_scroll_points(
+        &self,
+        ticks: f64,
+        horizontal: bool,
+        cursor_pos: Option<(f64, f64)>,
+    ) -> f64 {
+        let units = if horizontal {
+            self.wheel_scroll_chars
+        } else {
+            self.wheel_scroll_lines
+        };
+        if units == Some(0) {
+            return 0.0;
+        }
+        let display = cursor_pos
+            .and_then(|(x, y)| self.displays.iter().find(|d| d.contains(x, y)))
+            .or_else(|| self.displays.first());
+        if let (Some(units), Some(display)) = (units, display) {
+            let dip_per_unit = if horizontal { 8.0 } else { 16.0 };
+            let eff_dpi = if horizontal {
+                display.effective_dpi_x
+            } else {
+                display.effective_dpi_y
+            };
+            let meters_per_px = if horizontal {
+                display.horizontal_meters_per_px
+            } else {
+                display.vertical_meters_per_px
+            };
+            if eff_dpi.is_finite()
+                && eff_dpi > 0.0
+                && meters_per_px.is_finite()
+                && meters_per_px > 0.0
+            {
+                let meters =
+                    ticks * (units as f64) * dip_per_unit * (eff_dpi / 96.0) * meters_per_px;
+                if meters.is_finite() && meters > 0.0 {
+                    return meters / REFERENCE_METERS_PER_POINT;
+                }
+            }
+        }
+        ticks * POINTS_PER_NOTCH
+    }
+
     pub fn record_scroll_at(
         &mut self,
         now: DateTime<FixedOffset>,
         raw_delta: i16,
         horizontal: bool,
     ) {
+        self.record_scroll_at_pos(now, raw_delta, horizontal, None);
+    }
+
+    pub fn record_scroll_at_pos(
+        &mut self,
+        now: DateTime<FixedOffset>,
+        raw_delta: i16,
+        horizontal: bool,
+        cursor_pos: Option<(f64, f64)>,
+    ) {
         if self.status != TrackingStatus::Active {
             return;
         }
-        let (v, h, notches) = MouseScroll::normalize_wheel_delta(raw_delta, horizontal);
-        if v <= 0.0 && h <= 0.0 && notches == 0 {
+        let abs_delta = (raw_delta as i32).unsigned_abs();
+        if abs_delta == 0 {
             return;
         }
         let day = beijing_day_key(now);
+        if self.wheel_remainder_day.as_deref() != Some(day.as_str()) {
+            self.wheel_remainder_day = Some(day.clone());
+            self.wheel_vertical_remainder = 0;
+            self.wheel_horizontal_remainder = 0;
+        }
+        let rem = if horizontal {
+            &mut self.wheel_horizontal_remainder
+        } else {
+            &mut self.wheel_vertical_remainder
+        };
+        let total_delta = *rem + abs_delta;
+        let notches = (total_delta / WIN_WHEEL_DELTA_UNITS) as u64;
+        *rem = total_delta % WIN_WHEEL_DELTA_UNITS;
+
+        let ticks = abs_delta as f64 / WIN_WHEEL_DELTA;
+        let pts = self.estimate_scroll_points(ticks, horizontal, cursor_pos);
+        let (v, h) = if horizontal { (0.0, pts) } else { (pts, 0.0) };
+        let (discrete_notches, continuous_points) = if abs_delta % WIN_WHEEL_DELTA_UNITS == 0 {
+            ((abs_delta / WIN_WHEEL_DELTA_UNITS) as u64, 0.0)
+        } else {
+            (0, ticks * POINTS_PER_NOTCH)
+        };
+
         let stamp = minute_stamp(now);
         let now_ms = now.timestamp_millis();
         if let Some(existing) = &self.pending_scroll {
@@ -518,6 +620,8 @@ impl ActivityEngine {
             scroll_buf.vertical_points += v;
             scroll_buf.horizontal_points += h;
             scroll_buf.notches += notches;
+            scroll_buf.discrete_notches += discrete_notches;
+            scroll_buf.continuous_points += continuous_points;
             if now_ms - scroll_buf.started_at_ms >= MOVE_FLUSH_MS {
                 self.flush_scroll_buffer();
             }
@@ -530,6 +634,8 @@ impl ActivityEngine {
                 vertical_points: v,
                 horizontal_points: h,
                 notches,
+                discrete_notches,
+                continuous_points,
             });
         }
     }
@@ -538,6 +644,7 @@ impl ActivityEngine {
         self.flush_pending();
         if let Some(prev) = self.observed_at {
             if beijing_day_key(now) != beijing_day_key(prev) {
+                self.clear_wheel_remainders();
                 self.history_revision += 1;
                 self.ui_dirty = true;
                 if !self.unreadable {
@@ -578,18 +685,19 @@ impl ActivityEngine {
         let Some(mv) = self.pending_move.take() else {
             return;
         };
-        if mv.ref_points <= 0.0 && mv.screen_points <= 0.0 && mv.screen_meters <= 0.0 {
+        if mv.ref_points <= 0.0 && mv.meters <= 0.0 {
             return;
         }
         let record = self.data.days.entry(mv.day.clone()).or_default();
         let existing_sd = record.screen_distance.take().unwrap_or_default();
         record.screen_distance = Some(CursorDistance {
-            points: existing_sd.points + mv.screen_points,
-            meters: existing_sd.meters + mv.screen_meters,
+            points: existing_sd.points + mv.ref_points,
+            meters: existing_sd.meters + mv.meters,
         });
         record.distance += mv.ref_points;
 
         if !self.active_shared_member_ids.is_empty() {
+            let shared_distance = mv.meters / REFERENCE_METERS_PER_POINT;
             let group_shared = self.data.group_shared.get_or_insert_with(BTreeMap::new);
             for mid in &self.active_shared_member_ids {
                 let member_days = group_shared.entry(mid.clone()).or_default();
@@ -598,12 +706,11 @@ impl ActivityEngine {
                     presses: 0,
                     distance: 0.0,
                 });
-                score.distance += mv.ref_points;
+                score.distance += shared_distance;
             }
         }
 
-        if mv.screen_meters > 0.0 || mv.rhythm_meters > 0.0 {
-            let challenge_meters = if mv.screen_meters > 0.0 { mv.screen_meters } else { mv.rhythm_meters };
+        if mv.meters > 0.0 {
             let challenge_ids: Vec<String> = self
                 .active_shared_member_ids
                 .intersection(&self.active_challenge_member_ids)
@@ -613,12 +720,12 @@ impl ActivityEngine {
                 let group_challenge = self.data.group_challenge.get_or_insert_with(BTreeMap::new);
                 for mid in challenge_ids {
                     let entries = group_challenge.entry(mid).or_default();
-                    entries.entry(mv.day.clone()).or_default().meters += challenge_meters;
+                    entries.entry(mv.day.clone()).or_default().meters += mv.meters;
                 }
             }
         }
 
-        self.record_rhythm(mv.last_at, &mv.day, 0, mv.rhythm_meters, None);
+        self.record_rhythm(mv.last_at, &mv.day, 0, mv.meters, None);
         self.sync_dirty = true;
         self.dirty = true;
         self.ui_dirty = true;
@@ -628,14 +735,25 @@ impl ActivityEngine {
         let Some(sc) = self.pending_scroll.take() else {
             return;
         };
-        if sc.vertical_points <= 0.0 && sc.horizontal_points <= 0.0 && sc.notches == 0 {
+        if sc.vertical_points <= 0.0
+            && sc.horizontal_points <= 0.0
+            && sc.notches == 0
+            && sc.discrete_notches == 0
+            && sc.continuous_points <= 0.0
+        {
             return;
         }
         let record = self.data.days.entry(sc.day.clone()).or_default();
         record
             .scroll
             .get_or_insert_with(MouseScroll::default)
-            .record(sc.vertical_points, sc.horizontal_points, sc.notches);
+            .record_with_discrete(
+                sc.vertical_points,
+                sc.horizontal_points,
+                sc.notches,
+                Some(sc.discrete_notches),
+                Some(sc.continuous_points),
+            );
         let delta_meters = (sc.vertical_points + sc.horizontal_points) * REFERENCE_METERS_PER_POINT;
         if delta_meters > 0.0 || sc.notches > 0 {
             let challenge_ids: Vec<String> = self
