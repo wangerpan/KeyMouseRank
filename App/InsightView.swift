@@ -145,7 +145,37 @@ struct InsightView: View {
         }
     }
     private func fmt(_ n: Double?, _ digits: Int = 0) -> String {
-        n?.formatted(.number.precision(.fractionLength(digits))) ?? "—"
+        guard let n, n.isFinite else { return "—" }
+        return n.formatted(.number.precision(.fractionLength(digits)))
+    }
+    private func fmtDistance(_ n: Double?) -> String {
+        guard let n, n.isFinite else { return "—" }
+        return CursorDistance.formatted(meters: n)
+    }
+    private func fmtMetricValue(_ metric: HistoryMetric, _ n: Double?, average: Bool) -> String {
+        guard let n, n.isFinite else { return "—" }
+        switch metric {
+        case .distance, .scroll:
+            return CursorDistance.formatted(meters: n)
+        case .continuousScroll:
+            let digits = abs(n) > 0 && abs(n) < 10 ? 2 : 1
+            return n.formatted(.number.precision(.fractionLength(0...digits)))
+        default:
+            return fmt(n, average ? 1 : 0)
+        }
+    }
+    private func fmtMetricDelta(_ metric: HistoryMetric, _ diff: Double, average: Bool) -> String {
+        guard diff.isFinite else { return "—" }
+        switch metric {
+        case .distance, .scroll:
+            let sign = diff > 0 ? "+" : (diff < 0 ? "-" : "")
+            return sign + CursorDistance.formatted(meters: abs(diff))
+        case .continuousScroll:
+            let digits = abs(diff) > 0 && abs(diff) < 10 ? 2 : 1
+            return (diff > 0 ? "+" : "") + diff.formatted(.number.precision(.fractionLength(0...digits)))
+        default:
+            return (diff > 0 ? "+" : "") + fmt(diff, average ? 1 : 0)
+        }
     }
 
     private var profile: some View {
@@ -161,7 +191,7 @@ struct InsightView: View {
                     Text(p.label).foregroundStyle(.secondary)
                     Text(
                         L10n.t("日均按键", "Keys/day") + "  " + fmt(p.sample(.presses, average: true).value) + "   ·   "
-                            + fmt(p.sample(.distance, average: true).value, 1) + " m")
+                            + fmtDistance(p.sample(.distance, average: true).value))
                     if current.title == .forming {
                         Text(
                             L10n.t(
@@ -181,7 +211,7 @@ struct InsightView: View {
                                 (
                                     L10n.t("精确数值", "Exact counts"),
                                     fmt(current.ratios[0].0) + " " + L10n.t("键", "keys") + " · "
-                                        + fmt(current.ratios[1].0, 1) + " m"
+                                        + fmtDistance(current.ratios[1].0)
                                 ),
                             ]
                             if let peak = current.peak { card.details.append((L10n.t("峰值时段", "Peak hour"), "\(peak):00")) }
@@ -215,8 +245,8 @@ struct InsightView: View {
             coverageDetails(p)
             if p.rows.count > 0 && current.title == .forming {
                 let pressesText = fmt(p.sample(.presses, average: false).value)
-                let metersText = fmt(p.sample(.distance, average: false).value, 1)
-                let totalsLine = "\(L10n.t("已记录累计", "Recorded totals")) · \(pressesText) \(L10n.t("键", "keys")) · \(metersText) m"
+                let metersText = fmtDistance(p.sample(.distance, average: false).value)
+                let totalsLine = "\(L10n.t("已记录累计", "Recorded totals")) · \(pressesText) \(L10n.t("键", "keys")) · \(metersText)"
                 Text(totalsLine)
             }
             if let hours = p.hourly {
@@ -430,7 +460,8 @@ struct InsightView: View {
                     ForEach(0..<2, id: \.self) { j in
                         if i < series[j].count {
                             let label = plot == 2 ? "\(i):00" : periods[j][i]
-                            Text((j == 0 ? "A  " : "B  ") + label + "  " + fmt(series[j][i], 1)).foregroundStyle(
+                            let valueText = plot == 0 ? (series[j][i].map { metric.formatted($0) } ?? "—") : fmt(series[j][i], 1)
+                            Text((j == 0 ? "A  " : "B  ") + label + "  " + valueText).foregroundStyle(
                                 j == 0 ? theme.primary : theme.secondary)
                         }
                     }
@@ -455,16 +486,15 @@ struct InsightView: View {
                 ForEach(HistoryMetric.allCases) { key in
                     let x = a.sample(key, average: avg)
                     let y = b.sample(key, average: avg)
-                    let digits = avg || key == .distance || key == .scroll ? 1 : 0
                     GridRow {
                         Button(key.displayName) {
                             metric = key
                             plot = 0
                         }.buttonStyle(.link)
-                        Text(fmt(x.value, digits) + "  (\(x.count)/\(a.dates.count))")
-                        Text(fmt(y.value, digits) + "  (\(y.count)/\(b.dates.count))")
+                        Text(fmtMetricValue(key, x.value, average: avg) + "  (\(x.count)/\(a.dates.count))")
+                        Text(fmtMetricValue(key, y.value, average: avg) + "  (\(y.count)/\(b.dates.count))")
                         if let first = x.value, let second = y.value {
-                            Text((first > second ? "+" : "") + fmt(first - second, digits))
+                            Text(fmtMetricDelta(key, first - second, average: avg))
                             Text(
                                 first == second
                                     ? L10n.t("持平", "Equal")
@@ -565,7 +595,7 @@ struct InsightView: View {
                             L10n.t("按键", "Keys"),
                             fmt(yearly.sample(.presses, average: false).value) + " " + L10n.t("键", "keys")
                         ),
-                        (L10n.t("光标", "Cursor"), fmt(yearly.sample(.distance, average: false).value, 1) + " m"),
+                        (L10n.t("光标", "Cursor"), fmtDistance(yearly.sample(.distance, average: false).value)),
                     ])
             }.disabled(yearly.dates.isEmpty)
         }
@@ -641,13 +671,18 @@ struct InsightView: View {
                 Text(L10n.t("按键", "Keys") + " \(fmt(sums[i])) · " + (total > 0 ? fmt(100 * sums[i] / total, 1) + "%" : "—"))
                 ProgressView(value: total > 0 ? sums[i] / total : 0)
                 Text(
-                    L10n.t("光标", "Cursor") + " \(fmt(meters[i],1)) m · "
+                    L10n.t("光标", "Cursor") + " \(fmtDistance(meters[i])) · "
                         + (distance > 0 ? fmt(100 * meters[i] / distance, 1) + "%" : "—"))
                 ProgressView(value: distance > 0 ? meters[i] / distance : 0)
-                let scrollText = fmt(p.sample(.scroll, average: false).value, 1)
+                let scrollValue = p.sample(.scroll, average: false).value
+                let scrollText = fmtDistance(scrollValue)
                 let notchesText = fmt(p.sample(.notches, average: false).value)
+                let continuousValue = p.sample(.continuousScroll, average: false).value
+                let continuousText = continuousValue.map {
+                    fmtMetricValue(.continuousScroll, $0, average: false) + " " + HistoryMetric.continuousScroll.unit
+                } ?? "—"
                 let clicksText = fmt(p.sample(.clicks, average: false).value)
-                let deviceSummary = "\(L10n.t("滚轮", "Scroll")) \(scrollText) m · \(notchesText) \(HistoryMetric.notches.unit) · \(HistoryMetric.clicks.displayName) \(clicksText)"
+                let deviceSummary = "\(HistoryMetric.scroll.displayName) \(scrollText) · \(notchesText) \(HistoryMetric.notches.unit) · \(HistoryMetric.continuousScroll.displayName) \(continuousText) · \(HistoryMetric.clicks.displayName) \(clicksText)"
                 Text(deviceSummary)
                 let shares = p.keyShares
                 let top =

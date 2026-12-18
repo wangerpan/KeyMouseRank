@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { displayKeyName, t, type ResolvedLang } from "../i18n";
 import type { DashboardSnapshot, ShortcutDef } from "../types";
-import { computeFunSummary, cursorMeters, formatMeters, recentBeijingDays, scrollMeters, topKeys, topShortcuts } from "../utils/metrics";
+import { computeFunSummary, cursorMeters, formatMeters, formatScrollDetails, recentBeijingDays, topKeys, topShortcuts } from "../utils/metrics";
 import { KeyboardHeatmap, type KeyboardLayoutMode } from "./KeyboardHeatmap";
 
 const DISMISSED_RECAP_KEY = "kmr_dismissed_recap_key";
@@ -33,7 +33,7 @@ export function TodayView({
   });
   const stats = snapshot.current;
   const meters = cursorMeters(stats, snapshot.estimatedMetersPerPoint);
-  const sMeters = scrollMeters(stats);
+  const scrollSummary = formatScrollDetails(stats, lang);
   const fun = computeFunSummary([stats], snapshot.estimatedMetersPerPoint);
   const rankedKeys = topKeys(stats, 6);
   const maxKey = rankedKeys[0]?.count ?? 1;
@@ -204,7 +204,7 @@ export function TodayView({
           <div className="kpi-sub">{fun.fingerWeightText ?? t("今日累计敲击", "Today's total", lang)}</div>
         </div>
         <div className="kpi-card accent-secondary">
-          <div className="kpi-title">{t("光标移动", "Cursor Distance", lang)}</div>
+          <div className="kpi-title">{t("屏幕光标移动", "Screen Cursor Distance", lang)}</div>
           <div className="kpi-value">{formatMeters(meters)}</div>
           <div className="kpi-sub">{fun.trackLapsText ?? t("按显示器物理 DPI 换算", "Scaled by display DPI", lang)}</div>
         </div>
@@ -215,8 +215,12 @@ export function TodayView({
             {stats.mouseClicks
               ? `${t("左", "L", lang)} ${stats.mouseClicks.left} · ${t("右", "R", lang)} ${stats.mouseClicks.right}${middle > 0 ? ` · ${t("中", "M", lang)} ${middle}` : ""}`
               : t("暂无点击记录", "No clicks yet", lang)}
-            {sMeters > 0 ? ` · ${t("滚轮", "Scroll", lang)} ${formatMeters(sMeters)}` : ""}
           </div>
+          {scrollSummary && (
+            <div className="kpi-sub" style={{ marginTop: 2, lineHeight: 1.4 }}>
+              {scrollSummary}
+            </div>
+          )}
         </div>
         <div className="kpi-card accent-tertiary">
           <div className="kpi-title">{t("今日黑马键", "Dark Horse Key", lang)}</div>

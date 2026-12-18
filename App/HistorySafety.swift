@@ -14,7 +14,7 @@ enum HistorySafety {
             guard validDay(day), year == nil || Int(day.prefix(4)) == year else { throw BackupError.invalidDayKey(day) }
             let distances = [
                 r.distance, r.observedSeconds, r.scroll?.verticalPoints, r.scroll?.horizontalPoints,
-                r.screenDistance?.points, r.screenDistance?.meters,
+                r.scroll?.continuousPoints, r.screenDistance?.points, r.screenDistance?.meters,
             ].compactMap { $0 }
             guard distances.allSatisfy({ $0.isFinite && $0 >= 0 && $0 < Double(Int.max) }),
                 r.presses >= 0, (r.shortcutKeysObserved ?? 0) >= 0, (r.scroll?.notches ?? 0) >= 0,

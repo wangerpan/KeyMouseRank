@@ -15,6 +15,8 @@ export interface MouseScroll {
   verticalPoints: number;
   horizontalPoints: number;
   notches: number;
+  discreteNotches?: number;
+  continuousPoints?: number;
 }
 
 export interface RhythmBucket {

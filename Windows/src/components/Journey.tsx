@@ -936,7 +936,7 @@ export function Journey({
               </div>
               <div className="journey-stat-mini">
                 <span className="journey-stat-mini-label">
-                  {en ? "Notches" : "滚动刻度"}
+                  {en ? "Equiv. notches" : "等效格"}
                 </span>
                 <strong className="journey-stat-mini-val">
                   {formatNumber(evidence.scrollStats.notches, en)}
@@ -944,18 +944,18 @@ export function Journey({
               </div>
               <div className="journey-stat-mini">
                 <span className="journey-stat-mini-label">
-                  {en ? "Vertical" : "纵向距离"}
+                  {en ? "Vertical" : "纵向参考点"}
                 </span>
                 <strong className="journey-stat-mini-val">
-                  {formatNumber(evidence.scrollStats.verticalPoints, en)}
+                  {formatNumber(evidence.scrollStats.verticalPoints, en)} pt
                 </strong>
               </div>
               <div className="journey-stat-mini">
                 <span className="journey-stat-mini-label">
-                  {en ? "Horizontal" : "横向距离"}
+                  {en ? "Horizontal" : "横向参考点"}
                 </span>
                 <strong className="journey-stat-mini-val">
-                  {formatNumber(evidence.scrollStats.horizontalPoints, en)}
+                  {formatNumber(evidence.scrollStats.horizontalPoints, en)} pt
                 </strong>
               </div>
             </div>

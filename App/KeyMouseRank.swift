@@ -1192,28 +1192,37 @@ struct TodayDashboardView: View {
                         accent: activeTheme.primary, theme: activeTheme
                     )
                     DashboardKPICard(
-                        title: "光标移动", value: CursorDistance.formatted(meters: meters),
-                        subtitle: fun.trackLapsText ?? "按显示器物理尺寸换算",
+                        title: L10n.t("光标移动", "Cursor Distance"), value: CursorDistance.formatted(meters: meters),
+                        subtitle: fun.trackLapsText ?? L10n.t("按显示器物理尺寸换算", "Scaled by physical display size"),
                         symbol: "cursorarrow", watermark: "cursorarrow.motionlines",
                         accent: activeTheme.secondary, theme: activeTheme
                     )
-                    DashboardKPICard(
-                        title: "鼠标点击",
-                        value: stats.mouseClicks.map { "\($0.totalCount.formatted()) 次" } ?? "—",
+                    .help(L10n.t("屏幕上的光标移动距离按显示器物理尺寸换算。", "On-screen cursor distance scaled by physical display size."))
+                    let scrollDetail = stats.scroll?.formattedSummary()
+                    let scrollCompact = stats.scroll?.formattedSummary(compact: true)
+                    let mouseCard = DashboardKPICard(
+                        title: L10n.t("鼠标点击", "Mouse Clicks"),
+                        value: stats.mouseClicks.map { L10n.t("\($0.totalCount.formatted()) 次", "\($0.totalCount.formatted())") } ?? "—",
                         subtitle: {
-                            var parts: [String] = []
+                            var lines: [String] = []
                             if let clicks = stats.mouseClicks {
-                                let mid = clicks.middleCount > 0 ? " · 中 \(clicks.middleCount.formatted())" : ""
-                                parts.append("左 \(clicks.left.formatted()) · 右 \(clicks.right.formatted())\(mid)")
+                                let mid = clicks.middleCount > 0 ? L10n.t(" · 中 \(clicks.middleCount.formatted())", " · M \(clicks.middleCount.formatted())") : ""
+                                lines.append(L10n.t("左 \(clicks.left.formatted()) · 右 \(clicks.right.formatted())\(mid)",
+                                                    "L \(clicks.left.formatted()) · R \(clicks.right.formatted())\(mid)"))
                             }
-                            if let scroll = stats.scroll, scroll.hasScroll {
-                                parts.append("滚轮 \(CursorDistance.formatted(meters: scroll.totalMeters))")
+                            if let scrollCompact {
+                                lines.append(scrollCompact)
                             }
-                            return parts.isEmpty ? "暂无点击与滚轮记录" : parts.joined(separator: " · ")
+                            return lines.isEmpty ? L10n.t("暂无点击与滚轮记录", "No clicks or scroll yet") : lines.joined(separator: "\n")
                         }(),
                         symbol: "computermouse", watermark: "computermouse.fill",
                         accent: activeTheme.tertiary, theme: activeTheme
                     )
+                    if let scrollDetail {
+                        mouseCard.help(scrollDetail)
+                    } else {
+                        mouseCard
+                    }
                     DashboardKPICard(
                         title: L10n.t("今日黑马键", "Dark Horse Key"),
                         value: fun.darkHorseKey.map { "\(LocalizedKeyName.display($0.name)) · \($0.count.formatted())" } ?? "—",
@@ -1361,8 +1370,7 @@ private struct DashboardKPICard: View {
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1595,6 +1603,51 @@ struct ActivityMetricCard: View {
         .padding(.horizontal, 10)
         .background(accent.opacity(colorScheme == .dark ? 0.20 : 0.10), in: RoundedRectangle(cornerRadius: 11))
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension MouseScroll {
+    var finiteContinuousPoints: Double? {
+        guard let continuousPoints, continuousPoints.isFinite, continuousPoints > 0 else { return nil }
+        return continuousPoints
+    }
+
+    func formattedSummary(includeEstimatedDistance: Bool = true, compact: Bool = false) -> String? {
+        let meters = totalMeters
+        let hasValidMeters = meters.isFinite && meters > 0
+        let hasNotches = notches > 0
+        let continuous = finiteContinuousPoints
+        guard hasNotches || continuous != nil || hasValidMeters else { return nil }
+
+        var parts: [String] = []
+        if hasNotches {
+            parts.append(compact
+                ? L10n.t("滚轮 \(notches.formatted()) 格", "Wheel \(notches.formatted())")
+                : L10n.t("普通滚轮 \(notches.formatted()) 格", "Wheel \(notches.formatted()) notches"))
+        }
+        if let continuous {
+            let places = continuous < 10 ? 2 : 1
+            let num = continuous.formatted(.number.precision(.fractionLength(0...places)))
+            parts.append(compact
+                ? L10n.t("连续 \(num) 点", "Cont. \(num) pt")
+                : L10n.t("连续滚动 \(num) 点", "Continuous \(num) pt"))
+        }
+        if includeEstimatedDistance, hasValidMeters {
+            parts.append(Self.formattedEstimatedDistance(meters: meters))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func formattedEstimatedDistance(meters: Double) -> String {
+        guard meters.isFinite, meters > 0 else {
+            return L10n.t("估算 0 米", "est. 0 m")
+        }
+        if meters < 0.01 {
+            return L10n.t("估算小于 0.01 米", "est. < 0.01 m")
+        }
+        let places = meters < 1 ? 2 : 1
+        let num = meters.formatted(.number.precision(.fractionLength(0...places)))
+        return L10n.t("估算 \(num) 米", "est. \(num) m")
     }
 }
 

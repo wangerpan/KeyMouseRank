@@ -1,4 +1,4 @@
-import type { DailyActivity, ShortcutDef } from "../types";
+import type { DailyActivity, MouseScroll, ShortcutDef } from "../types";
 
 export const REF_METERS_PER_POINT = 0.0254 / 72;
 export const EXCLUDED_DARK_HORSE_KEYS = new Set([
@@ -30,6 +30,70 @@ export function formatMeters(meters: number): string {
   if (meters < 0.01) return "小于 0.01 米";
   const decimals = meters < 1 ? 2 : 1;
   return `约 ${meters.toFixed(decimals)} 米`;
+}
+
+export function scrollDiscreteNotches(sc?: MouseScroll): number {
+  if (!sc) return 0;
+  return sc.discreteNotches ?? sc.notches;
+}
+
+export function formatContinuousPoints(points: number): string {
+  if (points > 0 && points < 0.01) return "<0.01";
+  if (Number.isInteger(points)) return points.toLocaleString();
+  return points.toLocaleString(undefined, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 2,
+  });
+}
+
+/**
+ * Format bilingual scroll breakdown without double-counting continuous points
+ * against high-precision equivalent notches, and without duplicating "约"/"est.".
+ */
+export function formatScrollDetails(
+  record: DailyActivity,
+  lang: "zh" | "en" = "zh",
+): string | null {
+  const sc = record.scroll;
+  if (!sc) return null;
+  const meters = scrollMeters(record);
+  const hasContinuous = sc.continuousPoints != null && sc.continuousPoints > 0;
+  const isNewRecord = sc.discreteNotches != null;
+  const notches = scrollDiscreteNotches(sc);
+  if (notches <= 0 && !hasContinuous && meters <= 0) return null;
+
+  const parts: string[] = [];
+  if (notches > 0) {
+    if (!isNewRecord && hasContinuous) {
+      parts.push(
+        lang === "en"
+          ? `Wheel ${notches.toLocaleString()} eq. ${notches === 1 ? "notch" : "notches"}`
+          : `滚轮/等效 ${notches.toLocaleString()} 格`,
+      );
+    } else {
+      parts.push(
+        lang === "en"
+          ? `Wheel ${notches.toLocaleString()} ${notches === 1 ? "notch" : "notches"}`
+          : `滚轮 ${notches.toLocaleString()} 格`,
+      );
+    }
+  }
+  if (hasContinuous) {
+    const pts = formatContinuousPoints(sc.continuousPoints!);
+    parts.push(
+      lang === "en" ? `Continuous ${pts} eq. pts` : `连续滚动 ${pts} 等效点`,
+    );
+  }
+  if (meters > 0) {
+    const dist =
+      meters < 0.01
+        ? lang === "en"
+          ? "<0.01 m"
+          : "小于 0.01 米"
+        : `${meters.toFixed(meters < 1 ? 2 : 1)} ${lang === "en" ? "m" : "米"}`;
+    parts.push(lang === "en" ? `est. ${dist}` : `估算 ${dist}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
 }
 
 export function formatDayLabel(day: string): string {
@@ -133,8 +197,9 @@ export function computeFunSummary(days: DailyActivity[], estMetersPerPt: number)
   let scrollHeightText: string | null = null;
   if (sMeters >= 0.5) {
     const floors = sMeters / 3;
+    const distText = sMeters < 0.01 ? "小于 0.01 米" : `${sMeters.toFixed(sMeters < 1 ? 2 : 1)} 米`;
     scrollHeightText =
-      floors >= 1 ? `滚轮累计 ${formatMeters(sMeters)}（约爬了 ${floors.toFixed(1)} 层楼）` : `滚轮累计 ${formatMeters(sMeters)}`;
+      floors >= 1 ? `滚轮估算累计 ${distText}（约爬了 ${floors.toFixed(1)} 层楼）` : `滚轮估算累计 ${distText}`;
   }
 
   let backspaceSummary: string | null = null;

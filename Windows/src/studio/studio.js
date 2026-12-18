@@ -322,7 +322,7 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
       field("left", t("左键次数", "Left clicks"), qty(d.left));
       field("right", t("右键次数", "Right clicks"), qty(d.right));
       field("middle", t("中键次数", "Middle clicks"), qty(d.middle));
-      field("scroll", t("滚轮距离", "Scroll distance"), d.scroll == null ? null : distance(d.scroll));
+      field("scroll", t("滚动估距", "Est. scroll distance"), d.scroll == null ? null : distance(d.scroll));
     };
     if (daily || report) {
       const info = report ? src.reports?.[id] || {} : src.extras || {};

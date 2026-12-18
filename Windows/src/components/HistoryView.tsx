@@ -1,7 +1,7 @@
 import { viewedMetric } from "../utils/medalActions";
 import { useEffect, useMemo, useState } from "react";
 import type { DailyActivity, DashboardSnapshot } from "../types";
-import { computeFunSummary, cursorMeters, formatDayLabel, formatMeters, recentBeijingDays, scrollMeters, topKeys } from "../utils/metrics";
+import { computeFunSummary, cursorMeters, formatContinuousPoints, formatDayLabel, formatMeters, formatScrollDetails, recentBeijingDays, scrollDiscreteNotches, scrollMeters, topKeys } from "../utils/metrics";
 import { KeyboardHeatmap } from "./KeyboardHeatmap";
 
 type Metric = "presses" | "distance" | "scroll" | "left" | "right" | "middle" | "active";
@@ -68,6 +68,22 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
   const totalPresses = recordsInRange.reduce((s, r) => s + r.presses, 0);
   const totalDist = recordsInRange.reduce((s, r) => s + cursorMeters(r, snapshot.estimatedMetersPerPoint), 0);
   const totalScroll = recordsInRange.reduce((s, r) => s + scrollMeters(r), 0);
+  const totalScrollNotches = recordsInRange.reduce((s, r) => s + scrollDiscreteNotches(r.scroll), 0);
+  const totalContinuousPoints = recordsInRange.reduce(
+    (s, r) => s + (r.scroll?.continuousPoints != null && r.scroll.continuousPoints > 0 ? r.scroll.continuousPoints : 0),
+    0
+  );
+  const scrollSubParts: string[] = [];
+  if (totalScrollNotches > 0) {
+    scrollSubParts.push(`滚轮 ${totalScrollNotches.toLocaleString()} 格`);
+  }
+  if (totalContinuousPoints > 0) {
+    scrollSubParts.push(`连续滚动 ${formatContinuousPoints(totalContinuousPoints)} 等效点`);
+  }
+  if (fun.scrollHeightText) {
+    scrollSubParts.push(fun.scrollHeightText);
+  }
+  const scrollSubText = scrollSubParts.length ? scrollSubParts.join(" · ") : "累计垂直/水平滚动";
   const totalClicks = recordsInRange.reduce(
     (s, r) => s + (r.mouseClicks?.left ?? 0) + (r.mouseClicks?.right ?? 0) + (r.mouseClicks?.middle ?? 0),
     0
@@ -134,14 +150,14 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
           <div className="kpi-sub">{fun.fingerWeightText ?? `覆盖 ${recordsInRange.length} 天`}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-title">区间光标</div>
+          <div className="kpi-title">区间屏幕光标</div>
           <div className="kpi-value">{formatMeters(totalDist)}</div>
           <div className="kpi-sub">{fun.trackLapsText ?? "物理尺寸换算"}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-title">区间滚轮</div>
+          <div className="kpi-title">区间滚轮（估算）</div>
           <div className="kpi-value">{formatMeters(totalScroll)}</div>
-          <div className="kpi-sub">{fun.scrollHeightText ?? "累计垂直/水平滚动"}</div>
+          <div className="kpi-sub">{scrollSubText}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-title">区间点击</div>
@@ -155,8 +171,8 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
           <strong>每日趋势（点击柱条查看单日明细）</strong>
           <select className="select" value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>
             <option value="presses">按键次数</option>
-            <option value="distance">光标距离</option>
-            <option value="scroll">滚轮距离</option>
+            <option value="distance">屏幕光标距离</option>
+            <option value="scroll">滚轮距离（估算）</option>
             <option value="left">左键点击</option>
             <option value="right">右键点击</option>
             <option value="middle">中键点击</option>
@@ -171,7 +187,7 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
             return (
               <div
                 key={d}
-                title={`${d}: ${val.toFixed(metric === "distance" || metric === "scroll" ? 1 : 0)}`}
+                title={`${d}: ${metric === "distance" || metric === "scroll" ? formatMeters(val) : val.toFixed(0)}`}
                 onClick={() => setSelectedDay(d)}
                 style={{
                   flex: 1,
@@ -188,11 +204,12 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
       </div>
 
       <div className="card">
-        <div className="row-bar" style={{ marginBottom: 10 }}>
+        <div className="row-bar" style={{ marginBottom: 10, flexWrap: "wrap", gap: 6 }}>
           <strong>单日明细 · {formatDayLabel(selectedDay)}（{selectedDay}）</strong>
           {detailRecord && (
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              按键 {detailRecord.presses.toLocaleString()} · 光标 {formatMeters(cursorMeters(detailRecord, snapshot.estimatedMetersPerPoint))} · 滚轮 {formatMeters(scrollMeters(detailRecord))}
+            <span style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.4 }}>
+              按键 {detailRecord.presses.toLocaleString()} · 屏幕光标 {formatMeters(cursorMeters(detailRecord, snapshot.estimatedMetersPerPoint))} ·{" "}
+              {formatScrollDetails(detailRecord, "zh") ?? `滚轮估算 ${formatMeters(scrollMeters(detailRecord))}`}
             </span>
           )}
         </div>

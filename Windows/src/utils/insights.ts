@@ -1,4 +1,4 @@
-import { cursorMeters, scrollMeters, recentBeijingDays, shiftDay } from "./metrics.ts";
+import { cursorMeters, scrollDiscreteNotches, scrollMeters, recentBeijingDays, shiftDay } from "./metrics.ts";
 import type { DailyActivity, InsightSource } from "../types";
 
 export const metrics = [
@@ -50,6 +50,8 @@ export function recorded(r: DailyActivity) {
     r.mouseClicks?.right ||
     r.mouseClicks?.middle ||
     r.scroll?.notches ||
+    r.scroll?.discreteNotches ||
+    r.scroll?.continuousPoints ||
     scrollMeters(r) ||
     Object.values(r.shortcuts).some((n) => n > 0)
   );
@@ -81,7 +83,7 @@ export function combine(records: DailyActivity[], factor: number) {
     }
     if (r.scroll) {
       add("scroll", scrollMeters(r));
-      add("notches", r.scroll.notches);
+      add("notches", scrollDiscreteNotches(r.scroll));
     }
     if (r.shortcutKeysObserved != null || Object.keys(r.shortcuts).length)
       add("shortcuts", sum(Object.values(r.shortcuts)));

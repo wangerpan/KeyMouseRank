@@ -160,9 +160,9 @@ struct FunMetrics {
         let formatted = CursorDistance.formatted(meters: scrollMeters)
         let floors = scrollMeters / 3.0
         if floors >= 1 {
-            return "滚轮累计 \(formatted)（约爬了 \(floors.formatted(.number.precision(.fractionLength(1)))) 层楼）"
+            return "滚轮估算累计 \(formatted)（约爬了 \(floors.formatted(.number.precision(.fractionLength(1)))) 层楼）"
         }
-        return "滚轮累计 \(formatted)"
+        return "滚轮估算累计 \(formatted)"
     }
 
     var inputBalanceLabel: String? {

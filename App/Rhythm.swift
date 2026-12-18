@@ -390,6 +390,7 @@ struct RhythmView: View {
                                 ActivityMetricCard(value: CursorDistance.formatted(meters: bucket.meters),
                                                    title: L10n.t("该时段光标", "Slot Distance"),
                                                    symbol: "cursorarrow", accent: theme.secondary)
+                                    .help(L10n.t("屏幕上的光标移动距离", "On-screen cursor distance"))
                             }
                             Text(L10n.t("该 15 分钟内活跃 \(bucket.activeMinutes) 分钟",
                                         "Active \(bucket.activeMinutes) min in this 15-min slot"))
@@ -823,6 +824,7 @@ struct RhythmView: View {
                 ActivityMetricCard(value: CursorDistance.formatted(meters: meters),
                                    title: L10n.t("本周光标移动", "Weekly Cursor"),
                                    symbol: "cursorarrow", accent: theme.secondary)
+                    .help(L10n.t("屏幕上的光标移动距离", "On-screen cursor distance"))
             }
             .help(L10n.t("按所选周的每日统计汇总，包含已有历史记录", "Summed across the selected week including local history"))
 

@@ -59,7 +59,7 @@ export function computeDayTags(
       title: lang === "en" ? "🌊 Scroll Surfer" : "🌊 滚轮冲浪手",
       reason:
         lang === "en"
-          ? `Scrolled ${scrollMetersValue.toFixed(1)} m`
+          ? `Scrolled ~${scrollMetersValue.toFixed(1)} m`
           : `今日滚轮浏览约 ${scrollMetersValue.toFixed(1)} 米`,
       accent: "secondary",
     });

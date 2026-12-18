@@ -127,23 +127,24 @@ struct GroupChallengeCards: View {
                     HStack {
                         Text(L10n.t("滚轮冲浪手", "Scroll Surfer")).font(.headline)
                         Spacer()
-                        Text("\(String(format: "%.1f", min(scrollGoal, scrollMeters))) / \(Int(scrollGoal)) m")
+                        Text(L10n.t("约 \(String(format: "%.1f", min(scrollGoal, scrollMeters))) / \(Int(scrollGoal)) m",
+                                    "~\(String(format: "%.1f", min(scrollGoal, scrollMeters))) / \(Int(scrollGoal)) m"))
                             .monospacedDigit().foregroundStyle(.secondary)
                     }
                     Text(challenge.weekLabel).font(.caption).foregroundStyle(.secondary)
                     MarathonTrack(meters: scrollMeters, goal: scrollGoal, milestones: false, accent: theme.highlight)
                     if challenge.scrollComplete == true {
-                        Text(L10n.t("已达成 \(Int(scrollGoal)) 米 · 奖章已解锁", "\(Int(scrollGoal)) m reached · Badge unlocked"))
+                        Text(L10n.t("已达成 \(Int(scrollGoal)) 米（估算）· 奖章已解锁", "\(Int(scrollGoal)) m (est.) reached · Badge unlocked"))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         let remain = max(0, scrollGoal - scrollMeters)
-                        Text(L10n.t("距本周目标还差 \(String(format: "%.1f", remain)) 米",
-                                    "\(String(format: "%.1f", remain)) m left to goal"))
+                        Text(L10n.t("距本周目标还差约 \(String(format: "%.1f", remain)) 米（估算）",
+                                    "~\(String(format: "%.1f", remain)) m left to goal (est.)"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if let ownScroll = challenge.ownScrollMeters, ownScroll > 0 {
-                        Label(L10n.t("我的滚轮贡献 \(String(format: "%.1f", ownScroll)) 米",
-                                     "My scroll: \(String(format: "%.1f", ownScroll)) m"),
+                        Label(L10n.t("我的滚轮贡献约 \(String(format: "%.1f", ownScroll)) 米（估算）",
+                                     "My scroll: ~\(String(format: "%.1f", ownScroll)) m (est.)"),
                               systemImage: "arrow.up.and.down.circle.fill")
                             .font(.caption.weight(.semibold))
                     }

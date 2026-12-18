@@ -31,10 +31,17 @@ struct CursorDistance: Codable, Equatable {
             hypot(dx * horizontal, dy * vertical)
         }
 
-        func fraction(from point: CGPoint, dx: Double, dy: Double) -> Double {
+        func interval(from point: CGPoint, dx: Double, dy: Double) -> ClosedRange<Double>? {
             guard let x = interval(start: point.x, delta: dx, low: bounds.minX, high: bounds.maxX),
-                  let y = interval(start: point.y, delta: dy, low: bounds.minY, high: bounds.maxY) else { return 0 }
-            return max(0, min(x.upperBound, y.upperBound) - max(x.lowerBound, y.lowerBound))
+                  let y = interval(start: point.y, delta: dy, low: bounds.minY, high: bounds.maxY) else { return nil }
+            let lower = max(x.lowerBound, y.lowerBound)
+            let upper = min(x.upperBound, y.upperBound)
+            return upper > lower ? lower...upper : nil
+        }
+
+        func fraction(from point: CGPoint, dx: Double, dy: Double) -> Double {
+            guard let range = interval(from: point, dx: dx, dy: dy) else { return 0 }
+            return range.upperBound - range.lowerBound
         }
 
         private func interval(start: Double, delta: Double, low: Double, high: Double) -> ClosedRange<Double>? {
@@ -47,7 +54,9 @@ struct CursorDistance: Codable, Equatable {
         }
     }
 
-    mutating func record(from start: CGPoint, to end: CGPoint, length: Double, displays: [Display]) {
+    mutating func record(from start: CGPoint, to end: CGPoint, length: Double,
+                         displays: [Display], fallbackMetersPerPoint: Double? = nil) {
+        guard length.isFinite, length > 0 else { return }
         let dx = end.x - start.x
         let dy = end.y - start.y
         if let display = displays.first(where: { $0.bounds.contains(start) && $0.bounds.contains(end) }) {
@@ -55,10 +64,47 @@ struct CursorDistance: Codable, Equatable {
             meters += display.distance(dx: dx, dy: dy)
             return
         }
+        var uncovered: [ClosedRange<Double>] = [0...1]
+        var coveredFraction = 0.0
         for display in displays {
-            let fraction = display.fraction(from: start, dx: dx, dy: dy)
-            points += length * fraction
-            meters += display.distance(dx: dx, dy: dy) * fraction
+            guard !uncovered.isEmpty else { break }
+            guard let hit = display.interval(from: start, dx: dx, dy: dy) else { continue }
+            var matched = 0.0
+            var nextUncovered: [ClosedRange<Double>] = []
+            nextUncovered.reserveCapacity(uncovered.count + 1)
+            for piece in uncovered {
+                if hit.upperBound <= piece.lowerBound || hit.lowerBound >= piece.upperBound {
+                    nextUncovered.append(piece)
+                    continue
+                }
+                let overlapLow = max(piece.lowerBound, hit.lowerBound)
+                let overlapHigh = min(piece.upperBound, hit.upperBound)
+                if overlapHigh > overlapLow {
+                    matched += overlapHigh - overlapLow
+                    if overlapLow > piece.lowerBound {
+                        nextUncovered.append(piece.lowerBound...overlapLow)
+                    }
+                    if overlapHigh < piece.upperBound {
+                        nextUncovered.append(overlapHigh...piece.upperBound)
+                    }
+                } else {
+                    nextUncovered.append(piece)
+                }
+            }
+            uncovered = nextUncovered
+            if matched > 0 {
+                coveredFraction += matched
+                meters += display.distance(dx: dx, dy: dy) * matched
+            }
+        }
+        if let fallback = fallbackMetersPerPoint, fallback.isFinite, fallback > 0 {
+            let remaining = uncovered.reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) }
+            points += length
+            if remaining > 0 {
+                meters += length * remaining * fallback
+            }
+        } else if coveredFraction > 0 {
+            points += length * coveredFraction
         }
     }
 
@@ -96,39 +142,121 @@ struct MouseClicks: Codable, Equatable {
 }
 
 struct MouseScroll: Codable, Equatable {
+    struct Sample: Equatable {
+        let vertical: Double
+        let horizontal: Double
+        let notches: Int
+        let continuousPoints: Double
+    }
+
     static let pointsPerNotch = 54.0
+    private static let maxRawDeltaPerEvent: UInt64 = 1_000
+    private static let maxPointDeltaPerEvent = 100_000.0
 
     var verticalPoints = 0.0
     var horizontalPoints = 0.0
     var notches = 0
+    var continuousPoints: Double? = nil
 
     var totalPoints: Double { verticalPoints + horizontalPoints }
     var verticalMeters: Double { verticalPoints * CursorDistance.referenceMetersPerPoint }
     var totalMeters: Double { totalPoints * CursorDistance.referenceMetersPerPoint }
-    var hasScroll: Bool { verticalPoints > 0 || horizontalPoints > 0 || notches > 0 }
+    var hasScroll: Bool {
+        (verticalPoints.isFinite && verticalPoints > 0) ||
+            (horizontalPoints.isFinite && horizontalPoints > 0) ||
+            notches > 0 ||
+            (continuousPoints.map { $0.isFinite && $0 > 0 } ?? false)
+    }
 
-    mutating func record(vertical: Double, horizontal: Double, notches: Int) {
+    mutating func record(vertical: Double, horizontal: Double, notches: Int, continuousPoints: Double? = nil) {
         if vertical > 0, vertical.isFinite { verticalPoints += vertical }
         if horizontal > 0, horizontal.isFinite { horizontalPoints += horizontal }
         if notches > 0 { self.notches += notches }
+        if let continuousPoints, continuousPoints.isFinite, continuousPoints >= 0 {
+            self.continuousPoints = (self.continuousPoints ?? 0) + continuousPoints
+        }
     }
 
     static func sample(isContinuous: Int64, momentumPhase: Int64,
                        deltaAxis1: Int64, deltaAxis2: Int64,
                        pointDeltaAxis1: Double, pointDeltaAxis2: Double) -> (vertical: Double, horizontal: Double, notches: Int)? {
+        guard let sampled = sample(
+            isContinuous: isContinuous,
+            momentumPhase: momentumPhase,
+            deltaAxis1: deltaAxis1,
+            deltaAxis2: deltaAxis2,
+            rawDeltaAxis1: deltaAxis1,
+            rawDeltaAxis2: deltaAxis2,
+            pointDeltaAxis1: pointDeltaAxis1,
+            pointDeltaAxis2: pointDeltaAxis2
+        ) else { return nil }
+        if isContinuous != 0 {
+            return (abs(pointDeltaAxis1), abs(pointDeltaAxis2), 0)
+        }
+        return (sampled.vertical, sampled.horizontal, sampled.notches)
+    }
+
+    static func sample(isContinuous: Int64, momentumPhase: Int64,
+                       deltaAxis1: Int64, deltaAxis2: Int64,
+                       rawDeltaAxis1: Int64, rawDeltaAxis2: Int64,
+                       pointDeltaAxis1: Double, pointDeltaAxis2: Double,
+                       display: CursorDistance.Display? = nil,
+                       fallbackMetersPerPoint: Double = CursorDistance.referenceMetersPerPoint) -> Sample? {
         // Filter out trackpad / Magic Mouse inertial momentum after finger lift.
         guard momentumPhase == 0 else { return nil }
-        if isContinuous == 0 {
-            let dy = abs(deltaAxis1)
-            let dx = abs(deltaAxis2)
-            let notchCount = Int(dy + dx)
-            guard notchCount > 0 else { return nil }
-            return (Double(dy) * pointsPerNotch, Double(dx) * pointsPerNotch, notchCount)
+        guard pointDeltaAxis1.isFinite, pointDeltaAxis2.isFinite else { return nil }
+        let pv = abs(pointDeltaAxis1)
+        let ph = abs(pointDeltaAxis2)
+        guard pv <= maxPointDeltaPerEvent, ph <= maxPointDeltaPerEvent else { return nil }
+        let fallbackRate = (fallbackMetersPerPoint.isFinite && fallbackMetersPerPoint > 0)
+            ? fallbackMetersPerPoint
+            : CursorDistance.referenceMetersPerPoint
+
+        func referenceComponents(vertical v: Double, horizontal h: Double) -> (vertical: Double, horizontal: Double) {
+            let sum = v + h
+            guard sum > 0 else { return (0, 0) }
+            let meters = display?.distance(dx: h, dy: v) ?? (hypot(v, h) * fallbackRate)
+            let totalRefPoints = meters / CursorDistance.referenceMetersPerPoint
+            return (totalRefPoints * (v / sum), totalRefPoints * (h / sum))
         }
-        let v = pointDeltaAxis1.isFinite ? abs(pointDeltaAxis1) : 0
-        let h = pointDeltaAxis2.isFinite ? abs(pointDeltaAxis2) : 0
-        guard v > 0 || h > 0 else { return nil }
-        return (v, h, 0)
+
+        if isContinuous == 0 {
+            let rawVMag = rawDeltaAxis1.magnitude
+            let rawHMag = rawDeltaAxis2.magnitude
+            let rawAvailable = (rawVMag > 0 || rawHMag > 0) &&
+                rawVMag <= maxRawDeltaPerEvent &&
+                rawHMag <= maxRawDeltaPerEvent
+            let notchV: Int
+            let notchH: Int
+            if rawAvailable {
+                notchV = Int(rawVMag)
+                notchH = Int(rawHMag)
+            } else {
+                notchV = (rawDeltaAxis1 != 0 || deltaAxis1 != 0 || pv > 0) ? 1 : 0
+                notchH = (rawDeltaAxis2 != 0 || deltaAxis2 != 0 || ph > 0) ? 1 : 0
+            }
+            let notchCount = notchV + notchH
+            guard notchCount > 0 else { return nil }
+            if pv > 0 || ph > 0 {
+                let (v, h) = referenceComponents(vertical: pv, horizontal: ph)
+                guard v.isFinite, h.isFinite else { return nil }
+                return Sample(vertical: v, horizontal: h, notches: notchCount, continuousPoints: 0)
+            }
+            let fv = Double(notchV) * pointsPerNotch
+            let fh = Double(notchH) * pointsPerNotch
+            let sum = fv + fh
+            let total = hypot(fv, fh)
+            return Sample(vertical: total * (fv / sum),
+                          horizontal: total * (fh / sum),
+                          notches: notchCount,
+                          continuousPoints: 0)
+        }
+
+        guard pv > 0 || ph > 0 else { return nil }
+        let (v, h) = referenceComponents(vertical: pv, horizontal: ph)
+        let continuous = hypot(pv, ph)
+        guard v.isFinite, h.isFinite, continuous.isFinite else { return nil }
+        return Sample(vertical: v, horizontal: h, notches: 0, continuousPoints: continuous)
     }
 }
 
@@ -234,7 +362,8 @@ struct DailyActivity: Codable, Equatable {
             var target = scroll ?? MouseScroll()
             target.record(vertical: otherScroll.verticalPoints,
                           horizontal: otherScroll.horizontalPoints,
-                          notches: otherScroll.notches)
+                          notches: otherScroll.notches,
+                          continuousPoints: otherScroll.continuousPoints)
             scroll = target
         }
     }
@@ -505,9 +634,7 @@ final class ActivityStore: ObservableObject {
         let startedAt: Date
         var lastDate: Date
         var points: Double = 0
-        var screenPoints: Double = 0
-        var screenMeters: Double = 0
-        var rhythmMeters: Double = 0
+        var meters: Double = 0
     }
 
     private struct PendingScroll {
@@ -518,6 +645,7 @@ final class ActivityStore: ObservableObject {
         var verticalPoints: Double = 0
         var horizontalPoints: Double = 0
         var notches: Int = 0
+        var continuousPoints: Double = 0
     }
 
     private static let moveFlushInterval: TimeInterval = 0.25
@@ -605,8 +733,8 @@ final class ActivityStore: ObservableObject {
     private var todayQualifiesStreak = false
     private var lastWidgetSyncAt = Date.distantPast
     var activeSharedMemberIDs: Set<String> = [] {
-        didSet {
-            if oldValue != activeSharedMemberIDs {
+        willSet {
+            if newValue != activeSharedMemberIDs {
                 flushPendingMove()
                 lastPoint = nil
                 lastPointDay = nil
@@ -614,10 +742,11 @@ final class ActivityStore: ObservableObject {
         }
     }
     var activeChallengeMemberIDs: Set<String> = [] {
-        didSet {
-            if oldValue != activeChallengeMemberIDs {
+        willSet {
+            if newValue != activeChallengeMemberIDs {
                 flushPendingMove()
                 lastPoint = nil
+                lastPointDay = nil
             }
         }
     }
@@ -634,7 +763,7 @@ final class ActivityStore: ObservableObject {
         let saved = data.groupChallenge?[memberID]?[today]?.meters ?? 0
         guard activeSharedMemberIDs.contains(memberID), activeChallengeMemberIDs.contains(memberID),
               let pending = pendingMove, pending.day == today else { return saved }
-        return saved + pending.screenMeters
+        return saved + pending.meters
     }
 
     var hasLastWeekReport: Bool {
@@ -669,7 +798,7 @@ final class ActivityStore: ObservableObject {
         } ?? 0
         guard activeSharedMemberIDs.contains(memberID), activeChallengeMemberIDs.contains(memberID),
               let pending = pendingMove, pending.day >= first, pending.day <= last else { return saved }
-        return saved + pending.screenMeters
+        return saved + pending.meters
     }
 
     func tags(for day: String) -> DayTagReport {
@@ -1465,34 +1594,35 @@ final class ActivityStore: ObservableObject {
     private func flushMoveBuffer() {
         guard let move = pendingMove else { return }
         pendingMove = nil
-        guard move.points > 0 || move.screenPoints > 0 || move.screenMeters > 0 else { return }
+        guard move.points > 0 || move.meters > 0 else { return }
         var record = data.days[move.day, default: DailyActivity()]
         record.screenDistance = CursorDistance(
-            points: (record.screenDistance?.points ?? 0) + move.screenPoints,
-            meters: (record.screenDistance?.meters ?? 0) + move.screenMeters
+            points: (record.screenDistance?.points ?? 0) + move.points,
+            meters: (record.screenDistance?.meters ?? 0) + move.meters
         )
         record.distance += move.points
         data.days[move.day] = record
-        if !activeSharedMemberIDs.isEmpty {
+        let sharedDistance = move.meters / CursorDistance.referenceMetersPerPoint
+        if sharedDistance > 0, !activeSharedMemberIDs.isEmpty {
             if data.groupShared == nil { data.groupShared = [:] }
             for memberID in activeSharedMemberIDs {
                 var scores = data.groupShared?[memberID] ?? [:]
-                scores[move.day, default: SharedScore(day: move.day)].distance += move.points
+                scores[move.day, default: SharedScore(day: move.day)].distance += sharedDistance
                 data.groupShared?[memberID] = scores
             }
         }
-        if move.screenMeters > 0 {
+        if move.meters > 0 {
             let challengeMembers = activeSharedMemberIDs.intersection(activeChallengeMemberIDs)
             if !challengeMembers.isEmpty {
                 if data.groupChallenge == nil { data.groupChallenge = [:] }
                 for memberID in challengeMembers {
                     var entries = data.groupChallenge?[memberID] ?? [:]
-                    entries[move.day, default: ChallengeActivity()].meters += move.screenMeters
+                    entries[move.day, default: ChallengeActivity()].meters += move.meters
                     data.groupChallenge?[memberID] = entries
                 }
             }
         }
-        recordRhythm(at: move.lastDate, day: move.day, presses: 0, meters: move.rhythmMeters, click: nil)
+        recordRhythm(at: move.lastDate, day: move.day, presses: 0, meters: move.meters, click: nil)
         health.recordActivity(at: move.lastDate, day: move.day)
         dirty = true
         syncFolderDirty = true
@@ -1502,10 +1632,13 @@ final class ActivityStore: ObservableObject {
     private func flushScrollBuffer() {
         guard let scroll = pendingScroll else { return }
         pendingScroll = nil
-        guard scroll.verticalPoints > 0 || scroll.horizontalPoints > 0 || scroll.notches > 0 else { return }
+        guard scroll.verticalPoints > 0 || scroll.horizontalPoints > 0 || scroll.notches > 0 || scroll.continuousPoints > 0 else { return }
         var record = data.days[scroll.day, default: DailyActivity()]
         var existing = record.scroll ?? MouseScroll()
-        existing.record(vertical: scroll.verticalPoints, horizontal: scroll.horizontalPoints, notches: scroll.notches)
+        existing.record(vertical: scroll.verticalPoints,
+                        horizontal: scroll.horizontalPoints,
+                        notches: scroll.notches,
+                        continuousPoints: scroll.continuousPoints)
         record.scroll = existing
         data.days[scroll.day] = record
         let deltaMeters = (scroll.verticalPoints + scroll.horizontalPoints) * CursorDistance.referenceMetersPerPoint
@@ -1575,8 +1708,8 @@ final class ActivityStore: ObservableObject {
             let segment = hypot(point.x - previous.x, point.y - previous.y)
             guard segment.isFinite, segment > 0 else { return }
             var movement = CursorDistance()
-            movement.record(from: previous, to: point, length: segment, displays: displays)
-            let rhythmMeters = movement.meters + max(0, segment - movement.points) * estimatedMetersPerPoint
+            movement.record(from: previous, to: point, length: segment, displays: displays,
+                            fallbackMetersPerPoint: estimatedMetersPerPoint)
             let stamp = RhythmDay.minuteStamp(now)
             if let existing = pendingMove,
                (existing.day != day || existing.minuteStamp != stamp) {
@@ -1584,10 +1717,8 @@ final class ActivityStore: ObservableObject {
             }
             if var move = pendingMove {
                 move.lastDate = now
-                move.points += segment
-                move.screenPoints += movement.points
-                move.screenMeters += movement.meters
-                move.rhythmMeters += rhythmMeters
+                move.points += movement.points
+                move.meters += movement.meters
                 pendingMove = move
                 if now.timeIntervalSince(move.startedAt) >= Self.moveFlushInterval {
                     flushMoveBuffer()
@@ -1598,10 +1729,8 @@ final class ActivityStore: ObservableObject {
                     minuteStamp: stamp,
                     startedAt: now,
                     lastDate: now,
-                    points: segment,
-                    screenPoints: movement.points,
-                    screenMeters: movement.meters,
-                    rhythmMeters: rhythmMeters
+                    points: movement.points,
+                    meters: movement.meters
                 )
             }
             return
@@ -1623,7 +1752,20 @@ final class ActivityStore: ObservableObject {
                     }
                 }
             }
-        case .scroll(let vertical, let horizontal, let notches):
+        case .scroll(let scrollEvent):
+            let display = displays.first(where: { $0.bounds.contains(scrollEvent.location) })
+            guard let sample = MouseScroll.sample(
+                isContinuous: scrollEvent.isContinuous,
+                momentumPhase: scrollEvent.momentumPhase,
+                deltaAxis1: scrollEvent.deltaAxis1,
+                deltaAxis2: scrollEvent.deltaAxis2,
+                rawDeltaAxis1: scrollEvent.rawDeltaAxis1,
+                rawDeltaAxis2: scrollEvent.rawDeltaAxis2,
+                pointDeltaAxis1: scrollEvent.pointDeltaAxis1,
+                pointDeltaAxis2: scrollEvent.pointDeltaAxis2,
+                display: display,
+                fallbackMetersPerPoint: estimatedMetersPerPoint
+            ) else { return }
             let stamp = RhythmDay.minuteStamp(now)
             if let existing = pendingScroll,
                (existing.day != day || existing.minuteStamp != stamp) {
@@ -1631,9 +1773,10 @@ final class ActivityStore: ObservableObject {
             }
             if var scroll = pendingScroll {
                 scroll.lastDate = now
-                scroll.verticalPoints += vertical
-                scroll.horizontalPoints += horizontal
-                scroll.notches += notches
+                scroll.verticalPoints += sample.vertical
+                scroll.horizontalPoints += sample.horizontal
+                scroll.notches += sample.notches
+                scroll.continuousPoints += sample.continuousPoints
                 pendingScroll = scroll
                 if now.timeIntervalSince(scroll.startedAt) >= Self.moveFlushInterval {
                     flushScrollBuffer()
@@ -1644,9 +1787,10 @@ final class ActivityStore: ObservableObject {
                     minuteStamp: stamp,
                     startedAt: now,
                     lastDate: now,
-                    verticalPoints: vertical,
-                    horizontalPoints: horizontal,
-                    notches: notches
+                    verticalPoints: sample.vertical,
+                    horizontalPoints: sample.horizontal,
+                    notches: sample.notches,
+                    continuousPoints: sample.continuousPoints
                 )
             }
             return
@@ -1683,6 +1827,7 @@ final class ActivityStore: ObservableObject {
     }
 
     private func refreshDisplays() {
+        resetInput()
         let current = NSScreen.screens.compactMap { screen -> (id: CGDirectDisplayID, display: CursorDistance.Display)? in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
                 return nil
@@ -1700,7 +1845,6 @@ final class ActivityStore: ObservableObject {
         displays = current.map(\.display)
         let reference = current.first(where: { $0.id == CGMainDisplayID() })?.display ?? displays.first
         estimatedMetersPerPoint = reference?.metersPerPoint ?? CursorDistance.referenceMetersPerPoint
-        resetInput()
         streak = WorkdayStreakStats.compute(days: mergedDays(), today: today, estimatedMetersPerPoint: estimatedMetersPerPoint)
     }
 
@@ -1941,11 +2085,23 @@ final class ActivityStore: ObservableObject {
 
 @MainActor
 private final class InputListener {
+    struct ScrollEvent {
+        let isContinuous: Int64
+        let momentumPhase: Int64
+        let deltaAxis1: Int64
+        let deltaAxis2: Int64
+        let rawDeltaAxis1: Int64
+        let rawDeltaAxis2: Int64
+        let pointDeltaAxis1: Double
+        let pointDeltaAxis2: Double
+        let location: CGPoint
+    }
+
     enum Input {
         case key(KeyPress)
         case move(CGPoint)
         case click(MouseButton)
-        case scroll(vertical: Double, horizontal: Double, notches: Int)
+        case scroll(ScrollEvent)
     }
 
     var onInput: ((Input) -> Void)?
@@ -2054,16 +2210,17 @@ private final class InputListener {
             onInput?(.move(event.location))
         case .scrollWheel:
             if IsSecureEventInputEnabled() { return }
-            if let sample = MouseScroll.sample(
+            onInput?(.scroll(ScrollEvent(
                 isContinuous: event.getIntegerValueField(.scrollWheelEventIsContinuous),
                 momentumPhase: event.getIntegerValueField(.scrollWheelEventMomentumPhase),
                 deltaAxis1: event.getIntegerValueField(.scrollWheelEventDeltaAxis1),
                 deltaAxis2: event.getIntegerValueField(.scrollWheelEventDeltaAxis2),
+                rawDeltaAxis1: event.getIntegerValueField(.scrollWheelEventRawDeltaAxis1),
+                rawDeltaAxis2: event.getIntegerValueField(.scrollWheelEventRawDeltaAxis2),
                 pointDeltaAxis1: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1),
-                pointDeltaAxis2: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
-            ) {
-                onInput?(.scroll(vertical: sample.vertical, horizontal: sample.horizontal, notches: sample.notches))
-            }
+                pointDeltaAxis2: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
+                location: event.location
+            )))
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             onInterrupted?()
         default:
