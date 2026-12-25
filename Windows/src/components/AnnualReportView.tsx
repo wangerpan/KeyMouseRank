@@ -7,9 +7,18 @@ import type { DailyActivity, DashboardSnapshot } from "../types";
 import { computeFunSummary, cursorMeters, formatMeters, recentBeijingDays, scrollMeters, topKeys } from "../utils/metrics";
 import { KeyboardHeatmap } from "./KeyboardHeatmap";
 
-export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: DashboardSnapshot; lang?: ResolvedLang }) {
-  const [period, setPeriod] = useState<"week" | "month" | "year">("year");
-  const [mergeExternal, setMergeExternal] = useState(true);
+export interface ReportScope {
+  period:"week"|"month"|"year";
+  mergeExternal:boolean;
+  year?:number;
+}
+
+export function AnnualReportView({ snapshot, scope, setScope, openWeek, lang = "zh" }: {
+  scope:ReportScope; setScope:(value:ReportScope)=>void;
+  openWeek?:()=>void; snapshot: DashboardSnapshot; lang?: ResolvedLang
+}) {
+  const {period,mergeExternal}=scope;
+  const setPeriod=(value:ReportScope["period"])=>setScope({...scope,period:value});
   const currentYear = Number(snapshot.today.slice(0, 4));
   const sourceDays = mergeExternal ? snapshot.days : snapshot.localDays;
   const availableYears = useMemo(() => {
@@ -21,7 +30,7 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
     return [...yrs].sort((a, b) => b - a);
   }, [sourceDays, currentYear]);
 
-  const [year, setYear] = useState(currentYear);
+  const year = scope.year && availableYears.includes(scope.year) ? scope.year : currentYear;
   const [sharing,setSharing] = useState(false);
   const yearPrefix = `${year}-`;
   const monthPrefix = snapshot.today.slice(0, 7);
@@ -139,17 +148,18 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
           </div>
           {snapshot.externalDevices.length > 0 && (
             <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 4 }}>
-              <input type="checkbox" checked={mergeExternal} onChange={(e) => setMergeExternal(e.target.checked)} />
+              <input type="checkbox" checked={mergeExternal} onChange={(e) => setScope({...scope,mergeExternal:e.target.checked})} />
               {t("合并同步设备", "Include Synced Devices", lang)}
             </label>
           )}
           {period === "year" && (
-            <select className="select" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            <select className="select" value={year} onChange={(e) => setScope({...scope,year:Number(e.target.value)})}>
               {availableYears.map((y) => (
                 <option key={y} value={y}>{y} 年</option>
               ))}
             </select>
           )}
+          {openWeek && <button className="btn" data-origin="weekly" onClick={openWeek}>{t("本机周报","Local week",lang)}</button>}
           <button className="btn btn-primary" disabled={yearEntries.length === 0} onClick={()=>setSharing(true)}>
             {t("分享报告", "Share report", lang)}
           </button>
@@ -194,7 +204,7 @@ export function AnnualReportView({ snapshot, lang = "zh" }: { snapshot: Dashboar
           {yearWeeks.map((week, wi) => (
             <div className="contrib-col" key={wi}>
               {week.map((day) => {
-                const p = snapshot.days[day]?.presses ?? 0;
+                const p = sourceDays[day]?.presses ?? 0;
                 const alpha = p === 0 ? 0 : Math.min(1, 0.2 + (p / maxYearPress) * 0.8);
                 return (
                   <div

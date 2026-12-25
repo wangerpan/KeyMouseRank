@@ -1066,7 +1066,7 @@ struct AnnualReportMetrics {
 }
 
 struct PersonalReportView: View {
-    private enum Period: String, CaseIterable, Identifiable {
+    enum Period: String, CaseIterable, Identifiable {
         case week = "周报"
         case month = "月报"
         case year = "年度报告"
@@ -1104,8 +1104,9 @@ struct PersonalReportView: View {
 
     @ObservedObject var activity: ActivityStore
     var theme: AppTheme = .ocean
-    @State private var period = Period.week
-    @State private var offset = 0
+    var openWeekly: (() -> Void)?
+    @Binding var period: Period
+    @Binding var offset: Int
     @Environment(\.colorScheme) private var colorScheme
 
     private var periodRange: (title: String, keys: [String], previousKeys: [String]) {
@@ -1241,6 +1242,9 @@ struct PersonalReportView: View {
 
                 Spacer()
 
+                if let openWeekly {
+                    Button(action:openWeekly) { Label(L10n.t("本机周报","Local week"),systemImage:"calendar") }
+                }
                 Button(L10n.t("分享报告", "Share report")) {
                     ShareWindow.present(ShareView(activity: activity, theme: theme,
                           template: period == .year ? "annual" : period == .month ? "month" : "week",

@@ -23,6 +23,8 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     t("另存每个按键的次数，快捷键需单独同意。","Also count individual keys. Shortcuts need separate consent.")
   ];
   const titles = {
+    board:t("键帽风云榜","Key charts"), weekly:t("个人周报","Weekly report"), changes:t("应用变化分析","App changes"),
+    keyWeek:t("键帽详情","Key details"), distribution:t("按键的应用分布","Key by app"), changeDay:t("变化详情","Change details"),
     center:t("隐私概览","Overview"), access:t("应用权限","App permissions"),
     sharing:t("数据共享","Sharing"), local:t("本机数据","Local data"),
     tasks:t("键鼠秒表","Stopwatch"), compare:t("对比与趋势","Compare & trends"), apps:t("应用统计","App statistics"), detail:t("应用详情","App details"), reverse:t("操作分布","Distribution")
@@ -102,6 +104,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   // Never restore focus to a different app or group that moved into a removed row.
   function targetFor(key) {
     const [kind,i] = (key || "").split(":");
+    if (kind==="wkApp") return s.apps?.[i]?.id;
     if (["detail","rule","favorite","resolve","delete","forget","excludeClean"].includes(kind)) return s.apps?.[i]?.id;
     if (kind==="ticket") return s.tickets?.[i]?.id;
     if (kind==="taskDelete") return s.receipt?.id;
@@ -330,7 +333,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       `<div class="ranks">${list || empty(result.length ? t("今天此项暂无正值","No activity for this metric") :
         s.enabled ? t("今天暂无记录","No records today") : t("按应用统计未开启","App stats are off"))}</div>` +
       `<div class="head rank-footer"><small>${t(`${metricLabel(state.metric)}有值 ${active.length} 款 · 今日有记录 ${result.length} 款`,`${active.length} with activity · ${result.length} recorded today`)}<br>${t("临时显名只限当前排行，离开即隐藏。详情与列表显示名称。","Names are temporary here. Details and lists show names.")}</small>
-      <div class="line">${active.length ? btn("reveal",state.reveal?t("隐藏名称","Hide names"):t("临时显示名称","Show names"),"link",false,`aria-pressed="${state.reveal}"`) : ""}${result.length || s.rowCount || s.enabled ? link("apps",t("查看全部","View all")) : link("access",t("了解并开启","Learn more"))}</div></div>`,tabs);
+      <div class="line">${active.length ? btn("reveal",state.reveal?t("隐藏名称","Hide names"):t("临时显示名称","Show names"),"link",false,`aria-pressed="${state.reveal}"`) : ""}${result.length || s.rowCount || s.enabled ? link("wkGo:changes",t("变化分析","Changes"))+link("apps",t("查看全部","View all")) : link("access",t("了解并开启","Learn more"))}</div></div>`,tabs);
   }
 
   const filters = () => {
@@ -448,7 +451,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     const choices = [...Object.entries(metrics).filter(([key])=>!reverse || !["active","focus","keys"].includes(key)),
       ...[...keySet].sort().map(key=>["key:"+key,t("按键 ","Key ")+key])];
     const controls = periodPicker()+line(select("metric",reverse ? t("操作","Action") : t("排序","Sort by"),choices,state.metric),
-      reverse ? "" : link("reverse",titles.reverse)+link("compare",titles.compare))+(reverse ? "" : filters());
+      reverse ? "" : link("reverse",titles.reverse)+link("compare",titles.compare)+link("wkGo:changes",titles.changes))+(reverse ? "" : filters());
     if (!validDates(state.from,state.to)) return controls+warning(t("请核对起止日期。","Check the date range."));
     const {result,total} = ranked(state.metric);
     const shown = result.filter(item=>reverse ? item.value>0 : matches(item.app));
@@ -1058,6 +1061,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       reset:unreadable()?t("放弃原库并重建","Discard and rebuild"):t("停止识别并清除配置","Stop identification and reset"),
       moreGroup:join(esc(g?.title),t("更多操作","More actions")),scopeHelp:t("暂停和撤回有什么区别？","Pause or withdraw?"),
       recover:t("核对保护与恢复","Review and resume"),group:sharingLabels[draft.op],
+      weekBuddy:t("认识伙伴","Meet buddy"),
       previewGroup:join(esc(g?.title),t("发送预览","Batch preview")),
       resolve:t("核对应用身份","Review app identity")
     })[draft.kind];
@@ -1113,6 +1117,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
         row(t("撤回共享","Withdraw"),t("立即停发，向服务端请求删除，确认后才能重新授权。","Stop locally and request deletion. Wait for a receipt before granting access again."))+
         row(t("暂停全部","Pause counting"),t("暂停本机新增统计，保留已有共享决定。","Pause all new local counts without changing permissions."));
 
+      case "weekBuddy": return weeklyUI.buddyInfo(state.id);
       case "previewGroup": return previewGroup(groupById(draft.groupId));
       case "group": return groupBody(groupById(draft.groupId));
     }
@@ -1156,7 +1161,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       draft.kind==="disable" && draft.clear && !draft.stage ? t("核对清理","Review removal") :
       draft.kind==="recover" ? t("确认恢复","Confirm resume") :
       draft.kind==="group" ? sharingLabels[draft.op] : t("确认","Confirm");
-    const hasSubmit = stale ? draft.kind==="delete" && (draft.id==="*" || byId(draft.id)) : !["more","previewGroup","moreGroup","scopeHelp"].includes(draft.kind) &&
+    const hasSubmit = stale ? draft.kind==="delete" && (draft.id==="*" || byId(draft.id)) : !["weekBuddy","more","previewGroup","moreGroup","scopeHelp"].includes(draft.kind) &&
       !(draft.kind==="recover" && (unreadable() || s.fault==="identity"));
     const safe=btn("cancel",hasSubmit ? t("取消","Cancel") : t("关闭","Close"),"",busy);
     const accept=hasSubmit ? btn("submit",busy ? t("正在核对","Checking…") : submitText,danger && !preview && !stale?"danger filled":"primary",!ready()):"";
@@ -1164,6 +1169,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     popup.innerHTML = `<header class="head"><h2 id="kmrp-heading" tabindex="-1">${stale ? reviewAgain : dialogTitle()}</h2>${hide()}</header>
       <article>${stale ? warning(noSubmit) : dialogContent()}</article>
       <footer>${options.platform==="win" ? accept+safe : safe+accept}</footer>`;
+    if (draft.kind==="weekBuddy") weeklyUI.paint(popup);
     if (!popup.open) {
       popup.showModal();
       if (options.nativeBar && options.platform==="mac") host({action:"modal",open:true});
@@ -1202,6 +1208,9 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   // Hold only the markup already on this surface. Clear the comparison
   // copy together with the DOM on every concealment or visibility boundary.
   let rendered = "", announced;
+  const weeks=globalThis.KMRWeeks;
+  const weekly=(page=state.page)=>weeks?.routes.includes(page);
+  const weeklyUI=weeks?.ui({t,btn,link,glyph,card,select,pill,empty,note,line,warning,esc,n,format,metrics,titles,historyTag,unknown,protectionWarning});
   function render(restore,move = false) {
     if (stopped) return;
     const focus = restore || (!popup.open && remember());
@@ -1215,7 +1224,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     }
     const heading = options.nativeBar || page==="home" ? "" : `<div class="head"><div class="line">${btn("back",glyph("left")+t("返回","Back"))}<h2>${nav?t("隐私中心","Privacy center"):titles[page]}</h2></div>${hide()}</div>`;
     const renderer = {home,center:overview,access,local:localData,sharing,compare,tasks,apps:()=>statistics(false),reverse:()=>statistics(true),detail};
-    const content = !s.today ? empty(t("正在核对…","Checking…")) : renderer[page]();
+    const content = !s.today ? empty(t("正在核对…","Checking…")) : weekly(page) ? weeklyUI.render(s,state) : renderer[page]();
     const markup = heading+nav+(message ? `<div role="status" class="notice">${esc(message)}${link("reload",reviewAgain)}</div>` : resultNotice(s))+content;
 
     // A counter tick can replace the ranking while a menu is in use. Keep the menu
@@ -1229,6 +1238,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     }
     if (markup === rendered && !move && !restore && menu===menuSource) return;
     main.innerHTML = markup;
+    if (weekly()) weeklyUI.paint(main);
     rendered = markup;
     if (menuSource) {
       const anchor=[...main.querySelectorAll("[data-do]")].find(el=>focusKey(el)===menu.source?.key && targetFor(focusKey(el))===menu.source?.target);
@@ -1245,6 +1255,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     if (!popup.open) focusAt(menu?.source || focus,move ? main : null,move);
   }
   function conceal() {
+    closeWeeklyShare();
     revealEpoch++;
     closeMenu(false);
     sequence++;
@@ -1257,6 +1268,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     stopped=true;
   }
   function destroy() {
+    closeWeeklyShare();
     conceal();
     box.removeEventListener("click",click);
     box.removeEventListener("change",change);
@@ -1319,7 +1331,13 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     if (next?.protected || next?.fault==="locked") { conceal(); return; }
     if (!next) throw Error("Missing snapshot");
     if (!next.today || next.revision==null) throw Error("Missing snapshot");
-    if (state.page==="compare") message="";
+    if (state.page==="compare" || weekly()) message="";
+    if (weekly() && s.today && (s.today!==next.today || s.revision!==next.revision || s.history!==next.history)) {
+      closeWeeklyShare();
+      if (draft?.kind==="weekBuddy") cancel(false);
+      state.q=""; state.category=""; lastSource=null;
+      state.point=null;
+    }
     if (state.page==="tasks") {
       if (next.fault && next.fault!=="permission") {
         next={...next,receipt:null,draftTask:null,tickets:[],taskCount:0,timing:false};
@@ -1331,6 +1349,10 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       clearTimeout(clockTick);
       if (next.timing && next.draftTask && !next.receipt && !state.history) clockTick=setTimeout(drawClock,Math.ceil(1000-(next.draftTask.seconds%1)*1000)+5);
     }
+    if (weekly() && state.returnRevision!=null && state.returnRevision!==next.revision) {
+      state.q="";state.category="";lastSource={scroll:0};
+    }
+    if (weekly()) state.returnRevision=next.revision;
     const lost = needsRecheck(next);
     s=next;
     clearTimeout(delay);
@@ -1356,7 +1378,9 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
         state.ids=state.ids.filter(id=>s.apps?.some(a=>a.id===id));
       }
     }
-    setRange();
+    if (weekly() && s.period) {
+      state.period="custom";state.from=s.period.start;state.to=s.period.end;
+    } else setRange();
     if (lost) invalidate();
     else if (draft?.kind==="previewGroup" && !stale) showDialog();
     render(focus,move);
@@ -1439,7 +1463,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     if (busy) {needsRefresh=true;return;}
     const seq = ++sequence;
     try {
-      let next=state.page==="compare" ? await readComparison(seq) : await invoke({action:"read"});
+      let next=weekly()?await weeks.read(state,send,()=>seq===sequence&&!stopped,s):state.page==="compare" ? await readComparison(seq) : await invoke({action:"read"});
       if (seq!==sequence || stopped) return;
       if (next?.today && !next.protected && !next.fault && state.period!=="today" &&
           ["apps","detail","reverse"].includes(state.page)) {
@@ -1450,11 +1474,15 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
           if (seq!==sequence || stopped) return;
         }
       }
+      if (weekly() && s===next) return;
       apply(next);
     } catch {
       if (seq!==sequence || stopped) return;
       s={};state.reveal=false;
-      if (state.page==="compare") {
+      if (weekly()) {
+        closeWeeklyShare();
+        message=t("无法核对本机数据，已收起结果。","Could not verify this device’s data. Results hidden.");
+      } else if (state.page==="compare") {
         state.ids=[];
         message=t("无法核对本机汇总，已隐藏对比结果。","Could not verify local totals. Comparison hidden.");
       } else message=failureText;
@@ -1470,6 +1498,8 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   }
   function navigate(page,id,metric) {
     const target = {page,id,metric};
+    const weekStart=weekly()?s.period?.start:null;
+    if (state.page==="weekly") closeWeeklyShare();
     const source = returnFocus || remember();
     if (draft) cancel(page===state.page);
     if (state.page==="home") {
@@ -1496,6 +1526,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
           {period:"d30",from:dateAt(s.today,-29),to:s.today});
       }
       state=initState(target);
+      if (weekStart && weekly()) state.pinned=weekStart;
       if (page==="compare" && compareDays()>90) state.bucket="month";
       lastSource={scroll:0,key:pages.includes(page)?page:undefined};
     }
@@ -1632,6 +1663,22 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     open("group",{groupId,op,roleVersion:remote?.roleVersion,memberCount:remote?.memberCount,needsAgree:op.startsWith("enable") ||
       ["disable","leave","transfer","dissolve"].includes(op) || (op==="remove" && !cleared(latest))});
   }
+  let sharingWeek=false;
+  function closeWeeklyShare() {
+    if (!sharingWeek) return;
+    sharingWeek=false;
+    void send({action:"weekClose"}).catch(()=>{});
+  }
+  function chooseWeek(pinned) {
+    closeWeeklyShare();
+    state.pinned=pinned; state.point=null;
+    s={}; render(); void refresh();
+  }
+  function point(i) {
+    const max=main.querySelectorAll(".wk-stick").length;
+    state.point=Math.max(0,Math.min(i,max-1));
+    render({key:"wkPoint:"+state.point},true);
+  }
   function click(event) {
     const chart=event.target.closest(".plot");
     if (chart && state.page==="compare" && !stopped) {
@@ -1654,6 +1701,25 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     const app=s.apps?.[index];
     message="";
     switch (key) {
+      case "wkGo": navigate(index,["detail","distribution"].includes(index)?state.id:undefined);break;
+      case "wkPrev": chooseWeek(dateAt(s.period.start,-7));break;
+      case "wkNext": chooseWeek(dateAt(s.period.start,7));break;
+      case "wkLast": chooseWeek(undefined);break;
+      case "wkKey": navigate("keyWeek",decodeURIComponent(index));break;
+      case "wkApp": if (app) navigate("changeDay",app.id,state.page==="distribution"?"keys":state.metric); break;
+      case "wkTab": state.tab=Number(index);render();void refresh();break;
+      case "wkMeet": open("weekBuddy");break;
+      case "wkSize": state.size=Number(index);state.point=null;render();break;
+      case "wkPoint": point(Number(index));break;
+      case "wkSign": state.sign=Number(index);render();break;
+      case "wkClear": state.q="";state.category="";state.sign=0;render({key:"q"},true);break;
+      case "wkMetric": state.metric=index;state.point=null;render();break;
+      case "wkShare":
+        if (state.page==="weekly" && s.period) {
+          sharingWeek=true;
+          host({action:"weekShare",from:s.period.start,to:s.period.end,history:s.history});
+        }
+        break;
       case "cancel": cancel();break;
       case "submit": void submit();break;
       case "reload": void refresh();break;
@@ -1804,6 +1870,13 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     const key=event.target.dataset.field;
     if (busy || !key || stopped) return;
     const value=event.target.type==="checkbox"?event.target.checked:event.target.value;
+    if (weekly() && !draft) {
+      if (key==="wkWeek") {chooseWeek(value===calendarRange(s.today).week[0]?"current":value);return;}
+      if (key==="wkMetric") {state.metric=value;state.point=null;}
+      if (key==="wkCategory") state.category=value;
+      if (key==="wkSort") state.sort=value;
+      render(); return;
+    }
     if (draft) {
       if (stale) return;
       draft[key]=value;
@@ -1851,6 +1924,9 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     render();
   }
   function keydown(event) {
+    if (weekly() && !popup.open && event.target.closest?.(".wk-stick") && ["ArrowLeft","ArrowRight"].includes(event.key)) {
+      event.preventDefault();point(state.point==null?main.querySelectorAll(".wk-stick").length-1+(event.key==="ArrowLeft"?-1:1):state.point+(event.key==="ArrowLeft"?-1:1));return;
+    }
     if (menuSource) {
       if (["Escape","Tab"].includes(event.key)) {event.preventDefault();closeMenu();return;}
       if (["ArrowDown","ArrowUp","Home","End"].includes(event.key)) {
@@ -1911,7 +1987,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   }
   function visibility() {
     if (document.hidden) { revealEpoch++; closeMenu(false); clearNames(); }
-    if (document.hidden && ["home","compare","tasks"].includes(state.page)) {
+    if (document.hidden && (weekly() || ["home","compare","tasks"].includes(state.page))) {
       clearTimeout(clockTick);
       if (state.page==="tasks") { state.receiptId=null; state.offset=0; state.kind="0"; state.history=false; state.ticketSource=null; }
       if (state.page==="compare") state.ids=[];

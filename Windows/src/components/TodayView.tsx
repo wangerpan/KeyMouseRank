@@ -17,6 +17,7 @@ export function TodayView({
   onDismissSedentary,
   onOpenReport,
   onOpenAtlas,
+  onWeekly,
   onDistribution,
 }: {
   snapshot: DashboardSnapshot;
@@ -25,6 +26,7 @@ export function TodayView({
   onDismissSedentary?: () => void;
   onOpenReport?: () => void;
   onOpenAtlas?: () => void;
+  onWeekly?: (page:"board"|"weekly")=>void;
   onDistribution: (metric:string) => void;
 }) {
   const [funExpanded, setFunExpanded] = useState(true);
@@ -342,7 +344,11 @@ export function TodayView({
 
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div className="card">
+            <div className="row-bar" style={{flexWrap:"wrap",gap:6}}>
             <strong style={{ fontSize: 15 }}>{t("常用按键 Top 10","Top 10 keys",lang)}</strong>
+            {onWeekly && <span style={{display:"flex",gap:6,flexWrap:"wrap"}}><button className="btn" data-origin="board" onClick={()=>onWeekly("board")}>{t("键帽风云榜","Key charts",lang)}</button>
+            <button className="btn" data-origin="weekly" onClick={()=>onWeekly("weekly")}>{t("个人周报","Weekly report",lang)}</button></span>}
+            </div>
             <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 9 }}>
               {rankedKeys.length === 0 ? (
                 <span style={{ color: "var(--text-muted)" }}>{t("暂无按键记录","No key counts yet",lang)}</span>

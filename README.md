@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.7.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.1)
+[![Version](https://img.shields.io/badge/Release-v1.7.2-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.2)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,9 +17,9 @@
 
 **键鼠趣味榜（KeyMouseRank）** 是一款注重隐私的桌面应用，在 **macOS 13+**（AppKit + SwiftUI + WidgetKit）与 **Windows**（Tauri + Rust + React）上以只读方式实时汇总每天的敲击次数、鼠标移动距离、点击、滚轮与常用键帽分布，并可选择与好友组队参加每日排行榜和每周趣味挑战。
 
-**[下载 v1.7.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank-1.7.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank-1.7.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank_1.7.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/SHA256SUMS.txt)
+**[下载 v1.7.2](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.2)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank-1.7.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank-1.7.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank_1.7.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/SHA256SUMS.txt)
 
-**v1.7.1** 用键鼠秒表记录任务、查看结算单，对比最多四款应用的趋势，按小组暂停好友榜共享。 [更新日志](CHANGELOG.md#v171)
+**v1.7.2** 在键帽风云榜查看常用键的变化，按周对比应用使用情况，回顾上一完整周的个人报告。 [更新日志](CHANGELOG.md#v172)
 
 应用统计默认关闭。应用标识、排除规则、授权和按日汇总仅在本机加密保存，逐键统计需逐款同意，快捷键和时长另行授权。历史保留至手动清理。
 

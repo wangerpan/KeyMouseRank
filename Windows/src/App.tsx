@@ -28,14 +28,14 @@ import { HistoryView } from "./components/HistoryView";
 import { FriendsView } from "./components/FriendsView";
 import { actionDates, confirmedResults } from "./utils/medalActions";
 import { journey } from "./utils/journey";
-import { checkShare, ShareCard } from "./components/ShareCard";
-import { AnnualReportView } from "./components/AnnualReportView";
+import { checkShare, ShareCard, shareWeek, closeWeek } from "./components/ShareCard";
+import { AnnualReportView, type ReportScope } from "./components/AnnualReportView";
 import { AtlasView } from "./components/AtlasView";
 import { SettingsView } from "./components/SettingsView";
 
 type Tab = "today" | "rhythm" | "history" | "annual" | "atlas" | "friends" | "journey" | "closet" | "settings";
 
-function NavIcon({ tab }: { tab: Tab | "tasks" | "apps" | "center" | "back" | "hide" | "pause" | "resume" }) {
+function NavIcon({ tab }: { tab: Tab | "board" | "tasks" | "apps" | "center" | "back" | "hide" | "pause" | "resume" }) {
   const common = {
     width: 15,
     height: 15,
@@ -47,6 +47,7 @@ function NavIcon({ tab }: { tab: Tab | "tasks" | "apps" | "center" | "back" | "h
     strokeLinejoin: "round" as const,
   };
   switch (tab) {
+    case "board": return <svg {...common}><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8"/></svg>;
     case "tasks": return <svg {...common}><path d="M9 2h6m-3 0v3m6 2 2-2m-8 4v5m8-1a8 8 0 1 1-16 0 8 8 0 1 1 16 0Z"/></svg>;
     case "apps": return <svg {...common}><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>;
     case "center": return <svg {...common}><path d="M12 2 3 6v6c0 5 4 8 9 10 5-2 9-5 9-10V6L12 2ZM8 12l3 3 5-6"/></svg>;
@@ -122,6 +123,7 @@ export function App() {
   const [tab, selectTab] = useState<Tab>("today");
   const [route, setRoute] = useState<PrivacyOptions | null>(null);
   const [navigationID, nextNavigation] = useState(0);
+  const [reportScope,setReportScope]=useState<ReportScope>({period:"year",mergeExternal:true});
   const [visibleTool,setVisibleTool] = useState<PrivacyOptions["page"]>();
   const source = useRef<{id?:string;scroll:number} | null>(null);
   function rememberSource() {
@@ -151,7 +153,7 @@ export function App() {
     setThemeMenuOpen(false);
     rebuildHome(value=>value+1);
     setTab("today");
-  }, () => openPrivacy("center"));
+  }, page => openPrivacy(page ?? "center"));
   const openPrivacy = (page: PrivacyOptions["page"], id?: string) => {
     setInsight(null); setDayDetail(null); setStudio(null);
     rememberSource();setVisibleTool(page);setReturnFocus(undefined);
@@ -163,6 +165,12 @@ export function App() {
   };
   function privacyAction(req: PrivacyAction) {
     switch (req.action) {
+      case "weekClose": closeWeek();break;
+      case "weekShare":
+        if (snapshot && !guard.state?.protected && req.from && req.to && req.history===snapshot.historyRevision) {
+          return shareWeek(snapshot,req.from,req.to);
+        }
+        return Promise.reject(new Error("Invalid range"));
       case "header": setVisibleTool(req.page);break;
       case "navigate":
         rememberSource();setVisibleTool(req.page);
@@ -388,6 +396,8 @@ export function App() {
   const en = lang === "en";
   const tool=visibleTool ?? route?.page;
   const toolTitles:Partial<Record<PrivacyOptions["page"],string>>={
+    board:t("键帽风云榜","Key charts",lang),weekly:t("个人周报","Weekly report",lang),changes:t("应用变化分析","App changes",lang),
+    keyWeek:t("键帽详情","Key details",lang),distribution:t("按键的应用分布","Key by app",lang),changeDay:t("变化详情","Change details",lang),
     tasks:t("键鼠秒表","Stopwatch",lang),receipt:t("任务结算单","Task receipt",lang),apps:t("应用统计","App statistics",lang),
     detail:t("应用详情","App details",lang),reverse:t("操作分布","Distribution",lang),compare:t("对比与趋势","Compare & trends",lang)
   };
@@ -464,13 +474,16 @@ export function App() {
           {(["today", "rhythm", "history", "annual", "atlas"] as Tab[]).map((id) => (
             <button
               key={id}
-              className={`nav-btn ${!route && tab === id ? "active" : ""}`}
+              className={`nav-btn ${(!route && tab === id) || (tool==="weekly" && id==="annual") ? "active" : ""}`}
               onClick={() => setTab(id)}
             >
               <NavIcon tab={id} />
               {tabTitles[id]}
             </button>
           ))}
+          <button className={"nav-btn"+(tool==="board" || tool==="keyWeek"?" active":"")} onClick={()=>openPrivacy("board")}>
+            <NavIcon tab="board"/>{t("键帽风云榜","Key charts",lang)}
+          </button>
         </div>
 
         <div className="nav-group">
@@ -511,7 +524,7 @@ export function App() {
             ["center", t("隐私中心","Privacy center",lang)]
           ] as const).map(([page,label])=>{
             const active=route && tool && (page==="center"?["center","access","sharing","local"].includes(tool):
-              page==="apps"?["apps","detail","reverse","compare"].includes(tool):["tasks","receipt"].includes(tool));
+              page==="apps"?["apps","detail","reverse","compare","distribution","changes","changeDay"].includes(tool):["tasks","receipt"].includes(tool));
             return <button key={page} className={"nav-btn"+(active?" active":"")} aria-current={active?"page":undefined}
               onClick={()=>openPrivacy(page)}><NavIcon tab={page}/>{label}</button>;
           })}
@@ -680,12 +693,13 @@ export function App() {
               onDismissSedentary={async () => setSnapshot(await api.dismissSedentaryBanner())}
               onOpenReport={() => setTab("annual")}
               onOpenAtlas={() => setTab("atlas")}
+              onWeekly={page=>openPrivacy(page)}
               onDistribution={metric=>privacyAction({action:"navigate",page:"reverse",metric})}
             />
           )}
           {tab === "rhythm" && <RhythmView snapshot={snapshot} lang={lang} />}
           {tab === "history" && <HistoryView snapshot={snapshot} />}
-          {tab === "annual" && <AnnualReportView snapshot={snapshot} lang={lang} />}
+          {tab === "annual" && <AnnualReportView scope={reportScope} setScope={setReportScope} openWeek={()=>openPrivacy("weekly")} snapshot={snapshot} lang={lang} />}
           {tab === "atlas" && <AtlasView snapshot={snapshot} catalog={catalog} />}
           {tab === "friends" && (
             <FriendsView

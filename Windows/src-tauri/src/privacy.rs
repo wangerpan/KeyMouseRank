@@ -571,6 +571,9 @@ impl Privacy {
             && !self.data.reset
             && self.data.wiping.is_none()
     }
+    pub(crate) fn weekly_unavailable(&self) -> bool {
+        self.hidden || self.locked || self.data.wiping.is_some()
+    }
     pub fn blocked(&self) -> bool {
         self.closed
             || self.locked
@@ -1658,6 +1661,14 @@ impl Privacy {
             return out;
         }
         for (k, a) in apps {
+            if page == "apps" && req["weeklyTotals"] == true
+                && (a.mode < 2 || (a.rows.is_empty() && !historical.contains_key(k))) {
+                continue;
+            }
+            let single = if page == "reverse" { req["weeklyKey"].as_str() } else { None };
+            if single.is_some() && (a.mode != 3 || !self.data.enabled) {
+                continue;
+            }
             let focused = page == "detail" && detail.as_ref() == Some(k);
             if comparing && a.rows.is_empty() && !historical.contains_key(k)
                 || home && !a.rows.contains_key(&today)
@@ -1686,6 +1697,12 @@ impl Privacy {
                     if (home && date != &today) || date.as_str() < start || date.as_str() > end {
                         continue;
                     }
+                    if let Some(key) = single {
+                        if let Some(count) = r.key_counts.get(key).filter(|n| **n > 0) {
+                            rows.push(json!({"date":date, "value":count}));
+                        }
+                        continue;
+                    }
                     let mut row = json!({"date":date,"keys":r.keys,"left":r.left,"middle":r.middle,
                         "right":r.right,"meters":r.meters,"notches":r.notches,"scroll":r.scroll,"partial":r.partial});
                     if !home {
@@ -1693,7 +1710,7 @@ impl Privacy {
                             row["focus"] = json!(s);
                             row["active"] = json!(r.active.unwrap_or_default());
                         }
-                        if comparing {
+                        if comparing || (page == "apps" && req["weeklyTotals"] == true) {
                             rows.push(row);
                             continue;
                         }
@@ -1718,6 +1735,7 @@ impl Privacy {
                     rows.push(row);
                 }
             }
+            if single.is_some() && rows.is_empty() { continue; }
             item["rows"] = Value::Array(rows);
             items.push(item);
         }

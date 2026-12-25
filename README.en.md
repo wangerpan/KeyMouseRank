@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.7.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.1)
+[![Version](https://img.shields.io/badge/Release-v1.7.2-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.2)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,9 +17,9 @@
 
 **KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
 
-**[Download v1.7.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank-1.7.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank-1.7.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank_1.7.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/SHA256SUMS.txt)
+**[Download v1.7.2](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.2)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank-1.7.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank-1.7.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank_1.7.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/SHA256SUMS.txt)
 
-**v1.7.1** Time tasks, review receipts, compare trends for up to four apps and pause sharing by group. [Changelog](CHANGELOG.en.md#v171)
+**v1.7.2** Explore Key charts, compare app activity across weeks and review your last complete week in a personal report. [Changelog](CHANGELOG.en.md#v172)
 
 App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it.
 

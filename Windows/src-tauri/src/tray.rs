@@ -47,6 +47,7 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
         &[&five, &fifteen, &hour, &midnight, &manual],
     )?;
     let resume = item("resume", "恢复全局统计", "Resume global counting")?;
+    let weekly = item("weekly", "个人周报", "Weekly report")?;
     let privacy = item("privacy", "隐私中心", "Privacy center")?;
     let conceal = item("conceal", "紧急隐藏", "Hide details now")?;
     let game = crate::worry_crusher::menu(app, is_en, "tray-crusher")?;
@@ -56,7 +57,7 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let reset = item("float-reset", "重置悬浮窗位置", "Reset floating position")?;
     Menu::with_items(
         app,
-        &[&show_item, &pause, &resume, &privacy, &conceal, &game, &show, &hide, &pass, &reset, &quit_item],
+        &[&show_item, &pause, &resume, &weekly, &privacy, &conceal, &game, &show, &hide, &pass, &reset, &quit_item],
     )
 }
 
@@ -81,7 +82,11 @@ pub fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray-crusher" => crate::worry_crusher::from_menu(app),
             "conceal" => crate::privacy_api::hide_now(app),
-            "show" | "privacy" => {
+            "show" | "privacy" | "weekly" => {
+                if event.id.as_ref()=="weekly" {
+                    use tauri::Emitter;
+                    let _ = app.emit_to("main", "open-weekly", ());
+                }
                 if event.id.as_ref()=="privacy" {
                     use tauri::Emitter;
                     let _ = app.emit_to("main", "open-privacy", ());

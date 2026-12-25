@@ -163,11 +163,16 @@ pub async fn privacy_request(
     request: Value,
 ) -> Result<Value, String> {
     let action = field(&request, "action")?;
+    if request["page"] == "week" {
+        if action != "read" { return Err("周报只允许读取。".into()); }
+        return state.engine.lock().map_err(|_| "状态锁异常")?.weekly_read(&request);
+    }
     let tasks = request["page"] == "tasks";
     if (tasks && !matches!(action,"read" | "task")) || (!tasks && action == "task") {
         return Err("任务操作无效。".into());
     }
-    if request["page"] == "compare" && action != "read" {
+    let weekly = request["page"] == "calendar" || request.get("weeklyTotals").is_some() || request.get("weeklyKey").is_some();
+    if (weekly || request["page"] == "compare") && action != "read" {
         return Err("对比页只允许读取。".into());
     }
     {
@@ -269,7 +274,7 @@ pub async fn privacy_request(
         eng.apply_privacy();
         let _ = app.emit_to("main", "privacy-changed", ());
     }
-    if tasks || request["page"] == "compare" {
+    if weekly || tasks || request["page"] == "compare" {
         return Ok(reply);
     }
     let detailed = reply["protected"] != true && request["page"] == "sharing";

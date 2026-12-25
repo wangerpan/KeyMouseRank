@@ -748,7 +748,7 @@ final class ActivityStore: ObservableObject {
             out["available"] = status == .active && !collectionBlocked && !covered
             return out
         }
-        if page == "compare" { return out }
+        if page == "compare" || page == "calendar" || request["weeklyTotals"] != nil || request["weeklyKey"] != nil { return out }
         let groups = friends.privacySnapshot(detailed: !covered && page == "sharing")
         if !covered && page == "local" {
             out["groups"] = zip(groups, friends.groups).map { item, g in item.merging(["title":g.membership.title]) { _, new in new } }
@@ -760,6 +760,10 @@ final class ActivityStore: ObservableObject {
     func privacyRequest(_ request: [String: Any], friends: FriendsStore, selectedApplication: URL? = nil) async throws -> [String: Any] {
         guard !sessionHidden && !presentation else { throw PrivacyFailure.denied }
         let action = request["action"] as? String
+        if request["page"] as? String == "week" {
+            guard action == "read" else { throw PrivacyFailure.denied }
+            return try weeklyRead(request)
+        }
         var extra = [String: Any]()
         if request["page"] as? String == "tasks" {
             guard action == "read" || action == "task" else { throw PrivacyFailure.denied }
@@ -776,6 +780,9 @@ final class ActivityStore: ObservableObject {
             return privacySnapshot(request, friends:friends)
         }
         if action == "task" { throw PrivacyFailure.denied }
+        if request["page"] as? String == "calendar" || request["weeklyTotals"] != nil || request["weeklyKey"] != nil {
+            guard action == "read" else { throw PrivacyFailure.denied }
+        }
         if request["page"] as? String == "compare", action != "read" { throw PrivacyFailure.denied }
         // Include pending motion and elapsed time in the snapshot being checked.
         if action == "check" { tick() }
@@ -1303,6 +1310,38 @@ final class ActivityStore: ObservableObject {
     }
 
     var localToday: DailyActivity { data.days[today] ?? DailyActivity() }
+
+    // Read calendar labels directly from the local hot file and archive. Never use mergedDays.
+    func weeklyRead(_ request: [String: Any]) throws -> [String: Any] {
+        let today = RankDay.key()
+        guard !sessionHidden, !presentation, !cannotReadHistory, storageWarning == nil, archiveWarning == nil,
+              privacy.state.wipePending == nil else { throw PrivacyFailure.unavailable }
+        var result: [String: Any] = ["today": today, "revision": privacy.revision, "history": historyRevision]
+        guard request["rangeStart"] != nil || request["rangeEnd"] != nil else { return result }
+        guard let start = request["rangeStart"] as? String, let end = request["rangeEnd"] as? String,
+              let first = RankDay.date(start), let last = RankDay.date(end),
+              RankDay.key(first) == start, RankDay.key(last) == end, start <= end, end <= today,
+              (RankDay.calendar.dateComponents([.day], from:first, to:last).day ?? 182) < 182
+        else { throw PrivacyFailure.denied }
+        var days: [String: [String: Any]] = [:]
+        var date = first
+        while date <= last {
+            let key = RankDay.key(date)
+            if let d = data.days[key] ?? archivedDays[key] {
+                var row: [String: Any] = ["keys": d.presses, "meters": d.cursorMeters(estimatedMetersPerPoint: estimatedMetersPerPoint)]
+                if request["totalsOnly"] as? Bool != true { row["counts"] = d.keys }
+                if let clicks = d.mouseClicks { row["clicks"] = clicks.totalCount }
+                if let wheel = d.scroll { row["notches"] = wheel.notches }
+                days[key] = row
+            }
+            date = date.addingTimeInterval(86400)
+        }
+        result["days"] = days
+        if request["scan"] as? Bool == true {
+            result["earlier"] = data.days.keys.contains { $0 < start } || archivedDays.keys.contains { $0 < start }
+        }
+        return result
+    }
 
     func localPersonalDays() -> [String: DailyActivity] {
         var combined = archivedDays

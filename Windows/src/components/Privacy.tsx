@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { clearProgress } from "../utils/insights";
 import { clearJourneyPreferences } from "../utils/journey";
 import { clearActions } from "../utils/medalActions";
+import "../studio/weeks.js";
 import "../studio/privacy.js";
 import "../studio/privacy.css";
 
@@ -27,7 +28,7 @@ export async function acknowledgePrivacyWipe({wipeReceipt, today}: WipeSnapshot)
 }
 
 export interface PrivacyOptions {
-  page: "home" | "center" | "access" | "local" | "sharing" | "apps" | "detail" | "reverse" | "tasks" | "compare" | "receipt";
+  page: "home" | "center" | "access" | "local" | "sharing" | "apps" | "detail" | "reverse" | "tasks" | "compare" | "receipt" | "board" | "keyWeek" | "changes" | "changeDay" | "weekly" | "distribution";
   nativeBar?: boolean;
   platform?: "win";
   en?: boolean;
@@ -40,7 +41,8 @@ export interface PrivacyOptions {
 }
 
 export type PrivacyAction = Partial<PrivacyOptions> & {
-  action: "header" | "navigate" | "back" | "pause" | "hide" | "friends" | "settings" | "reset";
+  history?: number;
+  action: "weekShare" | "weekClose" | "header" | "navigate" | "back" | "pause" | "hide" | "friends" | "settings" | "reset";
 };
 
 declare function mountKMRPrivacy(
@@ -51,7 +53,7 @@ declare function mountKMRPrivacy(
 
 export function Privacy({options, onAction}: {
   options: PrivacyOptions;
-  onAction: (request: PrivacyAction) => void;
+  onAction: (request: PrivacyAction) => void | Promise<void>;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const mounted = useRef<ReturnType<typeof mountKMRPrivacy> | null>(null);
@@ -61,8 +63,11 @@ export function Privacy({options, onAction}: {
   useLayoutEffect(() => {
     let disposed = false;
     let pendingRefresh: number | undefined;
+    let art:Promise<unknown>|undefined;
     const view = mountKMRPrivacy(element.current!, {platform:"win",nativeBar:true,page, en, dark, id, metric, from, to, focus}, async request => {
+      if (request.action === "weekClose") return callback.current({action:"weekClose"});
       if (disposed && request.action !== "cancelPick") return;
+      if (request.action === "weekShare") return callback.current(request as PrivacyAction);
       if (request.action === "confirmReveal") {
         return confirmAction(en ? "Only for this ranking. Names disappear on metric change, navigation, concealment or loss of focus." : "仅在当前排行显示。切换指标、离页、隐藏或窗口失焦时会收起名称。",
           en ? "Show names" : "临时显示名称", en ? "Cancel" : "取消", false,
@@ -71,6 +76,11 @@ export function Privacy({options, onAction}: {
       if (["header","navigate", "back", "pause", "hide", "friends", "settings", "resetDone"].includes(request.action)) {
         callback.current(request.action === "resetDone" ? {action:"reset"} : request as PrivacyAction);
         return;
+      }
+      if ((request as {page?:string}).page==="week") {
+        art ??= import("../studio/weeklyArt");
+        await art;
+        if (disposed) return;
       }
       const snapshot = await invoke<WipeSnapshot>("privacy_request", {request});
       if (snapshot.wipeReceipt) await acknowledgePrivacyWipe(snapshot);

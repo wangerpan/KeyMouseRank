@@ -39,12 +39,16 @@ private struct PrivacyBrowser: NSViewRepresentable {
     let revision: Int
     @Binding var measuredHeight: CGFloat
 
-    // Only the two immutable bundle resources are shared. Nonces, website
+    // Only immutable bundle resources are shared. Nonces, website
     // storage, handlers and all user data stay scoped to the current surface.
     private static let resources = ["css", "js"].reduce(into: [String: String]()) { result, ext in
         guard let url = Bundle.main.url(forResource: "privacy", withExtension: ext) else { return }
         result[ext] = try? String(contentsOf: url, encoding: .utf8)
     }
+    private static let weeklyScripts = ["art","weeks"].compactMap { name -> String? in
+        guard let url = Bundle.main.url(forResource:name, withExtension:"js") else { return nil }
+        return try? String(contentsOf:url, encoding:.utf8)
+    }.joined(separator:"\n;\n")
     func makeCoordinator() -> Bridge { Bridge(self) }
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -67,7 +71,8 @@ private struct PrivacyBrowser: NSViewRepresentable {
             <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'">
             <style>body{margin:0;padding:\(route.page == "home" ? 0 : 18)px;font:14px -apple-system;color-scheme:\(dark ? "dark" : "light")}
             \(try resource("css"))</style></head><body><div id="app"></div>
-            <script nonce="\(nonce)">\(try resource("js"))</script></body></html>
+            <script nonce="\(nonce)">\(route.page == "home" ? "" : Self.weeklyScripts)
+            \(try resource("js"))</script></body></html>
             """
             web.loadHTMLString(html, baseURL: nil)
         } catch {
@@ -79,7 +84,10 @@ private struct PrivacyBrowser: NSViewRepresentable {
         let previous = context.coordinator.owner
         context.coordinator.owner = self
         if route != previous.route {
-            if previous.route.page != "home" { controller.activity.privacy.discardDrafts() }
+            if previous.route.page != "home" {
+                ShareWindow.closeWeekly()
+                controller.activity.privacy.discardDrafts()
+            }
             if context.coordinator.ready { context.coordinator.mount(view) }
         } else {
             if dark != previous.dark || accent != previous.accent { context.coordinator.updateAppearance() }
@@ -87,6 +95,7 @@ private struct PrivacyBrowser: NSViewRepresentable {
         }
     }
     static func dismantleNSView(_ view: WKWebView, coordinator: Bridge) {
+        if coordinator.owner.route.page != "home" { ShareWindow.closeWeekly() }
         coordinator.active = false
         coordinator.activeMenu?.cancelTracking()
         if let observer = coordinator.inactiveObserver { NotificationCenter.default.removeObserver(observer) }
@@ -227,6 +236,15 @@ private struct PrivacyBrowser: NSViewRepresentable {
                 if let height = request["height"] as? Int, height > 0 && height < 3000 {
                     if owner.measuredHeight != CGFloat(height + 2) { owner.measuredHeight = CGFloat(height + 2) }
                 }
+            case "weekShare":
+                guard host.workspace.visibleTool == "weekly", owner.route.page != "home",
+                      let start = request["from"] as? String, let end = request["to"] as? String,
+                      request["history"] as? Int == host.activity.historyRevision,
+                      let data = try? host.activity.weeklyProjection(start, end)
+                else { replyHandler(nil,"Stale"); return }
+                ShareWindow.present(ShareView(activity:host.activity, theme:host.theme.current,
+                    template:"localWeek", weeklyData:data, reportRange:[start,end]))
+            case "weekClose": ShareWindow.closeWeekly()
             case "hide": host.emergencyHide()
             case "friends": host.open(.friends)
             case "settings": host.open(.settings)
