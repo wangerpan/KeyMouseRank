@@ -58,6 +58,12 @@ enum AuxiliaryWindowLayout {
 @MainActor
 final class ShareWindow: NSWindow, NSWindowDelegate {
   private static var editor: ShareWindow?
+  private var weekly = false
+  static func closeWeekly() {
+    guard let window = editor, window.weekly else { return }
+    if let panel = window.attachedSheet { window.endSheet(panel, returnCode:.cancel) }
+    window.performClose(nil)
+  }
 
   static func present<Content: View>(_ view: Content) {
     let parent = (NSApp.delegate as? AppController)?.mainWindow
@@ -85,6 +91,7 @@ final class ShareWindow: NSWindow, NSWindowDelegate {
       AuxiliaryWindowLayout.position(window, relativeTo: parent)
       editor = window
     }
+    window.weekly = (view as? ShareView)?.template == "localWeek"
     window.title = L10n.t("分享中心", "Share Center")
     let settings = (NSApp.delegate as? AppController)?.theme ?? ThemeStore()
     let frame = window.frame
@@ -125,11 +132,41 @@ private final class StudioControls: ObservableObject {
   }
 }
 
+extension ActivityStore {
+  // The restricted editor must never receive the general studio projection.
+  func weeklyProjection(_ start:String, _ end:String) throws -> Data {
+    guard let a = RankDay.date(start), RankDay.calendar.component(.weekday, from:a) == 2,
+          let b = RankDay.calendar.date(byAdding:.day, value:6, to:a),
+          end == min(RankDay.key(b), RankDay.key()) else { throw PrivacyFailure.denied }
+    let snapshot = try weeklyRead(["rangeStart":start,"rangeEnd":end,"totalsOnly":true])
+    guard let days = snapshot["days"] as? [String:[String:Any]], !days.isEmpty else { throw PrivacyFailure.unavailable }
+    var totals:[String:Any] = [:]
+    for field in ["keys","clicks","meters","notches"] {
+      let values = days.keys.sorted().compactMap { (days[$0]?[field] as? NSNumber)?.doubleValue }
+      if !values.isEmpty { totals[field] = ["value":values.reduce(0,+), "days":values.count] as [String:Any] }
+    }
+    let item:[String:Any] = ["template":"localWeek","en":L10n.isEnglish,"platform":"mac",
+      "from":start,"to":end,"days":days.count,"partial":days.count != 7 || end == RankDay.key(),"totals":totals]
+    return try JSONSerialization.data(withJSONObject:item,options:.sortedKeys)
+  }
+}
+
 struct ShareView: View {
   @ObservedObject var activity: ActivityStore
   let theme: AppTheme
   var friends: FriendsStore? = nil
   var template = "classic"
+  var weeklyData: Data?
+  private var weeklyValid: Bool {
+    guard let weeklyData else { return true }
+    guard !activity.presentation, !activity.sessionHidden, reportRange.count == 2 else { return false }
+    // A click on Copy can itself increment today. Keep the approved snapshot
+    // through additive ticks, but never through a new date, replacement or wipe.
+    if reportRange[1] == activity.today {
+      return (try? activity.weeklyRead([:])) != nil
+    }
+    return (try? activity.weeklyProjection(reportRange[0], reportRange[1])) == weeklyData
+  }
   var selected: [String] = []
   var card: GrowthCard?
   var recap: GroupWeeklyRecap?
@@ -157,6 +194,7 @@ struct ShareView: View {
     let member = friends?.membership
     return [
       activity.today, String(activity.historyRevision), String(describing: activity.status),
+      weeklyData == nil ? nil : String(activity.privacyRevision),
       String(activity.storageWarning != nil), String(activity.archiveWarning != nil),
       friends?.activeSession?.url.absoluteString, member?.id, member?.nickname, member?.invite, member?.title,
       friends?.challenge?.weekStart, String(friends?.challenge?.participating == true),
@@ -172,7 +210,7 @@ struct ShareView: View {
     palette = nil
     revision = version
     do {
-      snapshot = try project()
+      if let weeklyData { snapshot = weeklyData } else { snapshot = try project() }
       failed = false
       generation = UUID()
     } catch { failed = true }
@@ -228,9 +266,16 @@ struct ShareView: View {
         }.padding()
       } else if let snapshot {
         VStack(spacing: 0) {
-          if template != "closet" || controls.page == "detail" { toolbar }
+          if weeklyData != nil {
+            HStack {
+              Label(L10n.t("本机周报","Local weekly report"),systemImage:"calendar")
+              Spacer()
+              Button(L10n.t("紧急隐藏","Hide now")) { (NSApp.delegate as? AppController)?.emergencyHide() }
+              Button(L10n.t("关闭","Close"),action:finish).keyboardShortcut(.cancelAction)
+            }.padding(12)
+          } else if template != "closet" || controls.page == "detail" { toolbar }
           LocalStudio(
-            controls: controls, isCloset: template == "closet", data: snapshot, valid: { revision == version && activity.today == RankDay.key() },
+            controls: controls, isCloset: template == "closet", data: snapshot, valid: { revision == version && activity.today == RankDay.key() && weeklyValid },
             close: finish,
             failure: { failed = true },
             savedOutfit: {

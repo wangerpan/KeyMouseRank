@@ -1012,6 +1012,43 @@ impl ActivityEngine {
         result
     }
 
+    // Bounded reads only. Hot data wins at the archive boundary. No external snapshots.
+    pub(crate) fn weekly_read(&self, req: &serde_json::Value) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        let today = today_key();
+        if self.privacy.weekly_unavailable() || self.unreadable || self.storage_warning.is_some()
+            || self.archive_warning.is_some() || self.session_locked || self.session_disconnected {
+            return Err("本机历史不可用。".into());
+        }
+        let mut result = json!({"today":today, "revision":self.privacy.revision, "history":self.history_revision});
+        if req.get("rangeStart").is_none() && req.get("rangeEnd").is_none() {
+            return Ok(result);
+        }
+        let label = |k: &str| req[k].as_str().and_then(crate::time_util::parse_day_key).ok_or("日期无效");
+        let from = label("rangeStart")?;
+        let end = label("rangeEnd")?;
+        if end < from || (end - from).num_days() >= 182 || end.to_string() > today {
+            return Err("日期无效".into());
+        }
+        let mut days = json!({});
+        for offset in 0..=(end - from).num_days() {
+            let key = (from + chrono::Duration::days(offset)).to_string();
+            if let Some(d) = self.data.days.get(&key).or_else(|| self.archived_days.get(&key)) {
+                let mut row = json!({"keys":d.presses, "meters":d.cursor_meters(self.estimated_meters_per_point)});
+                if req["totalsOnly"] != true { row["counts"] = json!(d.keys); }
+                if let Some(clicks) = &d.mouse_clicks { row["clicks"] = json!(clicks.total_count()); }
+                if let Some(wheel) = &d.scroll { row["notches"] = json!(wheel.discrete_notches.unwrap_or(wheel.notches)); }
+                days[key] = row;
+            }
+        }
+        result["days"] = days;
+        if req["scan"] == true {
+            let start = from.to_string();
+            result["earlier"] = json!(self.data.days.keys().chain(self.archived_days.keys()).any(|d| d < &start));
+        }
+        Ok(result)
+    }
+
     pub fn local_personal_days(&self) -> BTreeMap<String, DailyActivity> {
         let mut out = self.archived_days.clone();
         for (day, rec) in &self.data.days {

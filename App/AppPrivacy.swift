@@ -1020,6 +1020,10 @@ final class AppPrivacy {
               !blocked || ["detail","local","identity","access"].contains(page) else { return out }
         var items = [[String: Any]]()
         for (id, app) in view.apps.sorted(by: { $0.key < $1.key }) {
+            if page == "apps", request["weeklyTotals"] as? Bool == true,
+               (app.mode < 2 || (app.rows.isEmpty && historical[id] == nil)) { continue }
+            let singleKey = page == "reverse" ? request["weeklyKey"] as? String : nil
+            if singleKey != nil && (app.mode != 3 || !state.enabled) { continue }
             if page == "detail" && key != id { continue }
             if page == "identity" && state.conflict != id { continue }
             var value: [String: Any] = ["mode":app.mode]
@@ -1040,9 +1044,23 @@ final class AppPrivacy {
                 }
                 let omitRows = ["access","identity"].contains(page) || (comparing && !selected.contains(id))
                 value["rows"] = omitRows ? [] : app.rows.compactMap { day, row -> [String: Any]? in
-                    day >= start && day <= end ? row.snapshot(date: day, page: page) : nil
+                    guard day >= start && day <= end else { return nil }
+                    if let singleKey {
+                        guard let count = row.keyCounts?[singleKey], count > 0 else { return nil }
+                        return ["date": day, "value": count]
+                    }
+                    if page == "apps", request["weeklyTotals"] as? Bool == true {
+                        var totals = row.snapshot(date:day,page:"compare")
+                        if let focus = row.focus {
+                            totals["focus"] = focus
+                            totals["active"] = row.active ?? 0
+                        }
+                        return totals
+                    }
+                    return row.snapshot(date:day,page:page)
                 }
             }
+            if singleKey != nil && (value["rows"] as? [[String: Any]])?.isEmpty != false { continue }
             items.append(value)
         }
         out["apps"] = items

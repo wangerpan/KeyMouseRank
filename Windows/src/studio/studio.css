@@ -1571,3 +1571,10 @@ body[data-native-controls] #detail>.box-title {padding-top:3px}
 .gameLink i::after {content:"";display:block;background:white;border-radius:50%;width:14px;height:14px}
 .gameLink[aria-checked="true"] i {background:var(--primary)}
 .gameLink[aria-checked="true"] i::after {transform:translateX(14px)}
+
+.weekShare {display:flex;flex-direction:column;align-items:center;gap:16px;padding:24px;overflow:auto;height:100%;max-height:100vh}
+.weekShare canvas {max-width:100%;width:min(700px,95%);height:auto;flex:none;box-shadow:var(--shadow);border-radius:12px}
+.weekShare label {display:inline-flex;align-items:center;gap:5px;padding:6px 12px;background:var(--paper);border-radius:7px}
+.weekShare input {accent-color:var(--primary)}
+.weekShare [hidden] {display:none}
+.weekShare p {color:var(--muted)}

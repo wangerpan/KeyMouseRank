@@ -1,6 +1,14 @@
 // Versioned local projection. No account IDs, credentials, raw events or remote requests.
 globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
   "use strict";
+  const themes = {
+    ocean: ["#2E70F0", "#1AB3A8", "#F0703D", "深海极客", "Ocean"],
+    cyber: ["#8F4DF5", "#14C2E0", "#F53D9E", "赛博霓虹", "Cyber"],
+    matcha: ["#29A370", "#70BD57", "#DB8F33", "森系抹茶", "Matcha"],
+    amber: ["#E67A24", "#EBB32E", "#E0424D", "暖阳琥珀", "Amber"],
+    sakura: ["#E66194", "#9470EB", "#F58F5C", "樱花物语", "Sakura"],
+  };
+  if (src.template==="localWeek") return mountLocalWeek(root,src,send,themes);
   const {
     drawPin,
     companions,
@@ -594,13 +602,6 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
     };
   }
 
-  const themes = {
-    ocean: ["#2E70F0", "#1AB3A8", "#F0703D", "深海极客", "Ocean"],
-    cyber: ["#8F4DF5", "#14C2E0", "#F53D9E", "赛博霓虹", "Cyber"],
-    matcha: ["#29A370", "#70BD57", "#DB8F33", "森系抹茶", "Matcha"],
-    amber: ["#E67A24", "#EBB32E", "#E0424D", "暖阳琥珀", "Amber"],
-    sakura: ["#E66194", "#9470EB", "#F58F5C", "樱花物语", "Sakura"],
-  };
   const paths = {
     expand: "M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6",
     copy: "M9 9h12v12H9zM15 6V3H3v12h3",
@@ -2198,3 +2199,92 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
     },
   };
 };
+
+// A narrow editor with no access to the regular template collection or any
+// application, individual key, personal profile, task or group projection.
+function mountLocalWeek(root,src,send,themes) {
+  const t=(zh,en)=>src.en?en:zh;
+  const host=root.host||document.body;
+  host.dataset.platform=src.platform;
+  const native=src.platform==="mac";
+  const fields=[
+    ["keys",t("按键次数","Keystrokes"),""],["clicks",t("鼠标点击","Clicks"),""],
+    ["meters",t("光标移动","Cursor distance")," m"],["notches",t("滚轮格数","Wheel steps"),""]
+  ];
+  const section=document.createElement("main");
+  section.className="weekShare";
+  section.innerHTML=`<div class="actions"><h2>${t("选择周报内容","Choose weekly totals")}</h2>
+    ${native?"":`<button data-cmd="hide">${t("紧急隐藏","Hide now")}</button>`}</div>
+    <div class="actions">${fields.map(([k,title])=>`<label><input type="checkbox" value="${k}" ${k==="keys"?"checked":""} ${src.totals[k]?"":"disabled"}> ${title}</label>`).join("")}</div>
+    <p>${t("以打开时的全局合计生成，不含应用、任务或具体按键。","Totals at opening. No apps, tasks or individual keys.")}</p>
+    <canvas width="1200" height="780" role="img"></canvas>
+    <div class="actions" ${native?"hidden":""}><button data-cmd="copy" class="primary">${t("复制图片","Copy image")}</button>
+    <button data-cmd="save">${t("保存 PNG","Save PNG")}</button><button data-cmd="default">${t("恢复默认","Reset")}</button>
+    <button data-cmd="close">${t("关闭","Close")}</button></div>
+    <p role="status"></p>`;
+  root.replaceChildren(section);
+  const canvas=section.querySelector("canvas"),ctx=canvas.getContext("2d");
+  const boxes=[...section.querySelectorAll("input")];
+  const choices=()=>fields.filter((item,i)=>boxes[i].checked && !boxes[i].disabled);
+  const feedback=msg=>{section.querySelector('[role="status"]').textContent=msg;};
+  let disposed=false;
+  function paint() {
+    const selected=choices(),ready=selected.length>0 && src.days>0;
+    const labels=[];
+    const draw=(msg,x,y,size,color,bold=false)=>{
+      ctx.fillStyle=color;
+      ctx.font=`${bold?700:500} ${size}px -apple-system,"Segoe UI",sans-serif`;
+      ctx.fillText(msg,x,y,500);labels.push(msg);
+    };
+    ctx.fillStyle="#f3f6fc";ctx.fillRect(0,0,1200,780);
+    ctx.fillStyle="#2965d7";ctx.fillRect(0,0,1200,14);
+    draw(t("个人周报","Weekly report"),64,112,58,"#182c51",true);
+    draw(src.from+" – "+src.to,64,177,32,"#455b83");
+    draw(src.days+t(" 天有记录"," recorded days")+(src.partial?t(" · 非整周"," · Partial week"):""),705,177,29,"#455b83");
+    selected.forEach(([key,label,suffix],i)=>{
+      const row=src.totals[key],x=64+i%2*550,y=230+Math.floor(i/2)*220;
+      ctx.fillStyle="#fff";ctx.fillRect(x,y,522,196);
+      draw(label+"  ·  "+row.days+t(" 天"," days"),x+25,y+58,30,"#496084");
+      draw(row.value.toLocaleString("en-US",{maximumFractionDigits:2})+suffix,x+25,y+145,56,"#224fa6",true);
+    });
+    draw("KeyMouseRank",64,731,28,"#455b83",true);
+    canvas.setAttribute("aria-label",labels.join(" · "));
+    canvas.hidden=!ready;
+    section.querySelectorAll('[data-cmd="save"],[data-cmd="copy"]').forEach(b=>b.disabled=!ready);
+    feedback(ready?"":t("请至少选择一项已记录的指标。","Select a recorded metric."));
+    if (native) send("controls",ready?"ready":"","editor");
+    return ready;
+  }
+  function command(action,value="") {
+    if (disposed) return;
+    if (action==="appearance") {
+      const [theme,mode]=value.split("/");
+      host.dataset.appearance=mode;
+      host.style.setProperty("--primary",themes[theme]?.[0]||themes.ocean[0]);
+    }
+    if (action==="default") {boxes.forEach((b,i)=>b.checked=i===0);paint();}
+    if (action==="hide") {
+      canvas.width=0;
+      section.replaceChildren();
+      send("hide");
+      return;
+    }
+    if (action==="close") send("close");
+    if (["save","copy"].includes(action) && paint()) {
+      try { send(action,canvas.toDataURL("image/png")); }
+      catch { feedback(t("生成失败，请重试。","Image failed. Please retry.")); }
+    }
+  }
+  section.onchange=paint;
+  section.onclick=e=>command(e.target.dataset.cmd);
+  const escape=e=>{
+    if(e.key==="Escape" || (!native && e.ctrlKey && e.code==="KeyW")) {e.preventDefault();command("close");}
+    if(!native && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==="KeyH") send("hideShortcut");
+  };
+  window.addEventListener("keydown",escape);
+  paint();
+  return {command,feedback,dispose(){
+    disposed=true;window.removeEventListener("keydown",escape);
+    canvas.width=0;section.replaceChildren();
+  }};
+}

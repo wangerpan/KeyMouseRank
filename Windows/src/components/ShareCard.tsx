@@ -13,6 +13,8 @@ import type {
 } from "../types";
 import { displayKeyName, resolveLang } from "../i18n";
 import { computeFunSummary, cursorMeters, scrollMeters, topShortcuts } from "../utils/metrics";
+import { shiftDay } from "../utils/metrics";
+import { monday } from "../utils/insights";
 import { buildIndex, milestones } from "../utils/insights";
 import { computeDayTags } from "../utils/dayTags";
 import { journey, levelTitle, pinnedMedals } from "../utils/journey";
@@ -229,17 +231,84 @@ function identity({ snapshot, friends }: Options) {
   ]);
 }
 
-type Projection = ReturnType<typeof projection>;
+type WeekCard = {
+  template:"localWeek"; from:string; to:string; days:number; partial:boolean; en:boolean;
+  totals:Record<string,{value:number;days:number}>;
+};
+type Projection = ReturnType<typeof projection> | WeekCard;
+let weekGeneration=0;
+
+async function weekFields(from:string,to:string,en:boolean,history?:number): Promise<WeekCard> {
+  const snap=await invoke<{today:string; history:number; days:Record<string,Record<string,number>>}>("privacy_request",{
+    request:{action:"read",page:"week",rangeStart:from,rangeEnd:to,totalsOnly:true}
+  });
+  const end=shiftDay(from,6);
+  if (monday(from)!==from || to!==(end<snap.today?end:snap.today) || (history!=null && history!==snap.history)) throw Error("Range changed");
+  const rows=Object.values(snap.days);
+  if (!rows.length) throw Error("No records");
+  const totals:WeekCard["totals"]={};
+  for (const field of ["keys","clicks","meters","notches"]) {
+    const values=rows.map(row=>row[field]).filter(Number.isFinite);
+    if (values.length) totals[field]={value:values.reduce((a,b)=>a+b,0),days:values.length};
+  }
+  return {template:"localWeek",en,from,to,days:rows.length,partial:rows.length!==7||to===snap.today,totals};
+}
+
+export async function shareWeek(snapshot:DashboardSnapshot,from:string,to:string) {
+  const id=++weekGeneration;
+  const data=await weekFields(from,to,resolveLang(snapshot.settings.language)==="en",snapshot.historyRevision);
+  if (id===weekGeneration) await present({snapshot,close:()=>{}},data);
+}
+export function closeWeek() {
+  weekGeneration++;
+  if (request?.data.template==="localWeek") {
+    request=undefined;
+    void invoke("dismiss_share");
+  }
+}
+// Only the main window can read local totals. The editor gets a yes/no reply.
+async function verifyWeek(data:WeekCard) {
+  const nonce=crypto.randomUUID();
+  const current=getCurrentWebviewWindow();
+  return new Promise<boolean>((resolve)=>{
+    const timeout=window.setTimeout(()=>resolve(false),4000);
+    void current.once<boolean>("week-result-"+nonce,e=>{
+      window.clearTimeout(timeout);resolve(e.payload);
+    }).then(stop=> {
+      window.setTimeout(stop,4100);
+      return emitTo("main","week-validate",{nonce,from:data.from,to:data.to,totals:data.totals});
+    }).catch(()=>resolve(false));
+  });
+}
 const native = "__TAURI_INTERNALS__" in window;
-let request: { data: Projection; version: string; withGroup: boolean; appearance: string } | undefined;
+let request: { today:string; history?:number; data: Projection; version: string; withGroup: boolean; appearance: string } | undefined;
 let installed: Promise<unknown> | undefined;
 
 // Target the editor only. Nothing is encoded in URLs, persisted to disk or broadcast to floating.
-async function present(options: Options) {
-  const session = {data: projection(options), version: identity(options), withGroup: !!options.friends, appearance: appearance(options.snapshot)};
+async function present(options: Options, week?:WeekCard) {
+  if (!week) weekGeneration++;
+  const session = {today:options.snapshot.today,history:options.snapshot.historyRevision,data: week ?? projection(options), version: identity(options), withGroup: !!options.friends, appearance: appearance(options.snapshot)};
   request = session;
   const main = getCurrentWebviewWindow();
   installed ??= Promise.all([
+    main.listen<Pick<WeekCard,"from"|"to"|"totals">&{nonce:string}>("week-validate",async ({payload:q})=>{
+      const active=request;
+      const data=active?.data;
+      if (!active || !data || data.template!=="localWeek" || !("totals" in data) || !/^[a-f0-9-]{36}$/.test(q.nonce)) return;
+      let ok=false;
+      try {
+        // Allow ordinary increments on an unfinished day to leave the preview
+        // frozen. A replacement, day change, lock or wipe invalidates it.
+        const meta=await invoke<{today:string;history:number}>("privacy_request",{request:{action:"read",page:"week"}});
+        const current=data.to===meta.today?data:await weekFields(data.from,data.to,data.en,active.history);
+        ok=request===active && meta.today===active.today && active.history===meta.history &&
+          q.from===data.from && q.to===data.to && JSON.stringify(current)===JSON.stringify(data) &&
+          Object.keys(data.totals).every(k=>q.totals[k]?.value===data.totals[k].value && q.totals[k]?.days===data.totals[k].days);
+      } catch { /* fail closed */ }
+      await emitTo("share","week-result-"+q.nonce,ok);
+      if (!ok && request===active) closeWeek();
+    }),
+    main.listen("week-dismiss",closeWeek),
     main.listen("share-ready", () => {
       if (request) void emitTo("share", "share-data", { data: request.data, appearance: request.appearance });
       else void invoke("dismiss_share");
@@ -355,6 +424,16 @@ function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;
     root.adoptedStyleSheets = [sheet];
     const text = (zh: string, en: string) => (data.en ? en : zh);
     const editor = mountKMRStudio(root, {...data,platform:native?"win":undefined}, async (action, png, extra) => {
+      if (data.template==="localWeek" && "totals" in data) {
+        if (action==="hide" || action==="hideShortcut") return void emitTo("main","week-hide",action);
+        if (action==="close") return void emitTo("main","week-dismiss");
+        if (!["save","copy"].includes(action) || !png?.startsWith("data:image/png;base64,")) return;
+        const selection=()=>Array.from(root.querySelectorAll<HTMLInputElement>("input:checked")).map(x=>x.value).join(",");
+        const approved=selection();
+        if (!approved || !await verifyWeek(data) || instance.current!==editor || !element.isConnected || selection()!==approved) {
+          editor.feedback(text("预览已失效，请重新打开。","Preview expired. Reopen the report.")); return;
+        }
+      }
       if (data.template === "closet" && action === "playCrusher") {
         if (!native) { window.open("/worry-crusher/index.html", "worry-crusher"); return; }
         try { await invoke("open_crusher"); }
@@ -367,10 +446,10 @@ function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;
       }
       if (action === "openCloset") return void emitTo("main", "share-closet");
       if (action === "openCard") return actions.current.openCard?.();
-      if (action === "viewBuddy" && data.outfit) { markAction(42, data.today); return; }
+      if (action === "viewBuddy" && "outfit" in data && data.outfit) { markAction(42, data.today); return; }
       if (!png?.startsWith("data:image/png;base64,")) return;
       try {
-        if (action === "outfit" && extra) {
+        if (action === "outfit" && extra && "today" in data) {
           const parsed = JSON.parse(extra) as {
             gear?: unknown;
             hello?: unknown;

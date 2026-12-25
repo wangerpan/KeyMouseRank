@@ -2,7 +2,22 @@
 
 # Changelog
 
-Current release [v1.7.1](#v171).
+Current release [v1.7.2](#v172).
+
+---
+
+## [v1.7.2]
+
+**2026-12-25** · macOS build 178 · Windows x64
+
+GitHub Actions rebuilt these clients from verified recovered source. The original development commits were unavailable.
+
+The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
+
+- **Key charts** open from the sidebar or the most-used keys in Today. Explore the top keys, risers, newcomers and winning streaks. Select a key to see its usage over 7, 30 or 90 days.
+- The **App changes** view compares two weeks of keystrokes, clicks, cursor distance, wheel steps, continuous scrolling, active time and foreground time. Open an app to inspect daily values. The view uses only existing, authorized data.
+- **Local weekly report** in Reports defaults to the last completed week in Beijing time. It shows a featured key, the busiest day, daily totals and a keyboard heatmap.
+- **Weekly sharing** starts with only total keystrokes selected. Optionally include clicks, cursor distance and wheel steps before copying the image or saving a PNG. The image excludes individual keys, apps and task details.
 
 ---
 

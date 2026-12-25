@@ -118,6 +118,12 @@ final class MainWorkspaceModel: ObservableObject {
         case "apps": return L10n.t("应用统计","App statistics")
         case "reverse": return L10n.t("操作分布","Distribution")
         case "detail": return L10n.t("应用详情","App details")
+        case "board": return L10n.t("键帽风云榜","Key charts")
+        case "keyWeek": return L10n.t("键帽详情","Key details")
+        case "distribution": return L10n.t("按键的应用分布","Key by app")
+        case "weekly": return L10n.t("个人周报","Weekly report")
+        case "changes": return L10n.t("应用变化分析","App changes")
+        case "changeDay": return L10n.t("变化详情","Change details")
         case "compare": return L10n.t("对比与趋势","Compare & trends")
         default: return L10n.t("隐私中心","Privacy center")
         }
@@ -311,6 +317,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             hide.target = self
             let center = menu.addItem(withTitle: L10n.t("隐私中心","Privacy center"), action: #selector(privacyFromMenu), keyEquivalent: "")
             center.target = self
+            menu.addItem(withTitle:L10n.t("个人周报","Weekly report"), action:#selector(weekFromMenu), keyEquivalent:"").target = self
         }
         if activity.presentation || activity.sessionHidden {
             let show = menu.addItem(withTitle: L10n.t("查看保护状态", "Show protection"), action: #selector(openTodayFromMenu), keyEquivalent: "")
@@ -406,6 +413,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric, navigationID:UUID())
         showMainWindow()
     }
+    @objc private func weekFromMenu() { openPrivacy("weekly") }
     @objc private func privacyFromMenu() { openPrivacy() }
     private func isHideShortcut(_ event: NSEvent) -> Bool {
         activity.privacy.state.hotkey && event.keyCode == 4 &&
@@ -421,6 +429,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             window.orderOut(nil)
         }
         if let mainWindow, let sheet = mainWindow.attachedSheet { mainWindow.endSheet(sheet, returnCode: .cancel) }
+        ShareWindow.closeWeekly()
         ShareWindow.closeEditor()
         workspace.selectedTab = .today
         activity.presentPrivately(true, pause: activity.presentationPaused)
@@ -765,6 +774,8 @@ struct MainWorkspaceView: View {
     @ObservedObject var activity: ActivityStore
     @ObservedObject var friends: FriendsStore
     @ObservedObject var workspace: MainWorkspaceModel
+    @State private var reportPeriod = PersonalReportView.Period.week
+    @State private var reportOffset = 0
     @ObservedObject var theme: ThemeStore
     @ObservedObject var language: LanguageStore
     let controller: AppController
@@ -807,6 +818,7 @@ struct MainWorkspaceView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     sidebarGroup(language.t("个人统计", "Personal"), tabs: [.today, .rhythm, .history, .report, .atlas, .journey, .companions])
+                    privacyShortcut("board", language.t("键帽风云榜","Key charts"), "keyboard")
                     sidebarGroup(language.t("社交挑战", "Social"), tabs: [.friends])
                     sidebarGroup(language.t("系统", "System"), tabs: [.settings])
                     VStack(spacing: 3) {
@@ -863,7 +875,8 @@ struct MainWorkspaceView: View {
             switch destination {
             case "center": return ["center","access","sharing","local"].contains(page)
             case "tasks": return ["tasks","receipt"].contains(page)
-            default: return ["apps","detail","reverse","compare"].contains(page)
+            case "board": return ["board","keyWeek"].contains(page)
+            default: return ["apps","detail","reverse","compare","distribution","changes","changeDay"].contains(page)
             }
         } ?? false
         return SidebarTabButton(label: label, symbol: symbol, companion: false, selected: active, accent: theme.current.primary) {
@@ -882,7 +895,7 @@ struct MainWorkspaceView: View {
             ForEach(tabs) { tab in
                 SidebarTabButton(
                     label: tab.localizedTitle, symbol: tab.symbol, companion: tab == .companions,
-                    selected: workspace.privacy == nil && workspace.selectedTab == tab,
+                    selected: (workspace.privacy == nil && workspace.selectedTab == tab) || (tab == .report && workspace.visibleTool == "weekly"),
                     accent: theme.current.primary
                 ) {
                     workspace.selectedTab = tab
@@ -1022,7 +1035,7 @@ struct MainWorkspaceView: View {
         case .history:
             HistoryView(activity: activity, controller: controller, theme: theme.current)
         case .report:
-            PersonalReportView(activity: activity, theme: theme.current)
+            PersonalReportView(activity: activity, theme: theme.current, openWeekly: { controller.openPrivacy("weekly") }, period:$reportPeriod, offset:$reportOffset)
         case .atlas:
             AtlasView(activity: activity, theme: theme.current)
         case .friends:
@@ -1551,6 +1564,11 @@ struct TodayDashboardView: View {
                             HStack {
                                 Label(L10n.t("常用按键 Top 10","Top 10 keys"), systemImage: "list.number").font(.headline)
                                 Spacer()
+                                Menu {
+                                    Button(L10n.t("键帽风云榜","Key charts")) { controller.openPrivacy("board") }
+                                    Button(L10n.t("个人周报","Weekly report")) { controller.openPrivacy("weekly") }
+                                } label: { Label(L10n.t("周榜","Weekly"),systemImage:"calendar") }
+                                .fixedSize()
                                 if let horse = fun.darkHorseKey {
                                     Text("黑马 \(horse.name)")
                                         .font(.caption.weight(.medium))

@@ -48,7 +48,7 @@ export function useSensitive(active: boolean) {
   return !active || ready;
 }
 
-export function usePrivacy(conceal: () => void, open: () => void) {
+export function usePrivacy(conceal: () => void, open: (page?:"weekly") => void) {
   const [state, setState] = useState<Summary | undefined>(native ? undefined :
     {today:"",revision:0,protected:false,fault:"preview",paused:true,showPause:false,hotkey:false});
   const [pauseOpen, setPauseOpen] = useState(false);
@@ -97,6 +97,10 @@ export function usePrivacy(conceal: () => void, open: () => void) {
         void request("cancelPick").catch(()=>{});
       }),
       listen("privacy-changed", read),
+      listen<string>("week-hide", e => {
+        if (e.payload==="hide" || (e.payload==="hideShortcut" && current.current?.hotkey)) void run("hide");
+      }),
+      listen("open-weekly", () => { if (current.current && !current.current.protected) callbacks.current.open("weekly"); }),
       listen("open-privacy", () => { if (!current.current?.protected) callbacks.current.open(); }),
       listen("friends-updated", read)
     ];
