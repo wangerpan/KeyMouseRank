@@ -159,7 +159,7 @@ const GUIDE_ITEMS = [
     icon: "🔒",
     color: "#16a34a",
     title: "隐私可控，随时撤回",
-    detail: "逐键明细、快捷键与输入内容永不上传；关闭共享立即撤回服务端个人记录。",
+    detail: "暂停保留旧成绩。撤回后本机立即停发，服务端删除以回执为准。",
   },
 ];
 
@@ -180,7 +180,7 @@ export function FriendsView({
   onClearPendingInvite: () => void;
   onFriendsChange: (next: FriendsStateSnapshot) => void;
   onOpenShare?: () => void;
-  openSharing: () => void;
+  openSharing: (id:string) => void;
 }) {
   const initialCustom =
     snapshot.settings.customEndpoint.trim() && !isOfficialUrl(snapshot.settings.customEndpoint)
@@ -230,6 +230,35 @@ export function FriendsView({
   const activeId = friends.activeGroupId ?? groups[0]?.membership.id ?? null;
   const activeSession = groups.find((g) => g.membership.id === activeId) ?? null;
   const inputReady = useSensitive(!activeSession || addingGroup || modal === "nickname" || modal === "recovery" || modal === "invite");
+  const recoveryGeneration = useRef(0);
+  const inJoin = !activeSession || addingGroup;
+  const clearJoin = useCallback(()=>{
+    reviewed.current="";
+    currentJoinKey.current="";
+    setInvite("");setTitle("");setNickname("");setRecoveryInput("");setJoiningTitle("");
+    setConfirm(false);setCustomEndpoint(initialCustom);setServiceMode(initialMode);setDiagnostic(null);
+  },[initialCustom,initialMode]);
+  useEffect(()=>{
+    if (!inJoin) clearJoin();
+  },[inJoin,clearJoin]);
+  useEffect(()=>{
+    if (modal!=="recovery") {recoveryGeneration.current++;setRecoveryReply(null);setCopyFeedback("")}
+    if (modal!=="nickname") setEditingNickname("");
+    const leave = ()=>{
+      if (inJoin) clearJoin();
+      if (modal==="recovery" || modal==="nickname" || modal==="invite") {
+        recoveryGeneration.current++;
+        setRecoveryReply(null);setEditingNickname("");setModal(null);
+      }
+    };
+    const visibility=()=>{ if (document.hidden) leave() };
+    window.addEventListener("blur",leave);
+    document.addEventListener("visibilitychange",visibility);
+    return ()=>{
+      window.removeEventListener("blur",leave);
+      document.removeEventListener("visibilitychange",visibility);
+    };
+  },[inJoin,modal,clearJoin]);
   const activeChallenge = activeId ? friends.challengesByGroup[activeId] : undefined;
   const isOffline = activeId ? friends.offlineByGroup[activeId] === true : false;
 
@@ -722,7 +751,7 @@ export function FriendsView({
   const wholePending = policy?.pending.some(item=>item.kind==="disable"||item.kind==="leave");
   const canManage = !!verified && verified.owner && !policy?.staleLeave && !wholePending;
   const canShare = !!verified && verified.sharing === true && activeSession.sharing &&
-    !wholePending && !policy?.staleLeave && !policy?.blocked && !policy?.unsaved;
+    !wholePending && !policy?.staleLeave && !policy?.sharingPaused && !policy?.blocked && !policy?.unsaved;
   const challengeAllowed = canShare && !!verified && verified.challengeSharing === true &&
     !policy?.pending.some(item=>item.kind==="disableChallenge");
   const challengeParticipating =
@@ -1138,20 +1167,25 @@ export function FriendsView({
       {(activeSession.pending != null || !!policy?.pending.length || isOffline || !canShare || friends.notice || errMsg) && (
         <div
           className="card"
-          style={{ padding: 10, fontSize: 12.5, color: "#c2410c", background: "rgba(234,88,12,0.08)", textAlign: "center" }}
+          style={{ padding: 10, fontSize: 13, color: "var(--text)", background: "var(--primary-soft)", textAlign: "center" }}
         >
           {errMsg ||
             (!verified || policy?.staleLeave || policy?.blocked || policy?.unsaved
               ? t("共享状态待核对，请前往隐私中心。","Review sharing in Privacy.",lang)
               : policy?.pending.length
               ? t("有项目待撤回，其他已授权项目独立处理。","Pending withdrawals. Other permissions are independent.",lang)
+              : policy?.sharingPaused
+                ? t("本机已暂停本组共享，已上传的成绩保留。请在隐私中心继续。","Sharing is paused here. Previous scores remain. Resume in Privacy.",lang)
               : isOffline
                 ? isLoopbackUrl(activeSession.url)
                   ? "当前小组连接本机联调地址（未启动）· 可点击上方「+」加入官方托管小组，或在「设置 → 好友榜」移除本机旧组"
                   : "当前离线 · 恢复连接后自动补传"
                 : !activeSession.sharing
-                  ? "你已关闭榜单共享"
+                  ? t("我已停止向本组发送","My sharing is stopped",lang)
                   : friends.notice)}
+          <button className="btn" style={{marginInlineStart:10}} data-origin="friends-status" onClick={()=>openSharing(membership.id)}>
+            {t("管理我的共享","Manage my sharing",lang)}
+          </button>
         </div>
       )}
 
@@ -1620,7 +1654,9 @@ export function FriendsView({
                 onClick={() =>
                   runAction(async () => {
                     setCopyFeedback("");
-                    setRecoveryReply(await api.friendsGenerateRecovery(membership.id));
+                    const generation=++recoveryGeneration.current;
+                    const reply=await api.friendsGenerateRecovery(membership.id);
+                    if(generation===recoveryGeneration.current) setRecoveryReply(reply);
                   })
                 }
               >
@@ -1711,7 +1747,7 @@ export function FriendsView({
                     <div key={m.id} className="row-bar" style={{ padding: 8, background: "var(--surface-muted)", borderRadius: 8 }}>
                       <span>{m.nickname}</span>
                       <div style={{ display: "flex", gap: 6 }}>
-                        <button className="btn" onClick={openSharing}>
+                        <button className="btn" data-origin="friends-sharing" onClick={()=>openSharing(membership.id)}>
                           {t("前往隐私中心转让","Transfer in Privacy",lang)}
                         </button>
                         <button

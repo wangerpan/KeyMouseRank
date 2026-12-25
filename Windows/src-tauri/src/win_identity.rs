@@ -151,12 +151,13 @@ fn identify(path: &Path, created: Option<u64>) -> Option<Identity> {
         name,
     })
 }
-pub fn pick() -> Result<Option<Identity>, String> {
+pub fn pick(owner: isize) -> Result<Option<Identity>, String> {
     unsafe {
         let mut out = [0u16; 32768];
         let filter = wide("Windows 应用 (*.exe)\0*.exe\0");
         let mut ofn: OPENFILENAMEW = zeroed();
         ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = owner as _;
         ofn.lpstrFilter = filter.as_ptr();
         ofn.lpstrFile = out.as_mut_ptr();
         ofn.nMaxFile = out.len() as u32;

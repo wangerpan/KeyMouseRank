@@ -214,7 +214,7 @@ export function KeyboardHeatmap({
   };
 
   const drillDown = (key:string) => onKey ? {
-    role:"button",tabIndex:0,
+    role:"button",tabIndex:0,"data-origin":"key:"+key,
     "aria-label":t("查看按键分布","View key distribution",lang)+" "+displayKeyName(key,lang),
     onClick:()=>onKey(key),
     onKeyDown:(event:React.KeyboardEvent)=>{

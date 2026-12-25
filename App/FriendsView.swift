@@ -87,9 +87,14 @@ struct FriendsView: View {
     @State private var joiningTitle = ""
     @State private var proposedServer: URL?
     @State private var reviewed: [String] = []
+    @State private var endpointDraft: String?
+    @State private var recoveryRequest = UUID()
+    private var customAddress: Binding<String> {
+        Binding(get: { endpointDraft ?? friends.endpoint }, set: { endpointDraft = $0; diagnostic = nil })
+    }
     private var serverText: String {
         if joinMode == .join, let proposedServer { return proposedServer.absoluteString }
-        return friends.activeEndpointText
+        return friends.serviceMode == .custom ? customAddress.wrappedValue : friends.activeEndpointText
     }
     private var joinDetails: [String] { [joinMode.rawValue, serverText, invite, nickname, title] }
     private var code: String { invite.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
@@ -116,6 +121,20 @@ struct FriendsView: View {
     @State private var editingNickname = ""
     @State private var generatedRecovery: RecoveryCodeReply?
     @State private var recoveryFeedback = ""
+
+    private func clearJoinDraft() {
+        confirm = false
+        reviewed = []
+        nickname = ""
+        title = ""
+        invite = ""
+        joiningTitle = ""
+        recoveryInput = ""
+        endpointDraft = nil
+        proposedServer = nil
+        diagnostic = nil
+        friends.clearIncomingInvitation()
+    }
 
     private var canManageGroup: Bool {
         guard let group = friends.activeSession else { return false }
@@ -160,6 +179,13 @@ struct FriendsView: View {
             applyInvitation(friends.incomingInvitation)
             Task { await friends.refresh(day: day) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if addingGroup || friends.activeSession == nil { clearJoinDraft() }
+            recoveryRequest = UUID()
+            generatedRecovery = nil
+            editingNickname = ""
+            sheet = nil
+        }
         .onChange(of: friends.incomingInvitation, perform: applyInvitation)
         .onChange(of: joinDetails) { value in if value != reviewed { confirm = false } }
         .onChange(of: day) { value in Task { await friends.refresh(day: value) } }
@@ -172,11 +198,12 @@ struct FriendsView: View {
             sheet = nil
             inviteFeedback = ""
             if friends.activeSession != nil && friends.incomingInvitation == nil {
+                clearJoinDraft()
                 addingGroup = false
             }
         }
         .onChange(of: addingGroup) { isAdding in
-            if !isAdding { proposedServer = nil; friends.clearIncomingInvitation() }
+            if !isAdding { clearJoinDraft() }
             if !isAdding && friends.activeSession != nil {
                 Task { await friends.silentRefresh(day: day) }
             }
@@ -209,6 +236,7 @@ struct FriendsView: View {
             .preferredColorScheme(appearance.colorScheme)
             .onAppear { activity.beginSensitive() }
             .onDisappear {
+                recoveryRequest = UUID()
                 generatedRecovery = nil
                 editingNickname = ""
                 activity.endSensitive()
@@ -301,8 +329,7 @@ struct FriendsView: View {
                         if addingGroup && !friends.groups.isEmpty {
                             Button("返回小组") {
                                 addingGroup = false
-                                confirm = false
-                                friends.clearIncomingInvitation()
+                                clearJoinDraft()
                             }
                         }
                     }
@@ -314,7 +341,7 @@ struct FriendsView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .onChange(of: joinMode) { _ in confirm = false }
+                    .onChange(of: joinMode) { _ in confirm = false; recoveryInput = ""; reviewed = [] }
 
                     VStack(alignment: .leading, spacing: 10) {
                         switch joinMode {
@@ -352,7 +379,7 @@ struct FriendsView: View {
                         if joinMode == .recover {
                             Button("找回并恢复身份") {
                                 Task {
-                                    if await friends.recoverMembership(recoveryCode: recoveryInput) {
+                                    if await friends.recoverMembership(recoveryCode: recoveryInput, server: serverText) {
                                         addingGroup = false
                                         recoveryInput = ""
                                     }
@@ -415,12 +442,12 @@ struct FriendsView: View {
                     testConnectionButton
                 }
                 if friends.serviceMode == .custom || showCustomEndpoint {
-                    TextField("自定义好友榜服务地址", text: $friends.endpoint)
+                    TextField("自定义好友榜服务地址", text: customAddress)
                         .help("远程服务使用 HTTPS。本地联调用 http://127.0.0.1:8765。")
                 }
             } else {
                 HStack(spacing: 8) {
-                    TextField("好友榜服务地址", text: $friends.endpoint)
+                    TextField("好友榜服务地址", text: customAddress)
                         .help("远程服务使用 HTTPS。本地联调用 http://127.0.0.1:8765。")
                     testConnectionButton
                 }
@@ -439,13 +466,13 @@ struct FriendsView: View {
         Button {
             testingConnection = true
             Task {
-                diagnostic = await friends.testConnection()
+                diagnostic = await friends.testConnection(to: serverText)
                 testingConnection = false
             }
         } label: {
             Text(testingConnection ? "测试中…" : "测试连接")
         }
-        .disabled(testingConnection || friends.activeEndpointText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(testingConnection || serverText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var consent: some View {
@@ -484,10 +511,7 @@ struct FriendsView: View {
                                 guard reviewed == joinDetails else { confirm = false; return }
                                 if await friends.join(invite: code, title: title, nickname: nickname, create: isCreate, server: serverText) {
                                     addingGroup = false
-                                    confirm = false
-                                    invite = ""
-                                    title = ""
-                                    nickname = ""
+                                    clearJoinDraft()
                                 }
                             }
                         }
@@ -727,10 +751,11 @@ struct FriendsView: View {
         if friends.challengeSharing { challengeSyncStatus(memberID: membership.id) }
         if !session.privacy.pending.isEmpty || friends.offline || !session.canShare || !activity.canSendScores {
             let bannerText: String = {
-                if !session.privacy.identityVerified { return "身份或服务待核对，本机停发。服务端删除未确认。" }
+                if !session.privacy.identityVerified { return L10n.t("身份或服务待核对，我已停止向本组发送。","Verify membership or service. Sending is stopped.") }
                 if session.privacy.staleLeave { return "成员角色已改变，旧退出失效。请前往隐私中心核对。" }
                 if session.privacy.unsaved { return "本机未保存，未提交，请重新确认。" }
-                if !session.privacy.pending.isEmpty { return "本组有 \(session.privacy.pending.count) 项撤回待确认，详见隐私中心。" }
+                if !session.privacy.pending.isEmpty { return L10n.t("我有 \(session.privacy.pending.count) 项撤回等待服务端确认。","\(session.privacy.pending.count) withdrawals awaiting server confirmation.") }
+                if session.privacy.paused { return L10n.t("我的共享已暂停，已上传的成绩保留。","My sharing is paused. Previous scores remain.") }
                 if session.privacy.blocked || !activity.canSendScores { return "成绩已停发，接续结果请在隐私中心核对。" }
                 if session.privacy.recovered && !session.sharing { return "已恢复身份，本机停发。请核对授权和其他设备未知的待办。" }
                 if friends.offline {
@@ -739,13 +764,18 @@ struct FriendsView: View {
                     }
                     return "当前离线 · 恢复连接后自动补传"
                 }
-                return session.privacy.withdrawn ? "本组共享已撤回" : "本机已停发，服务端授权请在隐私中心核对。"
+                return session.privacy.withdrawn ? L10n.t("我在本组的共享已撤回","My sharing has been withdrawn") : "本机已停发，服务端授权请在隐私中心核对。"
             }()
-            Text(bannerText)
-                .font(.caption)
-                .frame(maxWidth: .infinity)
-                .padding(6)
-                .background(theme.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+            HStack {
+                Text(bannerText).frame(maxWidth: .infinity, alignment: .leading)
+                Button(L10n.t("管理我的共享", "Manage my sharing")) {
+                    controller.openPrivacy("sharing", id:session.id, source:"friends:"+session.id)
+                }
+                .modifier(ToolReturnFocus(workspace:controller.workspace,id:"friends:"+session.id))
+            }
+            .font(.caption)
+            .padding(8)
+            .background(theme.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
         }
     }
 
@@ -1299,8 +1329,12 @@ struct FriendsView: View {
             HStack {
                 Button(generatedRecovery == nil ? "生成恢复口令" : "重新生成") {
                     recoveryFeedback = ""
+                    let token = UUID()
+                    recoveryRequest = token
                     Task {
-                        generatedRecovery = await friends.generateRecoveryCode()
+                        let result = await friends.generateRecoveryCode()
+                        guard token == recoveryRequest, sheet == .recovery else { return }
+                        generatedRecovery = result
                     }
                 }
                 .disabled(friends.busy)

@@ -32,7 +32,7 @@ export function SettingsView({
   friends: FriendsStateSnapshot;
   onFirstWeek: () => void;
   onSnapshotChange: (s: DashboardSnapshot) => void;
-  openPrivacy: (page: "center"|"local"|"sharing") => void;
+  openPrivacy: (page: "center"|"local"|"sharing"|"access", id?: string) => void;
 }) {
   const s = snapshot.settings;
   const [deviceLabel, setDeviceLabel] = useState(s.deviceLabel);
@@ -70,6 +70,16 @@ export function SettingsView({
   const lang = resolveLang(language);
 
   const endpointReady = useSensitive(serviceMode === "custom");
+  useEffect(()=>{
+    if (serviceMode!=="custom") return;
+    const discard=()=>{
+      setCustomEndpoint(s.customEndpoint.trim() && !isOfficialUrl(s.customEndpoint)
+        ? s.customEndpoint.trim() : "http://127.0.0.1:8765");
+      setDiagnostic(null);
+    };
+    window.addEventListener("blur",discard);
+    return ()=>window.removeEventListener("blur",discard);
+  },[serviceMode,s.customEndpoint]);
 
   useEffect(() => {
     setTheme(normalizeThemeId(s.theme));
@@ -77,9 +87,9 @@ export function SettingsView({
   }, [s.theme, s.appearance]);
 
   const saveSettings = async (overrides?: Partial<typeof s>) => {
-    const nextMode = (overrides?.serviceMode ?? serviceMode) === "official" ? "official" : "custom";
+    const nextMode = (overrides?.serviceMode ?? s.serviceMode) === "official" ? "official" : "custom";
     const nextEndpoint =
-      overrides?.customEndpoint ?? (nextMode === "official" ? OFFICIAL_FRIENDS_ENDPOINT : customEndpoint.trim());
+      overrides?.customEndpoint ?? s.customEndpoint;
     try {
       const next = await api.updateSettings({
         deviceLabel: overrides?.deviceLabel ?? deviceLabel,
@@ -303,7 +313,8 @@ export function SettingsView({
           />
           开启全局键鼠只读统计（基于 Win32 Raw Input，不注入钩子、不存原始按键）
         </label>
-        <button className="btn" onClick={()=>openPrivacy("center")}>{t("应用权限与快捷键…","App permissions and shortcuts…",lang)}</button>
+        <button data-origin="access" className="btn" onClick={()=>openPrivacy("access")}>{t("管理应用权限…","App permissions…",lang)}</button>
+        <button data-origin="center" className="btn" onClick={()=>openPrivacy("center")}>{t("快捷键与时长…","Shortcuts and time…",lang)}</button>
         <small>{t("应用统计默认关闭。经授权的应用日汇总仅在本机加密保存，保留至手动清理。","App statistics are off by default. Opted-in totals are encrypted locally until you delete them.",lang)}</small>
         <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <input
@@ -482,7 +493,7 @@ export function SettingsView({
                   <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{serviceOriginLabel(g.url)}</span>
                 </div>
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>昵称：{g.membership.nickname}</span>
-                <button className="btn" onClick={()=>openPrivacy("sharing")}>{t("管理共享与撤回…","Sharing and withdrawal…",lang)}</button>
+                <button className="btn" data-origin={`sharing-${g.membership.id}`} onClick={()=>openPrivacy("sharing",g.membership.id)}>{t("管理共享与撤回…","Sharing and withdrawal…",lang)}</button>
               </div>
             );
           })
@@ -507,7 +518,6 @@ export function SettingsView({
                 onClick={() => {
                   setServiceMode("custom");
                   setDiagnostic(null);
-                  void saveSettings({ serviceMode: "custom", customEndpoint: customEndpoint.trim() });
                 }}
               >
                 自定义 / 自建
@@ -649,7 +659,7 @@ export function SettingsView({
         )}
 
         <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-          <button className="btn btn-danger" onClick={()=>openPrivacy("local")}>
+          <button className="btn btn-danger" data-origin="local" onClick={()=>openPrivacy("local")}>
             {t("管理和清除本机历史…","Manage and clear local history…",lang)}
           </button>
         </div>

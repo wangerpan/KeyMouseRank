@@ -431,6 +431,14 @@ pub mod platform {
             return;
         }
 
+        if eng.privacy.timing_task() {
+            // Only compare the foreground PID to our own. Never resolve or store
+            // application identities just because a stopwatch is running.
+            use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+            let mut pid = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+            eng.privacy.task_window(pid == 0 || pid == std::process::id());
+        }
         if header.dwType == RIM_TYPEKEYBOARD {
             if (copied as usize) < data_offset + size_of::<RAWKEYBOARD>() {
                 return;

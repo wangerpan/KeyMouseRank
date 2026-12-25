@@ -22,7 +22,7 @@ export function TaskDialog({children, cancel, label}: {children:ReactNode; cance
 }
 
 // Single confirmation for simple actions. Escape and implicit focus always favor cancellation.
-export function confirmAction(message:string, action:string, cancel:string, danger=true):Promise<boolean> {
+export function confirmAction(message:string, action:string, cancel:string, danger=true, hide?:{label:string;run:()=>void}):Promise<boolean> {
   if(document.querySelector("dialog[open]")) return Promise.resolve(false);
   return new Promise(resolve=>{
     const el = document.createElement("dialog");
@@ -44,6 +44,14 @@ export function confirmAction(message:string, action:string, cancel:string, dang
     safe.autofocus = true;
     safe.onclick = () => el.close("cancelled");
     row.append(submit, safe);
+    if (hide) {
+      const conceal = document.createElement("button");
+      conceal.className="btn";
+      conceal.textContent=hide.label;
+      conceal.style.marginRight="auto";
+      conceal.onclick=()=>{el.close("cancelled");hide.run()};
+      row.prepend(conceal);
+    }
     el.append(heading, detail, row);
     el.onclose = () => { el.remove(); resolve(el.returnValue === "confirmed"); };
     document.body.append(el);

@@ -119,7 +119,8 @@ export function usePrivacy(conceal: () => void, open: () => void) {
     };
   }, []);
   function pause() {
-    if (state?.paused) void run("resume");
+    if (state?.paused && state.fault && state.fault!=="permission") callbacks.current.open();
+    else if (state?.paused) void run("resume");
     else setPauseOpen(true);
   }
   return {state, run, error, pause, pauseOpen, setPauseOpen};

@@ -32,14 +32,14 @@ pub(crate) fn stop_group(state: &AppState, id: &str, kind: &str) -> Result<(), S
     // Do not wait behind an in-flight network request to stop collecting or sending.
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
     eng.flush_pending();
-    if matches!(kind, "disable" | "leave") {
+    if matches!(kind, "disable" | "leave" | "pauseSharing") {
         eng.active_shared_member_ids.remove(id);
     }
     if kind != "disablePlatform" {
         eng.active_challenge_member_ids.remove(id);
     }
     let result = friends::stop_now(id, kind);
-    if result.is_err() {
+    if result.is_err() && kind != "pauseSharing" {
         eng.privacy.unsaved_stop();
     }
     result
@@ -75,6 +75,24 @@ async fn group_action(state: State<'_, AppState>, q: &Value) -> Result<Value, St
         }
     }
     match op {
+        "pauseSharing" => {
+            // Stop locally before waiting on a potentially slow group sync. The journal
+            // blocks any not-yet-started uploads, including the challenge half of a batch.
+            let recorded = stop_group(&state, &id, op);
+            let result = {
+                let mut f = state.friends.lock().await;
+                let paused = f.privacy_action(&id, op).await;
+                if let Some(g) = f.workspace.groups.iter_mut().find(|g| g.membership.id == id && g.privacy.sharing_paused) {
+                    if recorded.is_err() { g.privacy.pause_unsaved = true; }
+                    let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+                    eng.clear_shared_scores(&id);
+                }
+                paused
+            };
+            sync_engine_group_flags(&state).await;
+            recorded?;
+            result?;
+        }
         "enable" | "disable" => {
             friends_set_sharing(state, id, op == "enable").await?;
         }
@@ -118,6 +136,13 @@ async fn group_action(state: State<'_, AppState>, q: &Value) -> Result<Value, St
         | "retryPlatform" | "retryDisable" | "retryLeave" => {
             let result = {
                 let mut f = state.friends.lock().await;
+                if op == "resume" && f.workspace.groups.iter().any(|g| g.membership.id == id && g.privacy.sharing_paused) {
+                    let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+                    eng.clear_shared_scores(&id);
+                    if eng.storage_warning.is_some() {
+                        return Err("本机累计未能安全清理，仍保持暂停。".into());
+                    }
+                }
                 if op == "dissolve" {
                     friends::check_role(&id, q)?;
                 }
@@ -138,6 +163,13 @@ pub async fn privacy_request(
     request: Value,
 ) -> Result<Value, String> {
     let action = field(&request, "action")?;
+    let tasks = request["page"] == "tasks";
+    if (tasks && !matches!(action,"read" | "task")) || (!tasks && action == "task") {
+        return Err("任务操作无效。".into());
+    }
+    if request["page"] == "compare" && action != "read" {
+        return Err("对比页只允许读取。".into());
+    }
     {
         let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
         eng.privacy.advance_day(&today_key());
@@ -146,6 +178,19 @@ pub async fn privacy_request(
         }
     }
     let extra = match action {
+        "task" => {
+            let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+            let available = eng.status == crate::model::TrackingStatus::Active && !eng.input_unavailable;
+            let result = eng.privacy.task_command(&request, available, std::time::Instant::now());
+            if result.is_err() && eng.privacy.blocked() { eng.apply_privacy(); }
+            result?;
+            if matches!(request["op"].as_str(), Some("start" | "resume")) {
+                eng.privacy_boundary();
+                #[cfg(windows)]
+                { eng.policy_changed_at = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }; }
+            }
+            Value::Null
+        }
         "group" => group_action(state.clone(), &request).await?,
         "pick" => {
             state
@@ -155,7 +200,12 @@ pub async fn privacy_request(
                 .privacy
                 .validate(&request)?;
             #[cfg(windows)]
-            let picked = tauri::async_runtime::spawn_blocking(crate::win_identity::pick)
+            let owner = app.get_webview_window("main")
+                .and_then(|window| window.hwnd().ok())
+                .map(|hwnd| hwnd.0 as isize)
+                .ok_or("找不到发起选择的窗口。")?;
+            #[cfg(windows)]
+            let picked = tauri::async_runtime::spawn_blocking(move || crate::win_identity::pick(owner))
                 .await
                 .map_err(|_| "无法打开系统选择器。")??;
             #[cfg(not(windows))]
@@ -218,6 +268,9 @@ pub async fn privacy_request(
         // A lazy archive read can reveal a protection failure, before another input arrives.
         eng.apply_privacy();
         let _ = app.emit_to("main", "privacy-changed", ());
+    }
+    if tasks || request["page"] == "compare" {
+        return Ok(reply);
     }
     let detailed = reply["protected"] != true && request["page"] == "sharing";
     if let Ok(f) = state.friends.try_lock() {

@@ -263,6 +263,8 @@ export interface GroupSession {
     remote?: { owner: boolean; roleVersion: number; memberCount: number; sharing?: boolean; challengeSharing?: boolean } | null;
     pending: {kind: string; requiresReview?: boolean}[];
     staleLeave: boolean;
+    sharingPaused?: boolean;
+    pauseUnsaved?: boolean;
     blocked: boolean;
     unsaved: boolean;
   };

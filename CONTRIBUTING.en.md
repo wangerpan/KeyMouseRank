@@ -11,7 +11,7 @@ Thank you for your interest in contributing to **KeyMouseRank**! Bug reports, do
 Before modifying code or docs, please review [`AGENTS.md`](AGENTS.md) and our [Security Policy](SECURITY.en.md). The following rules apply to every contribution:
 
 1. **Zero-Compromise Privacy Boundary**
-   - Raw key sequences, per-event timestamps and cursor paths are never saved or uploaded. App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it. App data stay out of uploads, leaderboards, sync, exports and shared images.
+   - Raw key sequences, per-event timestamps and cursor paths are never saved or uploaded. App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it. App data and task records stay out of uploads, leaderboards, sync, exports and shared images.
    - macOS must keep read-only event monitoring (`.listenOnly`) and drop keyboard events whenever `IsSecureEventInputEnabled()` is true.
    - Windows must suspend collection across lock/sleep session transitions and never log coordinate trails.
 2. **Cross-Platform Parity**

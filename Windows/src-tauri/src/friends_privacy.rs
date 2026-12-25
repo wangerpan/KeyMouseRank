@@ -76,6 +76,9 @@ pub struct Privacy {
     pub(super) identity_verified: bool,
     remote: Option<Remote>,
     pub(super) blocked: bool,
+    pub(crate) sharing_paused: bool,
+    #[serde(skip_deserializing)]
+    pub(crate) pause_unsaved: bool,
     stale_leave: bool,
     pub(super) pending: Vec<Removal>,
     pub(super) recovered: bool,
@@ -192,7 +195,7 @@ pub(super) fn save(path: &PathBuf, data: &impl Serialize) -> Result<(), String> 
 }
 
 pub fn stop_now(id: &str, kind: &str) -> Result<(), String> {
-    if !REMOVALS.contains(&kind) {
+    if kind != "pauseSharing" && !REMOVALS.contains(&kind) {
         return Err("不支持的操作。".into());
     }
     let mut lock = STOPS.lock().map_err(|_| UNSAVED)?;
@@ -251,7 +254,7 @@ fn stopped(id: &str, challenge: bool) -> bool {
                     || j.unwritten.contains(id)
                     || j.entries.iter().any(|s| {
                         s.id == id
-                            && (matches!(s.task.kind.as_str(), "leave" | "disable")
+                            && (matches!(s.task.kind.as_str(), "leave" | "disable" | "pauseSharing")
                                 || (challenge && s.task.kind == "disableChallenge"))
                     })
             })
@@ -262,6 +265,13 @@ fn stopped(id: &str, challenge: bool) -> bool {
 impl GroupSession {
     fn task(&self, kind: &str) -> Result<Removal, String> {
         let p = &self.privacy;
+        if kind == "pauseSharing" {
+            if !self.sharing || self.pending.is_some() {
+                return Err("本组已停发，请核对授权。".into());
+            }
+            // A local hold has no remote operation, even when replayed after a crash.
+            return Ok(Removal { kind: kind.into(), operation: None, issue: None, requires_review: false });
+        }
         let remote = p.remote.as_ref().filter(|_| p.identity_verified);
         if kind == "leave" && (p.stale_leave || remote.is_none_or(|r| r.owner)) {
             return Err("须核实为普通成员才能退出。群主请先转让。".into());
@@ -276,16 +286,25 @@ impl GroupSession {
 
     fn restrict(&mut self, task: Removal) {
         let kind = task.kind.as_str();
-        if kind != "disablePlatform" {
+        if kind == "pauseSharing" {
+            self.privacy.sharing_paused = self.sharing;
+            self.privacy.pause_unsaved = false;
+            return;
+        }
+        if kind != "leave" && kind != "disablePlatform" {
             self.challenge_sharing = Some(false);
             self.challenge_receipt = None;
         }
-        if kind != "disableChallenge" {
+        if kind != "leave" && kind != "disableChallenge" {
             self.share_platform = Some(false);
         }
         if matches!(kind, "disable" | "leave") {
-            self.sharing = false;
-            self.privacy.blocked = false;
+            self.privacy.pause_unsaved = false;
+            self.privacy.sharing_paused = kind == "leave" && self.sharing;
+            if kind == "disable" {
+                self.sharing = false;
+                self.privacy.blocked = false;
+            }
             self.cache.clear();
         }
         let pending = &mut self.privacy.pending;
@@ -312,6 +331,8 @@ impl GroupSession {
     pub(super) fn can_share(&self) -> bool {
         self.sharing
             && !self.privacy.blocked
+            && !self.privacy.sharing_paused
+            && !self.privacy.stale_leave
             && !self.privacy.unsaved
             && self.privacy.identity_verified
             && self.privacy.unresolved_dissolve.is_none()
@@ -444,6 +465,14 @@ impl FriendsClient {
             Some(t) => t,
             None => group.task(kind)?,
         };
+        if kind == "pauseSharing" {
+            group.restrict(task);
+            if !self.persist() || self.clear_journal(id, Some(kind)).is_err() {
+                self.workspace.groups[idx].privacy.pause_unsaved = true;
+                return Err("本次已停发，暂停设置未保存。请重试保存。".into());
+            }
+            return Ok(());
+        }
         let old_pending = group.privacy.pending.clone();
         group.restrict(task);
         group.privacy.unsaved = false;
@@ -459,6 +488,9 @@ impl FriendsClient {
             g.reflect_pending();
             g.privacy.unsaved = true;
             return Err(UNSAVED.into());
+        }
+        if matches!(kind,"disable"|"leave") {
+            self.clear_journal(id, Some("pauseSharing"))?;
         }
         self.clear_journal(id, Some(kind))?;
         Ok(())
@@ -494,6 +526,8 @@ impl FriendsClient {
             let g = &mut self.workspace.groups[idx];
             g.sharing = false;
             g.privacy.blocked = false;
+            g.privacy.sharing_paused = false;
+            g.privacy.pause_unsaved = false;
             g.challenge_sharing = Some(false);
             g.share_platform = Some(false);
             g.privacy.identity_verified = false;
@@ -615,6 +649,8 @@ impl FriendsClient {
         }
         if !g.sharing {
             p.blocked = false;
+            p.sharing_paused = false;
+            p.pause_unsaved = false;
         }
         if !g.sharing || remote.challenge_sharing != Some(true) {
             g.challenge_sharing = Some(false);
@@ -742,10 +778,15 @@ impl FriendsClient {
         target: Option<&str>,
     ) -> Result<(), String> {
         let idx = self.idx(id)?;
+        if kind == "pauseSharing" {
+            return self.restrict(id, kind);
+        }
+        let sharing = self.workspace.groups[idx].sharing;
         let p = &mut self.workspace.groups[idx].privacy;
         if kind == "discardLeave" && p.stale_leave {
             p.pending.retain(|t| t.kind != "leave");
             p.stale_leave = false;
+            p.sharing_paused = sharing;
             self.workspace.groups[idx].reflect_pending();
             return if self.persist() {
                 Ok(())
@@ -802,7 +843,7 @@ impl FriendsClient {
                 let id = g.membership.id.clone();
                 let role = matches!(kind, "transfer" | "dissolve");
                 if remote.version(kind) != prev.version(kind)
-                    || p.unsaved
+                    || p.unsaved || p.pause_unsaved
                     || (role
                         && (!prev.owner
                             || !remote.owner
@@ -812,7 +853,8 @@ impl FriendsClient {
                         && (!p.pending.is_empty()
                             || PAUSE.load(Ordering::SeqCst)
                             || stopped(&id, true)
-                            || (kind == "resume") != p.blocked
+                            || p.stale_leave
+                            || (kind == "resume") != (p.blocked || p.sharing_paused)
                             || (kind != "enable" && !g.can_share() && kind != "resume")
                             || (kind == "resume" && !g.sharing)
                             || (kind == "enableChallenge" && remote.challenge_sharing.is_none())
@@ -847,7 +889,10 @@ impl FriendsClient {
                         g.membership.invite = None;
                         self.managed_members_by_group.remove(&id);
                     }
-                    "resume" => g.privacy.blocked = false,
+                    "resume" => {
+                        g.privacy.blocked = false;
+                        g.privacy.sharing_paused = false;
+                    }
                     "enable" => {
                         g.sharing = true;
                         g.privacy.withdrawn = false;
@@ -890,15 +935,22 @@ impl FriendsClient {
             let challenge=can && g.proof(true).is_some();
             let mut out=json!({
                 "privacy":{"remote":remote,"identityVerified":p.identity_verified,"pending":tasks,"blocked":p.blocked,
-                    "unsaved":p.unsaved || unsaved_stop(id),"staleLeave":p.stale_leave,"recovered":p.recovered,"withdrawn":p.withdrawn},
+                    "sharingPaused":p.sharing_paused,"pauseUnsaved":p.pause_unsaved,
+                    "unsaved":p.unsaved || (!p.pause_unsaved && unsaved_stop(id)),"staleLeave":p.stale_leave,"recovered":p.recovered,"withdrawn":p.withdrawn},
                 "offline":self.offline_by_group.get(id).copied().unwrap_or(false),"canSend":can,"canSendChallenge":challenge,
                 "sharing":g.sharing,"challengeSharing":g.challenge_sharing.unwrap_or(false),"sharePlatform":g.share_platform.unwrap_or(false)
             });
             if detailed {
                 out["id"]=json!(id);
                 out["title"]=json!(g.membership.title);
-                out["members"]=json!(self.managed_members_by_group.get(id).into_iter().flatten().filter(|m|m.id!=*id)
-                    .map(|m|json!({"id":m.id,"nickname":m.nickname})).collect::<Vec<_>>());
+                if let Some(remote) = p.remote.as_ref().filter(|_| p.identity_verified) {
+                    out["sharedToday"]=json!(g.cache.get(&crate::time_util::today_key())
+                        .and_then(|b|b.members.iter().find(|r|r.id==*id)).and_then(|r|r.presses));
+                    if remote.owner {
+                        out["members"]=json!(self.managed_members_by_group.get(id).into_iter().flatten().filter(|m|m.id!=*id)
+                            .map(|m|json!({"id":m.id,"nickname":m.nickname})).collect::<Vec<_>>());
+                    }
+                }
                 out["scores"]=if can{json!(engine.scores_for(id))}else{json!([])};
                 out["challengeScores"]=if challenge{json!(engine.challenge_scores_for(id))}else{json!([])};
                 out["pairCount"]=json!(self.pairs_by_group.get(id).and_then(|x|serde_json::to_value(x).ok())
@@ -926,6 +978,8 @@ impl FriendsClient {
             .is_some_and(|g| {
                 let p = &g.privacy;
                 p.identity_verified && p.withdrawn && p.pending.is_empty() && !p.unsaved
+                    && p.remote.as_ref().and_then(|r|r.sharing)==Some(false)
+                    && !g.sharing && g.pending.is_none() && !unsaved_stop(id)
             })
     }
 }

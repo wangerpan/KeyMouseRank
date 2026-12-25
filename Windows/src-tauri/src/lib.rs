@@ -130,6 +130,11 @@ fn update_settings(
             return Err("个人同步目录不得与隐私保护区重叠。".into());
         }
     }
+    if custom_endpoint != eng.settings.custom_endpoint
+        || (service_mode != eng.settings.service_mode && service_mode == "custom")
+    {
+        friends::validate_server_url(&custom_endpoint)?;
+    }
     let trimmed_label = device_label.trim();
     if !trimmed_label.is_empty() {
         eng.settings.device_label = trimmed_label.chars().take(24).collect();
@@ -259,11 +264,10 @@ async fn friends_lookup_invitation(
 }
 
 async fn sync_engine_group_flags(state: &AppState) {
-    let (shared, challenge) = {
-        let f = state.friends.lock().await;
-        f.active_flags()
-    };
+    let f = state.friends.lock().await;
     if let Ok(mut eng) = state.engine.lock() {
+        // Re-check the stop journal while the input boundary is held.
+        let (shared, challenge) = f.active_flags();
         eng.set_active_groups(shared, challenge);
     }
 }
@@ -755,8 +759,8 @@ pub fn run() {
                                     } else { (Vec::new(), Vec::new()) }
                                 };
                                 let removed = f.synchronize(&gid, &today, scores, ch_scores).await.unwrap_or(false);
-                                let (shared, challenge) = f.active_flags();
                                 if let Ok(mut eng) = engine_bg.lock() {
+                                    let (shared, challenge) = f.active_flags();
                                     eng.set_active_groups(shared, challenge);
                                 }
                                 removed

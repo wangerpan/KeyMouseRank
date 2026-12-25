@@ -322,7 +322,8 @@ struct KeyboardHeatmapView: View {
     var compact = false
     var showCounts = true
     var theme: AppTheme = .ocean
-    var onDistribution: ((String) -> Void)?
+    var onDistribution: ((String,String) -> Void)?
+    var returnWorkspace: MainWorkspaceModel?
     @State private var hoveredKey: KeySpec?
     @AppStorage("keyboardLayoutMode") private var layoutModeRaw = LayoutMode.macbook.rawValue
 
@@ -661,7 +662,8 @@ struct KeyboardHeatmapView: View {
         let intensity = count > 0 ? log1p(Double(count)) / logMax : 0
         let cap = keycap(spec, count: count, intensity: intensity, width: width, height: height)
         if let onDistribution {
-            Button { onDistribution(spec.keyName) } label: { cap }
+            Button { onDistribution(spec.keyName,"key:"+spec.id) } label: { cap }
+                .modifier(ToolReturnFocus(workspace:returnWorkspace,id:"key:"+spec.id))
                 .buttonStyle(.plain)
                 .accessibilityLabel(LocalizedKeyName.display(spec.keyName) + L10n.t("，查看按键分布", ", view distribution"))
         } else { cap }

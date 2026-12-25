@@ -35,7 +35,7 @@ import { SettingsView } from "./components/SettingsView";
 
 type Tab = "today" | "rhythm" | "history" | "annual" | "atlas" | "friends" | "journey" | "closet" | "settings";
 
-function NavIcon({ tab }: { tab: Tab }) {
+function NavIcon({ tab }: { tab: Tab | "tasks" | "apps" | "center" | "back" | "hide" | "pause" | "resume" }) {
   const common = {
     width: 15,
     height: 15,
@@ -47,6 +47,13 @@ function NavIcon({ tab }: { tab: Tab }) {
     strokeLinejoin: "round" as const,
   };
   switch (tab) {
+    case "tasks": return <svg {...common}><path d="M9 2h6m-3 0v3m6 2 2-2m-8 4v5m8-1a8 8 0 1 1-16 0 8 8 0 1 1 16 0Z"/></svg>;
+    case "apps": return <svg {...common}><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>;
+    case "center": return <svg {...common}><path d="M12 2 3 6v6c0 5 4 8 9 10 5-2 9-5 9-10V6L12 2ZM8 12l3 3 5-6"/></svg>;
+    case "back": return <svg {...common}><path d="M20 12H4m7-7-7 7 7 7"/></svg>;
+    case "hide": return <svg {...common}><path d="M3 3l18 18M9 5q7-2 13 7l-3 4M5 8l-3 4q7 10 15 5m-8-7q-2 5 5 5"/></svg>;
+    case "pause": return <svg {...common}><path d="M8 5v14M16 5v14"/></svg>;
+    case "resume": return <svg {...common}><path d="M6 4l13 8-13 8z"/></svg>;
     case "today":
       return (
         <svg {...common}>
@@ -114,9 +121,18 @@ export function App() {
   const [insight,setInsight] = useState<{entry:InsightTab;initialDays:number}|null>(null);
   const [tab, selectTab] = useState<Tab>("today");
   const [route, setRoute] = useState<PrivacyOptions | null>(null);
+  const [navigationID, nextNavigation] = useState(0);
+  const [visibleTool,setVisibleTool] = useState<PrivacyOptions["page"]>();
+  const source = useRef<{id?:string;scroll:number} | null>(null);
+  function rememberSource() {
+    if (route) return;
+    source.current={id:(document.activeElement as HTMLElement)?.dataset.origin,
+                    scroll:document.querySelector(".content-scroll")?.scrollTop||0};
+  }
   const [homeVersion, rebuildHome] = useState(0);
   const [returnFocus, setReturnFocus] = useState<string>();
   function setTab(next:Tab) {
+    source.current=null;setVisibleTool(undefined);
     setRoute(null);
     setReturnFocus(undefined);
     setDayDetail(null);
@@ -135,15 +151,21 @@ export function App() {
     setThemeMenuOpen(false);
     rebuildHome(value=>value+1);
     setTab("today");
-  }, () => setRoute({page:"center"}));
-  const openPrivacy = (page: PrivacyOptions["page"]) => {
+  }, () => openPrivacy("center"));
+  const openPrivacy = (page: PrivacyOptions["page"], id?: string) => {
     setInsight(null); setDayDetail(null); setStudio(null);
-    setRoute({page});
+    rememberSource();setVisibleTool(page);setReturnFocus(undefined);
+    // A nested detail may still have the same parent route. Explicit sidebar
+    // navigation starts that route again, unlike theme or snapshot updates.
+    nextNavigation(value=>value+1);
+    setRoute({page,id});
     document.querySelector(".content-scroll")?.scrollTo(0,0);
   };
   function privacyAction(req: PrivacyAction) {
     switch (req.action) {
+      case "header": setVisibleTool(req.page);break;
       case "navigate":
+        rememberSource();setVisibleTool(req.page);
         setReturnFocus(req.focus);
         setRoute({page:req.page ?? "center",id:req.id,metric:req.metric,from:req.from,to:req.to});
         document.querySelector(".content-scroll")?.scrollTo(0,0);
@@ -151,7 +173,18 @@ export function App() {
       case "hide": void guard.run("hide"); break;
       case "pause": guard.pause(); break;
       case "reset": setTab("today"); break;
-      case "back": setRoute(null); break;
+      case "back": {
+        const origin=source.current;
+        source.current=null;
+        setRoute(null);
+        setVisibleTool(undefined);
+        if (origin) requestAnimationFrame(()=>{
+          const scroller=document.querySelector(".content-scroll");
+          scroller?.scrollTo(0,origin.scroll);
+          if (origin.id) scroller?.querySelector<HTMLElement>(`[data-origin="${CSS.escape(origin.id)}"]`)?.focus({preventScroll:true});
+        });
+        break;
+      }
       case "settings": case "friends": setTab(req.action); break;
     }
   }
@@ -353,6 +386,11 @@ export function App() {
   const activeTheme = getThemeMeta(themeId);
   const lang = resolveLang(snapshot.settings.language);
   const en = lang === "en";
+  const tool=visibleTool ?? route?.page;
+  const toolTitles:Partial<Record<PrivacyOptions["page"],string>>={
+    tasks:t("键鼠秒表","Stopwatch",lang),receipt:t("任务结算单","Task receipt",lang),apps:t("应用统计","App statistics",lang),
+    detail:t("应用详情","App details",lang),reverse:t("操作分布","Distribution",lang),compare:t("对比与趋势","Compare & trends",lang)
+  };
   const dark = appearanceId === "dark" || (appearanceId === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   if (!guard.state) return <div role="status" style={{padding:30}}>
     {guard.error ? t("隐私状态无法核对","Privacy unavailable",lang) : t("正在核对隐私保护…","Checking privacy…",lang)}
@@ -426,7 +464,7 @@ export function App() {
           {(["today", "rhythm", "history", "annual", "atlas"] as Tab[]).map((id) => (
             <button
               key={id}
-              className={`nav-btn ${tab === id ? "active" : ""}`}
+              className={`nav-btn ${!route && tab === id ? "active" : ""}`}
               onClick={() => setTab(id)}
             >
               <NavIcon tab={id} />
@@ -438,22 +476,22 @@ export function App() {
         <div className="nav-group">
           <div className="nav-group-label">{t("社交挑战", "Social", lang)}</div>
           <button
-            className={`nav-btn ${tab === "friends" ? "active" : ""}`}
+            className={`nav-btn ${!route && tab === "friends" ? "active" : ""}`}
             onClick={() => setTab("friends")}
           >
             <NavIcon tab="friends" />
             {tabTitles.friends}
           </button>
-          <button className={"nav-btn"+(tab==="journey"?" active":"")} onClick={()=>setTab("journey")}>
+          <button className={"nav-btn"+(!route && tab==="journey"?" active":"")} onClick={()=>setTab("journey")}>
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="9" r="7"/><path d="M8 15 6 22l6-3 6 3-2-7"/></svg>
             {tabTitles.journey}
           </button>
-          <button className={"nav-btn"+(tab==="closet"?" active":"")} onClick={()=>setTab("closet")}>
+          <button className={"nav-btn"+(!route && tab==="closet"?" active":"")} onClick={()=>setTab("closet")}>
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="15" rx="6"/><path d="M8 10v2m8-2v2m-6 3q2 2 4 0M12 5V2"/></svg>
             {t("桌面伙伴","Companions",lang)}
             {portrait && <img src={portrait} width={26} height={26} alt="" style={{marginLeft:"auto", marginBlock:-5}} />}
           </button>
-          <button className="nav-btn" onClick={() => setStudio({template:"classic"})}>
+          <button className="nav-btn" onClick={()=>{window.dispatchEvent(new Event("kmr-anonymize"));setStudio({template:"classic"})}}>
             <NavIcon tab="journey" />{t("分享中心", "Share Center",lang)}
           </button>
         </div>
@@ -461,12 +499,22 @@ export function App() {
         <div className="nav-group">
           <div className="nav-group-label">{t("系统", "System", lang)}</div>
           <button
-            className={`nav-btn ${tab === "settings" ? "active" : ""}`}
+            className={`nav-btn ${!route && tab === "settings" ? "active" : ""}`}
             onClick={() => setTab("settings")}
           >
             <NavIcon tab="settings" />
             {tabTitles.settings}
           </button>
+          {([
+            ["tasks", t("键鼠秒表","Stopwatch",lang)],
+            ["apps", t("应用统计","App statistics",lang)],
+            ["center", t("隐私中心","Privacy center",lang)]
+          ] as const).map(([page,label])=>{
+            const active=route && tool && (page==="center"?["center","access","sharing","local"].includes(tool):
+              page==="apps"?["apps","detail","reverse","compare"].includes(tool):["tasks","receipt"].includes(tool));
+            return <button key={page} className={"nav-btn"+(active?" active":"")} aria-current={active?"page":undefined}
+              onClick={()=>openPrivacy(page)}><NavIcon tab={page}/>{label}</button>;
+          })}
         </div>
 
         <div className="sidebar-widgets">
@@ -519,30 +567,31 @@ export function App() {
           </div>
         </div>
 
-        <button className="btn" onClick={()=>openPrivacy("apps")}>{t("应用统计","App statistics",lang)}</button>
-        <button className="btn" onClick={()=>openPrivacy("center")}>{t("隐私中心","Privacy center",lang)}</button>
         <div style={{ fontSize: 11, color: "var(--text-muted)", textAlign: "center", padding: "4px 6px 2px" }}>
           仅统计运行期汇总 · 零原始按键落盘
         </div>
       </aside>
 
       <main className="main-area">
-        {!route && <header className="topbar">
-          <h1 className="topbar-title">{route ? t("隐私中心","Privacy center",lang) : tabTitles[tab]}</h1>
-          <span style={{ color: "var(--text-muted)", fontSize: 13 }}>{formatDayLabel(snapshot.today)}</span>
+        <header className="topbar">
+          {route && <button className="btn" aria-label={t("返回","Back",lang)} title={t("返回","Back",lang)}
+            onClick={()=>guard.state?.fault==="preview"?setRoute(null):window.dispatchEvent(new Event("kmr-tool-back"))}><NavIcon tab="back"/></button>}
+          <h1 className="topbar-title">{route ? toolTitles[tool ?? route.page] ?? t("隐私中心","Privacy center",lang) : tabTitles[tab]}</h1>
+          {!route && <span style={{ color: "var(--text-muted)", fontSize: 13 }}>{formatDayLabel(snapshot.today)}</span>}
 
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexWrap:"wrap", justifyContent:"end", gap: 8 }}>
             {!route && !insight && entries[tab]?.map(entry=><button className="btn" key={entry} onClick={()=>setInsight({entry,initialDays:30})}>{labels[entry]}</button>)}
-            {tab === "journey" && !dayDetail &&
+            {!route && tab === "journey" && !dayDetail &&
               <button className="btn" disabled={!!snapshot.storageWarning} onClick={()=>setStudio({template:"growth"})}>{t("成长名片","Growth card",lang)}</button>}
-            {tab === "closet" && portrait && <CompanionDisplayControl en={lang==="en"} />}
+            {!route && tab === "closet" && portrait && <CompanionDisplayControl en={lang==="en"} />}
             <span className={`pill ${snapshot.status}`}>
               <span className="dot" />
               {statusText}
             </span>
-            <button className="btn" onClick={()=>void guard.run("hide")}>{t("紧急隐藏","Hide now",lang)}</button>
-            <button className="btn" onClick={guard.pause}>
-              {guard.state.paused ? t("恢复统计","Resume",lang) : t("暂停统计","Pause",lang)}
+            <button className="btn" onClick={()=>void guard.run("hide")}><NavIcon tab="hide"/>{t("紧急隐藏","Hide now",lang)}</button>
+            <button className="btn" onClick={guard.pause} title={guard.state.paused ? t("恢复全局统计","Resume global counting",lang) : t("暂停全部","Pause all",lang)}
+              aria-label={guard.state.paused ? t("恢复全局统计","Resume global counting",lang) : t("暂停全部","Pause all",lang)}>
+              <NavIcon tab={guard.state.paused ? "resume":"pause"}/>
             </button>
             <div className="theme-popover-wrap" ref={themeMenuRef}>
               <button className="btn" onClick={() => setThemeMenuOpen((v) => !v)} title="切换主题配色与浅深外观">
@@ -605,11 +654,11 @@ export function App() {
               )}
             </div>
 
-            <button className="btn btn-primary" onClick={()=>setStudio({template:"classic"})}>
+            <button className="btn btn-primary" onClick={()=>{window.dispatchEvent(new Event("kmr-anonymize"));setStudio({template:"classic"})}}>
               {t("生成分享卡", "Share Card", lang)}
             </button>
           </div>
-        </header>}
+        </header>
 
         <div className="content-scroll">
           {guard.error && <p role="alert">{t("保护状态待核对，操作可能未保存。","Review protection. The change may not be saved.",lang)}</p>}
@@ -617,7 +666,7 @@ export function App() {
           {route ? guard.state.fault==="preview" ?
             <section className="card"><button className="btn" onClick={()=>setRoute(null)}>{t("返回","Back",lang)}</button>
             {t("浏览器预览不访问本机输入或隐私数据，请在桌面客户端管理。","Privacy settings are available in the desktop app.",lang)}</section>
-            : <Privacy options={{...route,en,dark}} onAction={privacyAction}/> : <>
+            : <Privacy key={navigationID} options={{...route,en,dark}} onAction={privacyAction}/> : <>
           {insight&&<InsightView {...insight} snapshot={snapshot} lang={lang} catalog={catalog} close={()=>setInsight(null)}/>}
           {!insight && <>
           {tab === "closet" && <ShareCard key={snapshot.historyRevision} snapshot={snapshot} template="closet" catalog={catalog} close={()=>setTab("today")}/>}
@@ -628,7 +677,6 @@ export function App() {
               snapshot={snapshot}
               catalog={catalog}
               lang={lang}
-              onToggleTracking={()=>guard.state?.fault ? openPrivacy("center") : void guard.run("resume")}
               onDismissSedentary={async () => setSnapshot(await api.dismissSedentaryBanner())}
               onOpenReport={() => setTab("annual")}
               onOpenAtlas={() => setTab("atlas")}
@@ -646,7 +694,7 @@ export function App() {
               pendingInvite={pendingInvite}
               lang={lang}
               onClearPendingInvite={() => setPendingInvite(null)}
-              openSharing={()=>openPrivacy("sharing")}
+              openSharing={id=>openPrivacy("sharing",id)}
               onFriendsChange={setFriends}
               onOpenShare={() => setStudio({template:"classic"})}
             />
