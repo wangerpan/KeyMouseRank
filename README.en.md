@@ -23,7 +23,19 @@ v1.5.2 (2026-12-18) upgrades cursor distance and scroll tracking on macOS 13+ an
 
 Existing local data is preserved without recalculation or backfilling missing historical breakdowns. Local storage adds optional aggregates while keeping leaderboard protocol 1.5 with no server changes, no new upload fields, and no coordinate trail logging. [Release notes](CHANGELOG.en.md)
 
+## Preview highlights
+
+These macOS and Windows builds are local previews only. The downloads above still point to the public v1.5.2 release.
+
+| Version | Highlights |
+| --- | --- |
+| [v1.7.2](CHANGELOG.en.md#v172) | Explore Key charts, compare weekly changes by app and view a local weekly report. Only total keystrokes are selected by default when sharing a report. |
+| [v1.7.1](CHANGELOG.en.md#v171) | Compare up to four apps, time tasks and view receipts in Stopwatch, and pause leaderboard sharing for individual groups. |
+| [v1.7.0](CHANGELOG.en.md#v170) | Check privacy status in Today. App statistics are off by default in Privacy Center. Per-key counts require separate consent for each app. App summaries are encrypted and stored only on this device. |
+
 ## Key Features
+
+The features and privacy details below apply to the public v1.5.2 release.
 
 - **Local-First & Strict Privacy Guarantees**
   - Cross-application input events are counted in memory in real time. **Raw keystroke sequences, per-event timestamps, foreground application details, and cursor coordinate trails are never persisted to disk or uploaded.**
