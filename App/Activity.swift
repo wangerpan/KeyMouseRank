@@ -401,6 +401,19 @@ struct KeyPress {
     }
 }
 
+// Per-consumer cache. Never assume local time or a fixed number of seconds
+// per day, and recompute in either direction on a clock change.
+struct BeijingDayCache {
+    private var range: DateInterval?
+    private var value = ""
+    mutating func key(_ date: Date) -> String {
+        if let range, date >= range.start && date < range.end { return value }
+        range = RankDay.calendar.dateInterval(of: .day, for: date)
+        value = RankDay.key(date)
+        return value
+    }
+}
+
 enum RankDay {
     static let zone = TimeZone(identifier: "Asia/Shanghai")!
     static let calendar: Calendar = {
@@ -669,8 +682,105 @@ final class ActivityStore: ObservableObject {
         didSet { UserDefaults.standard.set(deviceLabel, forKey: "deviceLabel") }
     }
     @Published var onboardingFinished = UserDefaults.standard.bool(forKey: "onboardingFinished")
-    @Published var countsShortcuts = UserDefaults.standard.object(forKey: "countsShortcuts") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(countsShortcuts, forKey: "countsShortcuts") }
+    let privacy: AppPrivacy
+    var countsShortcuts: Bool { !privacy.blocked && privacy.state.globalShort }
+    @Published private(set) var presentation = false
+    @Published private(set) var presentationPaused = false
+    @Published private(set) var privacyRevision = 0
+    private var sensitiveDepth = 0
+    private var ending = false
+    var conceal: (() -> Void)?
+    var canSendScores: Bool { !ending && !sessionHidden && !privacy.blocked && storageWarning == nil }
+    private var collectionBlocked: Bool {
+        ending || sessionHidden || presentationPaused || sensitiveDepth > 0 || !privacy.permitted ||
+            listener.gameFocused || IsSecureEventInputEnabled()
+    }
+    func beginSensitive() {
+        sensitiveDepth += 1
+        resetInput()
+        tick()
+    }
+    func endSensitive() {
+        sensitiveDepth = max(0, sensitiveDepth - 1)
+        resetInput()
+        tick()
+    }
+    func presentPrivately(_ enabled: Bool, pause: Bool = false) {
+        guard !sessionHidden || enabled else { return }
+        presentation = enabled
+        presentationPaused = enabled && pause
+        privacy.discardDrafts()
+        privacy.changed()
+        tick()
+    }
+    func pauseFor(_ minutes: Int?) {
+        resetInput()
+        do {
+            try privacy.pause(minutes)
+            if minutes == nil {
+                UserDefaults.standard.set(true, forKey: "collectActivity")
+                if !CGPreflightListenEventAccess() { requestPermission() }
+            }
+        } catch { listener.stop() }
+        tick()
+    }
+    func shutdown(clean: Bool) {
+        ending = true
+        privacy.markGap()
+        listener.stop()
+        resetInput()
+        save(synchronous: true)
+        if clean && storageWarning == nil { privacy.finish() }
+    }
+    func privacySnapshot(_ request: [String: Any], friends: FriendsStore) -> [String: Any] {
+        let covered = presentation || sessionHidden
+        var out = privacy.snapshot(covered ? [:] : request)
+        out["protected"] = covered
+        out["showPause"] = presentationPaused
+        out["paused"] = privacy.state.paused || !UserDefaults.standard.bool(forKey: "collectActivity") || presentationPaused
+        if privacy.fault.isEmpty && (status == .unauthorized || status == .unavailable) { out["fault"] = "permission" }
+        if covered { out["apps"] = [] }
+        out["folder"] = syncFolderPath != nil
+        let page = request["page"] as? String
+        let groups = friends.privacySnapshot(detailed: !covered && page == "sharing")
+        if !covered && page == "local" {
+            out["groups"] = zip(groups, friends.groups).map { item, g in item.merging(["title":g.membership.title]) { _, new in new } }
+        } else { out["groups"] = groups }
+        if friends.privacyAvailable { out["unconfirmedRemovals"] = friends.unconfirmedRemovals }
+        else { out["groups"] = nil }
+        return out
+    }
+    func privacyRequest(_ request: [String: Any], friends: FriendsStore) async throws -> [String: Any] {
+        guard !sessionHidden && !presentation else { throw PrivacyFailure.denied }
+        let action = request["action"] as? String
+        var extra = [String: Any]()
+        // Include pending motion and elapsed time in the snapshot being checked.
+        if action == "check" { tick() }
+        if action == "restore" && privacy.state.recovery {
+            try privacy.validate(request)
+            guard request["confirmed"] as? Bool == true else { throw PrivacyFailure.denied }
+            try friends.blockScores()
+        }
+        if action == "group" {
+            privacy.expire()
+            let op = request["op"] as? String ?? ""
+            guard request["revision"] as? Int == privacy.revision else { throw PrivacyFailure.outdated }
+            guard request["confirmed"] as? Bool == true || ["verify","members","retry","retryChallenge","retryPlatform","retryDisable","retryLeave"].contains(op),
+                  canSendScores || !["enable","enableChallenge","enablePlatform","resume"].contains(op) else { throw PrivacyFailure.denied }
+            try await friends.handlePrivacy(request)
+        } else if action == "wipe" {
+            resetInput()
+            try privacy.wipe(request) { extended in
+                if extended { try friends.blockScores() }
+                clearLocalHistory(extended: extended)
+                guard storageWarning == nil && archiveWarning == nil else { throw PrivacyFailure.incomplete }
+            }
+        } else {
+            extra = try privacy.command(request)
+        }
+        guard !sessionHidden && !presentation else { throw PrivacyFailure.denied }
+        if action != "read" && action != "check" { tick() }
+        return privacySnapshot(request, friends: friends).merging(extra) { _, new in new }
     }
     @Published var tagTheme = TagTheme(rawValue: UserDefaults.standard.string(forKey: "tagTheme") ?? "") ?? .general {
         didSet { UserDefaults.standard.set(tagTheme.rawValue, forKey: "tagTheme") }
@@ -833,6 +943,8 @@ final class ActivityStore: ObservableObject {
     }
 
     init(fileURL: URL = ActivityStore.defaultFileURL, executableURL: URL? = Bundle.main.executableURL) {
+        privacy = AppPrivacy(persistent: fileURL == Self.defaultFileURL &&
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
         self.fileURL = fileURL
         self.executableURL = executableURL
         self.initialExecutableStamp = executableURL.flatMap(ExecutableStamp.read)
@@ -865,6 +977,23 @@ final class ActivityStore: ObservableObject {
         if fileURL == Self.defaultFileURL {
             restoreSyncFolderBookmarkIfPresent()
         }
+        privacy.onChange = { [weak self] in
+            guard let self else { return }
+            resetInput()
+            privacyRevision = privacy.revision
+        }
+        listener.verified = { [weak self] task, result in
+            self?.privacy.verified(task, identity: result) == true
+        }
+        listener.route = { [weak self] mouse, pid in
+            guard let self, status == .active, !collectionBlocked else { return .denied }
+            return privacy.route(mouse: mouse, target: pid) { self.resetInput(keepTime: true) }
+        }
+        listener.shouldConceal = { [weak self] in
+            guard let self, privacy.state.hotkey else { return false }
+            if !presentation { conceal?() }
+            return true
+        }
         listener.onInput = { [weak self] in self?.record($0) }
         listener.onInterrupted = { [weak self] in self?.resetInput() }
         observeSession()
@@ -876,6 +1005,7 @@ final class ActivityStore: ObservableObject {
         }
         saveTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.privacy.scheduleFlush()
                 self?.save()
                 self?.syncFolderIfNeeded(force: false)
             }
@@ -981,6 +1111,19 @@ final class ActivityStore: ObservableObject {
         let fm = FileManager.default
         var files = try archiveFiles()
         if clear && fm.fileExists(atPath: rollbackURL.path) { files.append(rollbackURL) }
+        if clear {
+            // Complete a confirmed clear interrupted after the archive rename.
+            for folder in [fileURL.deletingLastPathComponent(), archiveDirectory] where fm.fileExists(atPath:folder.path) {
+                for file in try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) where file.pathExtension == "staged" {
+                    let staged = file.deletingPathExtension()
+                    guard UUID(uuidString:staged.pathExtension) != nil else { continue }
+                    let original = staged.deletingPathExtension()
+                    guard original == rollbackURL || original.lastPathComponent.range(of: #"^archive-[0-9]{4}\.json(\.previous)?$"#,options:.regularExpression) != nil ||
+                          folder == archiveDirectory && original.pathExtension == "json" else { continue }
+                    try fm.removeItem(at:file)
+                }
+            }
+        }
         try saveQueue.sync {
             var staged: [(URL, URL)] = []
             do {
@@ -994,7 +1137,10 @@ final class ActivityStore: ObservableObject {
                 for (src, dst) in staged.reversed() { try fm.moveItem(at: dst, to: src) }
                 throw error
             }
-            for (_, dst) in staged { try? fm.removeItem(at: dst) }
+            for (_, dst) in staged {
+                if clear { try fm.removeItem(at: dst) }
+                else { try? fm.removeItem(at: dst) }
+            }
         }
         data = replacement
         archivedDays.removeAll()
@@ -1018,30 +1164,18 @@ final class ActivityStore: ObservableObject {
     }
 
     func toggleTracking() {
-        if status == .unavailable {
-            if CGPreflightListenEventAccess() {
-                UserDefaults.standard.set(true, forKey: "collectActivity")
-                listener.stop()
-            } else {
-                requestPermission()
-            }
-            tick()
-            return
-        }
-        if UserDefaults.standard.bool(forKey: "collectActivity"), status != .unauthorized {
-            UserDefaults.standard.set(false, forKey: "collectActivity")
-            listener.stop()
-            save(synchronous: true)
-        } else if CGPreflightListenEventAccess() {
-            UserDefaults.standard.set(true, forKey: "collectActivity")
-        } else {
-            requestPermission()
-        }
-        tick()
+        if status == .active { pauseFor(0) }
+        else { pauseFor(nil) }
     }
 
-    func clearLocalHistory() {
+    func clearLocalHistory(extended: Bool = false) {
         var next = data
+        if extended {
+            next.shared.removeAll()
+            next.challenge = nil
+            next.groupShared = nil
+            next.groupChallenge = nil
+        }
         next.days.removeAll()
         next.unlockedShortcuts = nil
         do { try replaceHistory(next, clear: true) } catch { storageWarning = Self.archiveError; return }
@@ -1212,6 +1346,7 @@ final class ActivityStore: ObservableObject {
 
     @discardableResult
     func importBackupJSON(_ rawData: Data, mode: BackupImportMode, customLabel: String? = nil) throws -> Int {
+        guard !privacy.failed, !privacy.locked, privacy.state.wipePending == nil else { throw PrivacyFailure.incomplete }
         let backup = try Self.validateBackup(rawData)
 
         flushPendingMove()
@@ -1306,6 +1441,10 @@ final class ActivityStore: ObservableObject {
     private static let syncFolderBookmarkKey = "syncFolderBookmark"
 
     func configureSyncFolder(url: URL, saveBookmark: Bool = true) {
+        guard !PrivacyVault.overlaps(url) else {
+            syncFolderNotice = L10n.t("同步目录不能包含隐私保护库。","The sync folder cannot overlap privacy storage.")
+            return
+        }
         stopSyncFolderWatcher()
         if syncFolderBookmarkActive, let prev = syncFolderURL {
             prev.stopAccessingSecurityScopedResource()
@@ -1351,6 +1490,7 @@ final class ActivityStore: ObservableObject {
                                  bookmarkDataIsStale: &stale) else {
             return
         }
+        guard !PrivacyVault.overlaps(url) else { clearSyncFolder(); return }
         if stale, let refreshed = try? url.bookmarkData(options: .withSecurityScope,
                                                         includingResourceValuesForKeys: nil,
                                                         relativeTo: nil) {
@@ -1393,6 +1533,11 @@ final class ActivityStore: ObservableObject {
 
     func syncFolderIfNeeded(force: Bool = false) {
         guard let dir = syncFolderURL, !cannotReadHistory else { return }
+        guard !PrivacyVault.overlaps(dir) else {
+            clearSyncFolder()
+            syncFolderNotice = L10n.t("已停止与隐私库重叠的目录同步。","Stopped sync for a folder overlapping privacy storage.")
+            return
+        }
         var folder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &folder), folder.boolValue else {
             syncFolderNotice = L10n.t("同步目录不可用，已保留快照。", "Folder unavailable. Snapshots kept.")
@@ -1663,15 +1808,52 @@ final class ActivityStore: ObservableObject {
         todayInputDirty = true
     }
 
-    private func record(_ input: InputListener.Input) {
+    #if KMR_FIXTURES
+    var fixtureDistance: Double { data.days[RankDay.key()]?.distance ?? 0 }
+    func runSyntheticMotion(_ identity: AppIdentity, rate: Int, seconds: Int) async throws {
+        guard fileURL != Self.defaultFileURL, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+              let process = LiveProcess.read(getpid()) else { throw PrivacyFailure.denied }
+        let old = status
+        privacy.syntheticFront = true
+        status = .active
+        defer {
+            privacy.syntheticFront = false
+            status = old
+            flushPendingMove()
+        }
+        guard privacy.verified(LiveVerification(process: process, revision: privacy.revision, url: nil), identity: identity)
+        else { throw PrivacyFailure.denied }
+        try await listener.syntheticMotion(rate: rate, seconds: seconds)
+    }
+
+    // Drive the same counter and sharing paths without installing a system event tap.
+    // Available only to the debug test host with a separate activity file.
+    @discardableResult
+    func applyFixture(_ front: AppIdentity?, receiver: AppIdentity?, key: KeyPress?, at now: Date = .now) -> Bool {
+        guard fileURL != Self.defaultFileURL, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+              !collectionBlocked else { return false }
+        guard privacy.accept(front: front, receiver: receiver, now: now, cut: { self.resetInput(keepTime: true) }) else {
+            resetInput()
+            return false
+        }
+        let old = status
+        status = .active
+        defer { status = old }
+        if let key { record(.key(key), at: now) }
+        else { record(.click(.left), at: now) }
+        return true
+    }
+    #endif
+
+    private func record(_ input: InputListener.Input, at now: Date = .now) {
         guard status == .active else { return }
-        let now = Date.now
         let day = dayKey(for: now)
         let presses: Int
         let click: MouseButton?
         switch input {
         case .key(let press):
             flushPendingMove()
+            privacy.record(day) { row, detail, combos in row.count(press, detail: detail, combinations: combos) }
             data.days[day, default: DailyActivity()].record(press, countShortcuts: countsShortcuts)
             if countsShortcuts, let id = press.shortcutID, data.unlockedShortcuts?[id] == nil {
                 if data.unlockedShortcuts == nil { data.unlockedShortcuts = [:] }
@@ -1711,6 +1893,7 @@ final class ActivityStore: ObservableObject {
             movement.record(from: previous, to: point, length: segment, displays: displays,
                             fallbackMetersPerPoint: estimatedMetersPerPoint)
             let stamp = RhythmDay.minuteStamp(now)
+            privacy.record(day) { row, _, _ in row.meters += movement.meters }
             if let existing = pendingMove,
                (existing.day != day || existing.minuteStamp != stamp) {
                 flushMoveBuffer()
@@ -1739,6 +1922,13 @@ final class ActivityStore: ObservableObject {
             presses = 0
             click = button
             var clicks = data.days[day]?.mouseClicks ?? MouseClicks()
+            privacy.record(day) { row, _, _ in
+                switch button {
+                case .left: row.left += 1
+                case .right: row.right += 1
+                case .middle: row.middle += 1
+                }
+            }
             clicks.record(button)
             data.days[day, default: DailyActivity()].mouseClicks = clicks
             if button != .middle {
@@ -1767,6 +1957,9 @@ final class ActivityStore: ObservableObject {
                 fallbackMetersPerPoint: estimatedMetersPerPoint
             ) else { return }
             let stamp = RhythmDay.minuteStamp(now)
+            privacy.record(day) { row, _, _ in
+                row.notches += sample.notches; row.scroll += sample.continuousPoints
+            }
             if let existing = pendingScroll,
                (existing.day != day || existing.minuteStamp != stamp) {
                 flushScrollBuffer()
@@ -1818,11 +2011,19 @@ final class ActivityStore: ObservableObject {
                  activeMinute: firstInMinute && (stamp != resumedRhythmMinute || !hasPriorMinutes))
     }
 
-    private func resetInput() {
+    // Focus changes clear held buttons and the distance baseline without toggling collection.
+    func gameFocusChanged(_ focused: Bool) {
+        guard listener.gameFocused != focused else { return }
+        resetInput()
+        listener.gameFocused = focused
+    }
+
+    private func resetInput(keepTime: Bool = false) {
+        if !keepTime { privacy.endSegment(); observedAt = nil }
         flushPendingMove()
         lastPoint = nil
         lastPointDay = nil
-        listener.resetState()
+        listener.resetState(boundary: !keepTime)
         health.resetStreak()
     }
 
@@ -1986,8 +2187,20 @@ final class ActivityStore: ObservableObject {
     }
 
     private func tick() {
+        #if KMR_FIXTURES
+        if privacy.syntheticFront { return }
+        #endif
         let hidden = isSuspended || sessionInactive || screenLocked
-        if sessionHidden != hidden { sessionHidden = hidden }
+        if sessionHidden != hidden {
+            sessionHidden = hidden
+            if hidden {
+                privacy.markGap()
+                resetInput()
+                privacy.lock()
+                conceal?()
+            } else { privacy.unlock() }
+        }
+        if !hidden { privacy.expire() }
         executableCheckTick += 1
         if executableCheckTick >= 10 {
             executableCheckTick = 0
@@ -1996,20 +2209,23 @@ final class ActivityStore: ObservableObject {
         flushPendingMove()
         updateObservedTime()
         let allowed = CGPreflightListenEventAccess()
-        let requested = UserDefaults.standard.bool(forKey: "collectActivity")
+        let requested = fileURL == Self.defaultFileURL && UserDefaults.standard.bool(forKey: "collectActivity")
         var next = Status.paused
         if !allowed {
             next = .unauthorized
-        } else if requested, !isSuspended, !sessionInactive, !screenLocked {
+        } else if requested, !collectionBlocked {
             next = listener.start() ? .active : .unavailable
         }
         if next != .active { listener.stop() }
         let statusChanged = next != status
         if statusChanged {
+            privacy.markGap()
             resetInput()
             status = next
+            privacy.changed()
         }
-        let cutoff = RankDay.recent().last!
+        if status == .active { privacy.sampleTime(.now) }
+        let cutoff = RankDay.key(RankDay.calendar.date(byAdding: .day, value: -29, to: .now)!)
         if data.shared.keys.contains(where: { $0 < cutoff }) {
             data.shared = data.shared.filter { $0.key >= cutoff }
             dirty = true
@@ -2051,7 +2267,7 @@ final class ActivityStore: ObservableObject {
     private func updateObservedTime() {
         let now = Date.now
         defer { observedAt = now }
-        guard status == .active, let previous = observedAt else { return }
+        guard status == .active, !collectionBlocked, let previous = observedAt else { return }
         let elapsed = now.timeIntervalSince(previous)
         guard elapsed > 0, elapsed <= 10 else { return }
         let day = dayKey(for: now)
@@ -2064,6 +2280,9 @@ final class ActivityStore: ObservableObject {
 
     private func observeSession() {
         let center = NSWorkspace.shared.notificationCenter
+        observe(center, NSWorkspace.didActivateApplicationNotification) { store in
+            if store.privacy.state.running || store.privacy.state.excluded { store.resetInput() }
+        }
         observe(center, NSWorkspace.willSleepNotification) { $0.isSuspended = true; $0.tick(); $0.save(synchronous: true) }
         observe(center, NSWorkspace.didWakeNotification) { $0.isSuspended = false; $0.resetInput(); $0.tick() }
         observe(center, NSWorkspace.sessionDidResignActiveNotification) { $0.sessionInactive = true; $0.tick(); $0.save(synchronous: true) }
@@ -2077,7 +2296,14 @@ final class ActivityStore: ObservableObject {
     private func observe(_ center: NotificationCenter, _ name: Notification.Name,
                          action: @escaping (ActivityStore) -> Void) {
         let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { if let self { action(self) } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                #if KMR_FIXTURES
+                // A change of the real desktop must not cut a synthetic session.
+                if self.privacy.syntheticFront { return }
+                #endif
+                action(self)
+            }
         }
         observers.append((center, token))
     }
@@ -2104,53 +2330,168 @@ private final class InputListener {
         case scroll(ScrollEvent)
     }
 
+    var route: ((Bool, pid_t) -> InputDecision)?
+    var verified: ((LiveVerification, AppIdentity?) -> Bool)?
+    var shouldConceal: (() -> Bool)?
     var onInput: ((Input) -> Void)?
     var onInterrupted: (() -> Void)?
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var pump: Pump?
+
+    // Only the OS callback owns the event. Do not queue events, store key sequences,
+    // or block the UI waiting on Security.framework. Synchronous delivery from the
+    // serial tap keeps down/up, modifiers and movement in their original order.
+    private final class Pump: @unchecked Sendable {
+        weak var listener: InputListener?
+        var tap: CFMachPort?
+        private var runSource: CFRunLoopSource?
+        func dispatch(_ type: CGEventType, _ event: CGEvent) {
+            var probes: [LiveVerification] = []
+            var front: pid_t?
+            var initialDay: String?
+            DispatchQueue.main.sync {
+                guard let sink = listener, sink.pump === self else { return }
+                if case let .verify(pid, tasks) = sink.receive(type, event) {
+                    probes = tasks
+                    front = pid
+                    initialDay = sink.dayCache.key(.now)
+                }
+            }
+            guard !probes.isEmpty else { return }
+            let results = probes.map { $0.verify() }
+            DispatchQueue.main.sync {
+                guard let sink = listener, sink.pump === self, event.timestamp >= sink.cutoff else { return }
+                guard initialDay == sink.dayCache.key(.now),
+                      front == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                      zip(probes, results).allSatisfy({ sink.verified?($0.0, $0.1) == true })
+                else { sink.onInterrupted?(); return }
+                if case .verify = sink.receive(type, event) { sink.onInterrupted?() }
+            }
+        }
+        func run(_ source: CFRunLoopSource) {
+            runSource = source
+            Thread.detachNewThread { [self] in
+                Thread.current.name = "KeyMouseRank input"
+                guard let tap, let source = runSource, CFMachPortIsValid(tap) else { return }
+                let loop = CFRunLoopGetCurrent()
+                CFRunLoopAddSource(loop, source, .defaultMode)
+                while CFMachPortIsValid(tap) {
+                    autoreleasepool { _ = CFRunLoopRunInMode(.defaultMode, 5, false) }
+                }
+                CFRunLoopRemoveSource(loop, source, .defaultMode)
+                withExtendedLifetime(self) {}
+            }
+        }
+    }
+    #if KMR_FIXTURES
+    // An in-memory fixture only. Never create a tap or post an event.
+    func syntheticMotion(rate: Int, seconds: Int) async throws {
+        guard pump == nil, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil else {
+            throw PrivacyFailure.denied
+        }
+        let relay = Pump()
+        relay.listener = self
+        pump = relay
+        defer { pump = nil }
+        try await Task.detached {
+            guard let event = CGEvent(source: nil) else { throw PrivacyFailure.unavailable }
+            event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(getpid()))
+            var scale = mach_timebase_info_data_t()
+            mach_timebase_info(&scale)
+            let start = mach_absolute_time()
+            let ticks = UInt64(scale.denom) * 1_000_000_000 / UInt64(scale.numer)
+            for i in 0...rate * seconds {
+                let due = start + UInt64(i) * ticks / UInt64(rate)
+                if due > mach_absolute_time() { mach_wait_until(due) }
+                event.timestamp = DispatchTime.now().uptimeNanoseconds
+                event.location = CGPoint(x: 100 + (i % 2), y: 100)
+                relay.dispatch(.mouseMoved, event)
+            }
+        }.value
+    }
+    #endif
     private var downModifiers: Set<Int64> = []
+    // Hold only unresolved modifier codes, in memory and without times or ordering.
+    private var possibleHideModifiers: Set<Int64> = []
+    private func countHeldModifiers() {
+        let modifiers = possibleHideModifiers
+        possibleHideModifiers.removeAll()
+        for code in modifiers {
+            if let name = KeyboardKey.modifiers[code]?.name { onInput?(.key(KeyPress(modifier:name))) }
+        }
+    }
+    private var cutoff: UInt64 = 0
+    private var currentDay = RankDay.key()
+    private var dayCache = BeijingDayCache()
     private var fnHeld = false
     private var pendingClicks: Set<MouseButton> = []
 
     func start() -> Bool {
-        if let tap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) { return true }
+        if let tap = pump?.tap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) { return true }
         stop()
+        let relay = Pump()
+        relay.listener = self
         let kinds: [CGEventType] = [.keyDown, .flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseUp,
                                     .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
                                     .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
         let mask = kinds.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+        guard let tap = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap,
                                           options: .listenOnly, eventsOfInterest: mask,
                                           callback: { _, type, event, info in
             guard let info else { return Unmanaged.passUnretained(event) }
-            MainActor.assumeIsolated {
-                Unmanaged<InputListener>.fromOpaque(info).takeUnretainedValue().receive(type, event)
+            autoreleasepool {
+                Unmanaged<Pump>.fromOpaque(info).takeUnretainedValue().dispatch(type, event)
             }
             return Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
+        }, userInfo: Unmanaged.passUnretained(relay).toOpaque()),
               let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        pump = relay
+        relay.tap = tap
+        relay.run(source)
         CGEvent.tapEnable(tap: tap, enable: true)
         return true
     }
 
     func stop() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
-        tap = nil
+        let prior = pump
+        pump = nil
+        if let tap = prior?.tap { CFMachPortInvalidate(tap) }
         resetState()
     }
 
-    func resetState() {
+    func resetState(boundary: Bool = true) {
+        if boundary { cutoff = DispatchTime.now().uptimeNanoseconds }
         downModifiers.removeAll()
         fnHeld = false
         pendingClicks.removeAll()
+        possibleHideModifiers.removeAll()
     }
 
-    private func receive(_ type: CGEventType, _ event: CGEvent) {
+    var gameFocused = false
+
+    private func receive(_ type: CGEventType, _ event: CGEvent) -> InputDecision {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { onInterrupted?(); return .denied }
+        if type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_H,
+           event.flags.intersection([.maskCommand,.maskControl,.maskShift,.maskAlternate]) == [.maskShift,.maskAlternate],
+           shouldConceal?() == true { resetState(); return .denied }
+        guard event.timestamp >= cutoff else { return .denied }
+        let day = dayCache.key(.now)
+        if day != currentDay {
+            currentDay = day
+            onInterrupted?()
+        }
+        let mouse = type != .keyDown && type != .flagsChanged
+        let target = mouse ? pid_t(exactly: event.getIntegerValueField(.eventTargetUnixProcessID)) ?? 0 : 0
+        let decision = gameFocused ? .denied : (route?(mouse, target) ?? .denied)
+        switch decision {
+        case .accepted: count(type, event)
+        case .denied: onInterrupted?()
+        case .verify: break
+        }
+        return decision
+    }
+
+    private func count(_ type: CGEventType, _ event: CGEvent) {
+        if type == .keyDown { countHeldModifiers() }
         switch type {
         case .keyDown:
             if IsSecureEventInputEnabled() {
@@ -2161,7 +2502,13 @@ private final class InputListener {
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             if let press = KeyPress(code: code, flags: event.flags, isRepeat: isRepeat, fnHeld: fnHeld) {
-                onInput?(.key(press))
+                let held = downModifiers.reduce(into: CGEventFlags()) { flags, key in
+                    if let modifier = KeyboardKey.modifiers[key] { flags.insert(modifier.flag) }
+                }
+                let used = event.flags.intersection([.maskCommand,.maskAlternate,.maskControl,.maskShift])
+                // A chord held across a switch, revocation or pause has no post-boundary proof.
+                let verified = used.isSubset(of: held)
+                onInput?(.key(verified ? press : KeyPress(modifier: press.name)))
             }
         case .flagsChanged:
             if IsSecureEventInputEnabled() {
@@ -2183,8 +2530,15 @@ private final class InputListener {
             let down = event.flags.contains(modifier.flag) &&
                 (modifier.side == 0 || event.flags.rawValue & modifier.side != 0)
             if down {
-                if downModifiers.insert(code).inserted { onInput?(.key(KeyPress(modifier: modifier.name))) }
+                if downModifiers.insert(code).inserted {
+                    if modifier.flag == .maskAlternate || modifier.flag == .maskShift {
+                        possibleHideModifiers.insert(code)
+                    } else {
+                        onInput?(.key(KeyPress(modifier: modifier.name)))
+                    }
+                }
             } else {
+                if possibleHideModifiers.remove(code) != nil { onInput?(.key(KeyPress(modifier:modifier.name))) }
                 downModifiers.remove(code)
             }
         case .leftMouseDown, .rightMouseDown:

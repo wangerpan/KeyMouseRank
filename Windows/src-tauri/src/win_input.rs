@@ -11,7 +11,7 @@ pub mod platform {
     use std::ptr;
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
-    use tauri::{AppHandle, Manager};
+    use tauri::{AppHandle, Emitter, Manager};
     use windows_sys::Win32::Foundation::{GetLastError, BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
@@ -49,10 +49,13 @@ pub mod platform {
     #[repr(C, align(8))]
     struct AlignedRawBuf([u8; 1024]);
 
+    static REVEAL: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     struct HookState {
         engine: Arc<Mutex<ActivityEngine>>,
         app_handle: Option<AppHandle>,
-        reveal_msg: u32,
+
+        in_game: bool,
+        boundary: u64,
         down_keys: HashMap<u16, Instant>,
         pending_left: bool,
         pending_left_pt: Option<(i32, i32)>,
@@ -62,19 +65,30 @@ pub mod platform {
         pending_middle_pt: Option<(i32, i32)>,
     }
 
+    impl HookState {
+        fn discard(&mut self) {
+            self.down_keys.clear();
+            self.pending_left = false;
+            self.pending_right = false;
+            self.pending_middle = false;
+            self.pending_left_pt = None;
+            self.pending_right_pt = None;
+            self.pending_middle_pt = None;
+        }
+    }
+
     fn hide_suspended_panel(state: &HookState) {
+        crate::win_identity::invalidate();
         if state
             .engine
             .lock()
             .is_ok_and(|e| e.session_locked || e.session_disconnected || e.is_suspended)
         {
-            if let Some(win) = state
-                .app_handle
-                .as_ref()
-                .and_then(|a| a.get_webview_window("floating"))
-            {
-                let _ = win.hide();
+            if let Some(app) = state.app_handle.as_ref() {
+                crate::conceal_windows(app);
             }
+        } else if let Some(app) = state.app_handle.as_ref() {
+            let _ = app.emit_to("main", "privacy-changed", ());
         }
     }
 
@@ -206,7 +220,7 @@ pub mod platform {
         lparam: LPARAM,
     ) -> LRESULT {
         if let Some(lock) = HOOK_STATE.get() {
-            let reveal_msg = lock.lock().map(|s| s.reveal_msg).unwrap_or(0);
+            let reveal_msg = REVEAL.get().copied().unwrap_or(0);
             if reveal_msg != 0 && msg == reveal_msg {
                 let handle = lock.lock().ok().and_then(|s| s.app_handle.clone());
                 if let Some(app) = handle {
@@ -256,10 +270,7 @@ pub mod platform {
             WM_POWERBROADCAST => {
                 if let Some(lock) = HOOK_STATE.get() {
                     if let Ok(mut state) = lock.lock() {
-                        state.down_keys.clear();
-                        state.pending_left = false;
-                        state.pending_right = false;
-                        state.pending_middle = false;
+                        state.discard();
                         win_session::handle_power_event(&state.engine, wparam);
                         hide_suspended_panel(&state);
                     }
@@ -269,10 +280,7 @@ pub mod platform {
             WM_WTSSESSION_CHANGE => {
                 if let Some(lock) = HOOK_STATE.get() {
                     if let Ok(mut state) = lock.lock() {
-                        state.down_keys.clear();
-                        state.pending_left = false;
-                        state.pending_right = false;
-                        state.pending_middle = false;
+                        state.discard();
                         win_session::handle_wts_session_event(&state.engine, wparam);
                         hide_suspended_panel(&state);
                     }
@@ -313,8 +321,115 @@ pub mod platform {
 
         let Some(lock) = HOOK_STATE.get() else { return };
         let Ok(mut state) = lock.lock() else { return };
-        let now = beijing_now();
+        let engine = Arc::clone(&state.engine);
+        let Ok(mut eng) = engine.lock() else {return};
+        let received = beijing_now();
         let now_inst = Instant::now();
+        if state.boundary != eng.privacy.boundary {
+            state.discard();
+            eng.privacy_boundary();
+            state.boundary = eng.privacy.boundary;
+        }
+        let in_game = crate::worry_crusher::in_foreground();
+        if in_game != state.in_game {
+            state.in_game = in_game;
+            state.discard();
+            eng.reset_input_state();
+            eng.privacy.cut();
+        }
+        if !crate::win_identity::desktop_available() {
+            state.discard();
+            eng.privacy.cut();
+            eng.privacy_boundary();
+            return;
+        }
+        // Consume the concealment action even while paused. Never submit H as a
+        // key or a catalog shortcut. No active software identity is queried here.
+        if eng.privacy.hotkey() && header.dwType == RIM_TYPEKEYBOARD &&
+            (copied as usize) >= data_offset + size_of::<RAWKEYBOARD>() {
+            let kb = ptr::read_unaligned(data_ptr as *const RAWKEYBOARD);
+            if kb.VKey == 0x48 && kb.Flags as u32 & RI_KEY_BREAK == 0 && is_vk_down(0x12) && is_vk_down(0x10)
+                && !is_vk_down(0x11) && !is_vk_down(0x5B) && !is_vk_down(0x5C) {
+                state.discard();
+                let _ = eng.privacy.command(&serde_json::json!({"action":"hide"}));
+                eng.privacy_boundary();
+                let handle = state.app_handle.clone();
+                drop(eng);
+                drop(state);
+                if let Some(app) = handle { crate::conceal_windows(&app); }
+                return;
+            }
+        }
+        if in_game || eng.status != crate::model::TrackingStatus::Active {
+            state.discard();
+            return;
+        }
+        // Raw Input is queued. Never attribute input delivered late or generated
+        // before a policy commit to a newly authorized scope.
+        let uptime = windows_sys::Win32::System::SystemInformation::GetTickCount64();
+        let age = (uptime as u32).wrapping_sub(
+            windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime() as u32);
+        if age > 150 || uptime.saturating_sub(age as u64) <= eng.policy_changed_at {
+            state.discard();
+            eng.privacy.cut();
+            eng.privacy_boundary();
+            return;
+        }
+        let mouse = header.dwType == RIM_TYPEMOUSE;
+        if mouse && (copied as usize) < data_offset + size_of::<RAWMOUSE>() { return; }
+        let wheel = mouse && ptr::read_unaligned(data_ptr as *const RAWMOUSE)
+            .Anonymous.Anonymous.usButtonFlags as u32 & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL) != 0;
+        let mut pt = POINT { x: 0, y: 0 };
+        let has_pt = mouse && GetCursorPos(&mut pt) != 0;
+        let (front, target) = if eng.privacy.needs_identity() {
+            let policy = (eng.privacy.revision, eng.privacy.boundary);
+            let window = crate::win_identity::current_window();
+            let Some(ticket) = crate::win_identity::epoch() else { state.discard(); return };
+            drop(eng);
+            drop(state);
+            let resolved = crate::win_identity::route(mouse, wheel, ticket, window, has_pt.then_some(pt));
+            let Ok(hook) = lock.lock() else { return };
+            state = hook;
+            let Ok(current) = engine.lock() else { return };
+            eng = current;
+            if policy != (eng.privacy.revision, eng.privacy.boundary)
+                || crate::win_identity::epoch() != Some(ticket)
+                || window != crate::win_identity::current_window()
+                || uptime.saturating_sub(age as u64) <= eng.policy_changed_at
+                || eng.status != crate::model::TrackingStatus::Active
+                || state.in_game || crate::worry_crusher::in_foreground()
+                || !crate::win_identity::desktop_available()
+            {
+                state.discard();
+                eng.privacy.cut();
+                eng.privacy_boundary();
+                return;
+            }
+            resolved
+        } else { (None, None) };
+        let now = beijing_now();
+        if now.date_naive() != received.date_naive() {
+            state.discard();
+            eng.privacy.cut();
+            eng.privacy_boundary();
+            return;
+        }
+        let allowed = eng.privacy.route(front, target, now.timestamp(), &crate::time_util::beijing_day_key(now));
+        if state.boundary != eng.privacy.boundary {
+            state.discard();
+            eng.privacy_boundary();
+            state.boundary = eng.privacy.boundary;
+        }
+        if !allowed {
+            if eng.privacy.blocked() {
+                eng.apply_privacy();
+                let handle = state.app_handle.clone();
+                drop(eng);
+                drop(state);
+                if let Some(app) = handle { let _ = app.emit_to("main", "privacy-changed", ()); }
+            }
+            return;
+        }
 
         if header.dwType == RIM_TYPEKEYBOARD {
             if (copied as usize) < data_offset + size_of::<RAWKEYBOARD>() {
@@ -327,8 +442,13 @@ pub mod platform {
             }
             let is_break = (kb.Flags as u32 & RI_KEY_BREAK) != 0;
             let is_e0 = (kb.Flags as u32 & RI_KEY_E0) != 0;
+            // Hold only the pending modifier flags, not key events. When the
+            // emergency chord is consumed discard() wipes both modifiers too.
+            let deferred = eng.privacy.hotkey() && matches!(vk, 0x10 | 0x12 | 0xA0 | 0xA1 | 0xA4 | 0xA5);
             if is_break {
-                state.down_keys.remove(&vk);
+                if state.down_keys.remove(&vk).is_some() && deferred {
+                    eng.record_key_at(now, vk, is_e0, false, false, false, false);
+                }
                 return;
             }
             // Suppress OS auto-repeat events, while auto-expiring any missed key-up after 1000ms.
@@ -338,27 +458,26 @@ pub mod platform {
                 }
             }
             state.down_keys.insert(vk, now_inst);
+            if deferred { return; }
 
-            let ctrl = is_vk_down(0x11) || is_vk_down(0xA2) || is_vk_down(0xA3);
-            let shift = is_vk_down(0x10) || is_vk_down(0xA0) || is_vk_down(0xA1);
-            let alt = is_vk_down(0x12) || is_vk_down(0xA4) || is_vk_down(0xA5);
-            let win_key = is_vk_down(0x5B) || is_vk_down(0x5C);
-            if let Ok(mut eng) = state.engine.lock() {
-                eng.record_key_at(now, vk, is_e0, ctrl, shift, alt, win_key);
-            }
+            // Only modifiers beginning on the current authorized side of the boundary.
+            let held = |key| state.down_keys.contains_key(&key);
+            let ctrl = held(0x11) || held(0xA2) || held(0xA3);
+            let shift = held(0x10) || held(0xA0) || held(0xA1);
+            let alt = held(0x12) || held(0xA4) || held(0xA5);
+            let win_key = held(0x5B) || held(0x5C);
+            eng.record_key_at(now, vk, is_e0, ctrl, shift, alt, win_key);
         } else if header.dwType == RIM_TYPEMOUSE {
             if (copied as usize) < data_offset + size_of::<RAWMOUSE>() {
                 return;
             }
             let mouse = ptr::read_unaligned(data_ptr as *const RAWMOUSE);
             let flags = mouse.Anonymous.Anonymous.usButtonFlags as u32;
-            let mut pt = POINT { x: 0, y: 0 };
-            let has_pt = GetCursorPos(&mut pt) != 0;
 
             let dragged = |start: Option<(i32, i32)>| -> bool {
                 match (start, has_pt) {
                     (Some((sx, sy)), true) => (pt.x - sx).abs() > 4 || (pt.y - sy).abs() > 4,
-                    _ => false,
+                    _ => true,
                 }
             };
 
@@ -370,9 +489,7 @@ pub mod platform {
                 state.pending_left = false;
                 let start = state.pending_left_pt.take();
                 if !dragged(start) {
-                    if let Ok(mut eng) = state.engine.lock() {
-                        eng.record_click_at(now, MouseButton::Left);
-                    }
+                    eng.record_click_at(now, MouseButton::Left);
                 }
             }
             if (flags & RI_MOUSE_RIGHT_BUTTON_DOWN) != 0 {
@@ -383,9 +500,7 @@ pub mod platform {
                 state.pending_right = false;
                 let start = state.pending_right_pt.take();
                 if !dragged(start) {
-                    if let Ok(mut eng) = state.engine.lock() {
-                        eng.record_click_at(now, MouseButton::Right);
-                    }
+                    eng.record_click_at(now, MouseButton::Right);
                 }
             }
             if (flags & RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0 {
@@ -396,28 +511,20 @@ pub mod platform {
                 state.pending_middle = false;
                 let start = state.pending_middle_pt.take();
                 if !dragged(start) {
-                    if let Ok(mut eng) = state.engine.lock() {
-                        eng.record_click_at(now, MouseButton::Middle);
-                    }
+                    eng.record_click_at(now, MouseButton::Middle);
                 }
             }
             let cursor_pos = has_pt.then_some((pt.x as f64, pt.y as f64));
             if (flags & RI_MOUSE_WHEEL) != 0 {
                 let delta = mouse.Anonymous.Anonymous.usButtonData as i16;
-                if let Ok(mut eng) = state.engine.lock() {
-                    eng.record_scroll_at_pos(now, delta, false, cursor_pos);
-                }
+                eng.record_scroll_at_pos(now, delta, false, cursor_pos);
             }
             if (flags & RI_MOUSE_HWHEEL) != 0 {
                 let delta = mouse.Anonymous.Anonymous.usButtonData as i16;
-                if let Ok(mut eng) = state.engine.lock() {
-                    eng.record_scroll_at_pos(now, delta, true, cursor_pos);
-                }
+                eng.record_scroll_at_pos(now, delta, true, cursor_pos);
             }
             if has_pt && (mouse.lLastX != 0 || mouse.lLastY != 0) {
-                if let Ok(mut eng) = state.engine.lock() {
-                    eng.record_cursor_move_at(now, pt.x as f64, pt.y as f64);
-                }
+                eng.record_cursor_move_at(now, pt.x as f64, pt.y as f64);
             }
         }
     }
@@ -426,14 +533,16 @@ pub mod platform {
         let displays = enumerate_displays();
         let (scroll_lines, scroll_chars) = query_wheel_scroll_settings();
         if let Ok(mut eng) = engine.lock() {
+            eng.set_input_unavailable(true);
             eng.set_displays(displays);
             eng.set_wheel_scroll_settings(scroll_lines, scroll_chars);
         }
-        let reveal_msg = win_system::reveal_window_message_id();
+        let _ = REVEAL.set(win_system::reveal_window_message_id());
         let _ = HOOK_STATE.set(Mutex::new(HookState {
             engine: Arc::clone(&engine),
             app_handle,
-            reveal_msg,
+            in_game: false,
+            boundary: 0,
             down_keys: HashMap::new(),
             pending_left: false,
             pending_left_pt: None,
@@ -493,7 +602,13 @@ pub mod platform {
                     }
                     return;
                 }
-                let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+                if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0 {
+                    if let Ok(mut eng) = engine.lock() {
+                        eng.set_input_error(Some("无法核验 Windows 会话状态，已暂停统计。".into()));
+                        eng.set_input_unavailable(true);
+                    }
+                    return;
+                }
                 let devices = [
                     RAWINPUTDEVICE {
                         usUsagePage: 0x01,
@@ -530,6 +645,7 @@ pub mod platform {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+                if let Ok(mut eng) = engine.lock() { eng.set_input_unavailable(true); }
             })
             .ok();
     }

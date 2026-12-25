@@ -1,9 +1,8 @@
-import { TaskDialog, confirmAction } from "./TaskDialog";
-import { clearActions } from "../utils/medalActions";
-import { clearJourneyPreferences } from "../utils/journey";
+import { useSensitive } from "../usePrivacy";
+import { confirmAction } from "./TaskDialog";
 import { FloatingSettings } from "./Floating";
 import { appVersion, isNewerRelease } from "../utils/version";
-import { clearProgress, recorded } from "../utils/insights";
+import { recorded } from "../utils/insights";
 import { InputCheck } from "./InputCheck";
 import { useEffect, useState } from "react";
 import { api, isOfficialUrl, OFFICIAL_FRIENDS_ENDPOINT, serviceOriginLabel } from "../api";
@@ -14,7 +13,6 @@ import type {
   DailyGoalsConfig,
   DashboardSnapshot,
   FriendsStateSnapshot,
-  GroupSession,
 } from "../types";
 import {
   APPEARANCE_OPTIONS,
@@ -28,17 +26,16 @@ export function SettingsView({
   friends,
   onFirstWeek,
   onSnapshotChange,
-  onFriendsChange,
+  openPrivacy,
 }: {
   snapshot: DashboardSnapshot;
   friends: FriendsStateSnapshot;
   onFirstWeek: () => void;
   onSnapshotChange: (s: DashboardSnapshot) => void;
-  onFriendsChange: (f: FriendsStateSnapshot) => void;
+  openPrivacy: (page: "center"|"local"|"sharing") => void;
 }) {
   const s = snapshot.settings;
   const [deviceLabel, setDeviceLabel] = useState(s.deviceLabel);
-  const [countsShortcuts, setCountsShortcuts] = useState(s.countsShortcuts);
   const [autostart, setAutostart] = useState(s.autostart);
   const [theme, setTheme] = useState(normalizeThemeId(s.theme));
   const [appearance, setAppearance] = useState(normalizeAppearanceId(s.appearance));
@@ -54,9 +51,6 @@ export function SettingsView({
   );
   const [diagnostic, setDiagnostic] = useState<ConnectionDiagnostic | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
-  const [leavingGroup, setLeavingGroup] = useState<GroupSession | null>(null);
-  const [forceRemovingGroup, setForceRemovingGroup] = useState<GroupSession | null>(null);
-  const [friendsErr, setFriendsErr] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<BackupImportMode>("externalDevice");
   const [externalLabel, setExternalLabel] = useState("");
   const [notice, setNotice] = useState("");
@@ -75,16 +69,7 @@ export function SettingsView({
   const [updateMsg, setUpdateMsg] = useState("");
   const lang = resolveLang(language);
 
-  const runFriendsAction = async (fn: () => Promise<FriendsStateSnapshot>) => {
-    setFriendsErr(null);
-    try {
-      onFriendsChange(await fn());
-    } catch (e) {
-      const msg = typeof e === "string" ? e : (e as Error).message || "操作失败";
-      setFriendsErr(msg);
-      setNotice(msg);
-    }
-  };
+  const endpointReady = useSensitive(serviceMode === "custom");
 
   useEffect(() => {
     setTheme(normalizeThemeId(s.theme));
@@ -98,7 +83,7 @@ export function SettingsView({
     try {
       const next = await api.updateSettings({
         deviceLabel: overrides?.deviceLabel ?? deviceLabel,
-        countsShortcuts: overrides?.countsShortcuts ?? countsShortcuts,
+        countsShortcuts: s.countsShortcuts,
         autostart: overrides?.autostart ?? autostart,
         theme: overrides?.theme ?? theme,
         appearance: overrides?.appearance ?? appearance,
@@ -318,17 +303,8 @@ export function SettingsView({
           />
           开启全局键鼠只读统计（基于 Win32 Raw Input，不注入钩子、不存原始按键）
         </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <input
-            type="checkbox"
-            checked={countsShortcuts}
-            onChange={(e) => {
-              setCountsShortcuts(e.target.checked);
-              void saveSettings({ countsShortcuts: e.target.checked });
-            }}
-          />
-          统计 Windows 常见快捷键组合（仅存本机）
-        </label>
+        <button className="btn" onClick={()=>openPrivacy("center")}>{t("应用权限与快捷键…","App permissions and shortcuts…",lang)}</button>
+        <small>{t("应用统计默认关闭。经授权的应用日汇总仅在本机加密保存，保留至手动清理。","App statistics are off by default. Opted-in totals are encrypted locally until you delete them.",lang)}</small>
         <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <input
             type="checkbox"
@@ -489,7 +465,6 @@ export function SettingsView({
           <span style={{ fontSize: 13, color: "var(--text-muted)" }}>尚未加入任何好友小组。</span>
         ) : (
           friends.workspace.groups.map((g) => {
-            const isOffline = friends.offlineByGroup[g.membership.id] === true;
             return (
               <div
                 key={g.membership.id}
@@ -498,7 +473,7 @@ export function SettingsView({
                 <div className="row-bar">
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <strong>{g.membership.title}</strong>
-                    {g.membership.owner && (
+                    {g.privacy?.identityVerified && g.privacy.remote?.owner && !g.privacy.staleLeave && (
                       <span className="pill" style={{ background: "var(--primary-soft)", color: "var(--primary)", fontSize: 11 }}>
                         群主
                       </span>
@@ -507,44 +482,7 @@ export function SettingsView({
                   <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{serviceOriginLabel(g.url)}</span>
                 </div>
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>昵称：{g.membership.nickname}</span>
-                <label style={{ fontSize: 13 }}>
-                  <input
-                    type="checkbox"
-                    disabled={g.pending != null}
-                    checked={g.sharing}
-                    onChange={(e) => void runFriendsAction(() => api.friendsSetSharing(g.membership.id, e.target.checked))}
-                  />{" "}
-                  共享每日总量（关闭立即撤回服务端个人记录）
-                </label>
-                <label style={{ fontSize: 13 }}>
-                  <input
-                    type="checkbox"
-                    disabled={!g.sharing || g.pending != null}
-                    checked={g.sharing && g.sharePlatform === true}
-                    onChange={(e) => void runFriendsAction(() => api.friendsSetSharePlatform(g.membership.id, e.target.checked))}
-                  />{" "}
-                  在好友榜展示设备平台（Windows）
-                </label>
-                {g.pending != null && (
-                  <span style={{ fontSize: 12, color: "#ea580c" }}>待同步移除。联网后会自动重试。</span>
-                )}
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 2 }}>
-                  <button
-                    className="btn btn-danger"
-                    disabled={g.pending === "leave"}
-                    onClick={() => setLeavingGroup(g)}
-                  >
-                    {g.membership.owner ? "解散 / 退出…" : "退出小组…"}
-                  </button>
-                  {(g.pending === "leave" || isOffline) && (
-                    <button
-                      className="btn btn-danger"
-                      onClick={() => setForceRemovingGroup(g)}
-                    >
-                      仅从本机移除…
-                    </button>
-                  )}
-                </div>
+                <button className="btn" onClick={()=>openPrivacy("sharing")}>{t("管理共享与撤回…","Sharing and withdrawal…",lang)}</button>
               </div>
             );
           })
@@ -598,6 +536,7 @@ export function SettingsView({
                 <input
                   className="input"
                   placeholder={`默认好友榜服务地址（如 ${OFFICIAL_FRIENDS_ENDPOINT}）`}
+                  disabled={!endpointReady}
                   value={customEndpoint}
                   onChange={(e) => setCustomEndpoint(e.target.value)}
                 />
@@ -629,7 +568,6 @@ export function SettingsView({
             </div>
           )}
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>逐键和快捷键次数仅保存在本机。</span>
-          {friendsErr && <span style={{ fontSize: 12, color: "#dc2626" }}>{friendsErr}</span>}
           {friends.notice && <span style={{ fontSize: 12, color: "#ea580c" }}>{friends.notice}</span>}
         </div>
       </div>
@@ -711,81 +649,11 @@ export function SettingsView({
         )}
 
         <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-          <button className="btn btn-danger" onClick={async () => {
-            if (!await confirmAction(
-              t("将清除本机历史、归档、回滚副本、成就进度、伙伴装扮和往期计划。本周进度归零，保留快捷键收藏、本周选择、外部设备与导出文件。",
-                "This removes local history, archives, rollback copies, achievement progress, companion outfits and past plans. This week’s progress resets. Favorites, current choices, external devices and exported files stay.",
-                lang),
-              t("清除本机历史", "Clear local history", lang), t("取消", "Cancel", lang),
-            )) return;
-            try {
-              onSnapshotChange(await api.clearLocalHistory());
-              clearProgress(snapshot.today);
-              clearJourneyPreferences();
-              clearActions();
-              localStorage.removeItem("buddy.v1");
-              localStorage.removeItem("buddy.visible.v1");
-              localStorage.removeItem("buddy.only.v1");
-            } catch (e) {
-              setNotice(String(e));
-              return;
-            }
-            setNotice(t("已清除本机历史记录", "Local history cleared", lang));
-          }}>{t("清除本机历史记录…", "Clear local history…", lang)}</button>
+          <button className="btn btn-danger" onClick={()=>openPrivacy("local")}>
+            {t("管理和清除本机历史…","Manage and clear local history…",lang)}
+          </button>
         </div>
       </div>
-
-      {leavingGroup && (
-        <TaskDialog label="退出或解散小组" cancel={()=>setLeavingGroup(null)}>
-            <strong>{leavingGroup.membership.owner ? "解散或退出小组？" : "退出小组？"}</strong>
-            <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
-              {leavingGroup.membership.owner
-                ? `若「${leavingGroup.membership.title}」还有其他成员，建议先去「好友榜 → 管理」转让群主后再退出；直接解散将移除全部成员权限与组内榜单。`
-                : `你从「${leavingGroup.membership.title}」退出后，服务端榜单记录会被移除，本机个人历史继续保留。`}
-            </p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-
-              <button
-                className="btn btn-danger"
-                onClick={() => {
-                  const id = leavingGroup.membership.id;
-                  setLeavingGroup(null);
-                  void runFriendsAction(() => api.friendsLeaveGroup(id));
-                }}
-              >
-                {leavingGroup.membership.owner ? "直接解散小组" : "确认退出"}
-              </button>
-              <button data-safe className="btn" onClick={() => setLeavingGroup(null)}>
-                取消
-              </button>
-            </div>
-        </TaskDialog>
-      )}
-
-      {forceRemovingGroup && (
-        <TaskDialog label="移除本机小组" cancel={()=>setForceRemovingGroup(null)}>
-            <strong>仅从本机移除小组？</strong>
-            <p style={{ fontSize: 13, color: "var(--text-muted)", lineHeight: 1.6 }}>
-              将清除本机对「{forceRemovingGroup.membership.title}」的连接与本地缓存，服务端小组与成员记录不受影响；本机个人历史数据继续保留。
-            </p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-
-              <button
-                className="btn btn-danger"
-                onClick={() => {
-                  const id = forceRemovingGroup.membership.id;
-                  setForceRemovingGroup(null);
-                  void runFriendsAction(() => api.friendsForceRemoveGroup(id));
-                }}
-              >
-                仅从本机移除
-              </button>
-              <button data-safe className="btn" onClick={() => setForceRemovingGroup(null)}>
-                取消
-              </button>
-            </div>
-        </TaskDialog>
-      )}
     </div>
   );
 }

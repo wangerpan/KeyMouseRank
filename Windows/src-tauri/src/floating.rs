@@ -669,6 +669,7 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
         None::<&str>,
     )?;
 
+    let game = crate::worry_crusher::menu(app, is_en, "fctx-crusher")?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let closet = MenuItem::with_id(
         app,
@@ -694,7 +695,7 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
 
     let root_items: &[&dyn IsMenuItem<tauri::Wry>] = &[
         &mode_sub, &size_sub, &op_sub, &talk_sub, &sep1, &pin, &snap, &auto_hide, &reduced, &pass,
-        &sep2, &closet, &reset, &hide,
+        &sep2, &closet, &game, &reset, &hide,
     ];
     let menu = Menu::with_items(app, root_items)?;
     win.popup_menu(&menu)
@@ -779,6 +780,7 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
                 Some(if current.click_through { 0.0 } else { 1.0 }),
             );
         }
+        "fctx-crusher" => crate::worry_crusher::from_menu(app),
         "fctx-closet" => open_main_closet(app),
         "fctx-reset" => {
             let _ = apply_option(app, "reset", None);
@@ -1782,7 +1784,7 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
         let Ok(e) = state.engine.lock() else {
             return Ok(());
         };
-        if e.session_locked || e.session_disconnected || e.is_suspended {
+        if e.privacy.concealed() || e.session_locked || e.session_disconnected || e.is_suspended {
             None
         } else {
             let active = e.status == TrackingStatus::Active;
@@ -1916,5 +1918,165 @@ mod tests {
         let opts: Options =
             serde_json::from_str(r#"{"enabled":true,"clickThrough":true}"#).unwrap();
         assert!(opts.enabled && !opts.click_through);
+        assert!(opts.mode.is_none());
+        assert!(!opts.snap_edge && !opts.reduced_motion);
+    }
+
+    #[test]
+    fn geometry_scales_for_all_modes_and_sizes() {
+        let mut opts = Options::default();
+        opts.mode = Some(FloatingMode::Counts);
+        opts.size = 1;
+        assert_eq!(window_size(opts), (272.0, 84.0));
+        opts.size = 0;
+        assert_eq!(window_size(opts), (234.0, 72.0));
+        opts.size = 2;
+        assert_eq!(window_size(opts), (326.0, 101.0));
+
+        opts.mode = Some(FloatingMode::Both);
+        opts.size = 1;
+        assert_eq!(window_size(opts), (272.0, 230.0));
+        opts.mode = Some(FloatingMode::Buddy);
+        opts.size = 0;
+        assert_eq!(window_size(opts), (234.0, 198.0));
+        opts.size = 2;
+        assert_eq!(window_size(opts), (326.0, 276.0));
+    }
+
+    #[test]
+    fn mode_code_validation() {
+        assert_eq!(FloatingMode::from_code(0.0), Some(FloatingMode::Counts));
+        assert_eq!(FloatingMode::from_code(1.0), Some(FloatingMode::Buddy));
+        assert_eq!(FloatingMode::from_code(2.0), Some(FloatingMode::Both));
+        assert_eq!(FloatingMode::from_code(1.5), None);
+        assert_eq!(FloatingMode::from_code(-1.0), None);
+        assert_eq!(FloatingMode::from_code(f64::NAN), None);
+    }
+
+    #[test]
+    fn options_talk_and_auto_hide_defaults_and_roundtrip() {
+        let legacy: Options = serde_json::from_str(r#"{"enabled":true,"size":2}"#).unwrap();
+        assert_eq!(legacy.talk, 0);
+        assert!(!legacy.auto_hide);
+
+        let modern: Options =
+            serde_json::from_str(r#"{"enabled":true,"talk":1,"autoHide":true}"#).unwrap();
+        assert_eq!(modern.talk, 1);
+        assert!(modern.auto_hide);
+
+        let serialized = serde_json::to_value(modern).unwrap();
+        assert_eq!(serialized["talk"], 1);
+        assert_eq!(serialized["autoHide"], true);
+    }
+
+    #[test]
+    fn surface_placement_edges_headroom_and_dpi() {
+        let mon = MonitorRect {
+            x: 0,
+            y: 0,
+            w: 2880,
+            h: 1620,
+            wa_x: 0,
+            wa_y: 0,
+            wa_w: 2880,
+            wa_h: 1560,
+            scale: 1.5,
+        };
+        let mut opts = Options::default();
+        opts.mode = Some(FloatingMode::Buddy);
+        opts.size = 1;
+        opts.x = 1.0;
+        opts.y = 1.0;
+        let sb = SurfaceBox { w: 128.0, h: 128.0 };
+        let p = compute_surface_placement_from_norm(opts, sb, mon, &[mon]);
+        assert!(p.right && p.bottom && !p.left && !p.top && !p.shared);
+        // Host window stays within work area.
+        assert!(p.win_px >= mon.wa_x);
+        assert!(p.win_py >= mon.wa_y);
+        assert!(p.win_px + p.win_pw as i32 <= mon.wa_x + mon.wa_w as i32);
+        assert!(p.win_py + p.win_ph as i32 <= mon.wa_y + mon.wa_h as i32);
+        // Visible box right/bottom edge aligns with work area edge within <= 1 logical px.
+        let wa_lw = mon.wa_w as f64 / mon.scale;
+        let wa_lh = mon.wa_h as f64 / mon.scale;
+        let vis_right = (p.win_px - mon.wa_x) as f64 / mon.scale + p.x + sb.w;
+        let vis_bottom = (p.win_py - mon.wa_y) as f64 / mon.scale + p.y + sb.h;
+        assert!((vis_right - wa_lw).abs() <= 1.0);
+        assert!((vis_bottom - wa_lh).abs() <= 1.0);
+        // Feet upward headroom >= 4.5 * vis_h.
+        assert!(p.y + sb.h >= sb.h * 4.5);
+
+        // Top-left corner: downward space available, flush with top-left.
+        opts.x = 0.0;
+        opts.y = 0.0;
+        let tl = compute_surface_placement_from_norm(opts, sb, mon, &[mon]);
+        assert!(tl.left && tl.top && !tl.right && !tl.bottom);
+        assert!(tl.x <= 1.0 && tl.y <= 1.0);
+    }
+
+    #[test]
+    fn surface_shared_edge_and_push_ratio() {
+        let left_mon = MonitorRect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+            wa_x: 0,
+            wa_y: 0,
+            wa_w: 1920,
+            wa_h: 1040,
+            scale: 1.0,
+        };
+        let right_mon = MonitorRect {
+            x: 1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+            wa_x: 1920,
+            wa_y: 0,
+            wa_w: 1920,
+            wa_h: 1040,
+            scale: 1.25,
+        };
+        let monitors = [left_mon, right_mon];
+        let mut opts = Options::default();
+        opts.mode = Some(FloatingMode::Buddy);
+        opts.snap_edge = true;
+        let sb = SurfaceBox { w: 128.0, h: 128.0 };
+
+        // Dragging against shared right edge of left_mon -> shared == true, push == 0.0.
+        let (p_shared, push_shared) =
+            compute_surface_drag_move(opts, sb, left_mon, &monitors, 64.0, 64.0, 1910, 500);
+        assert!(p_shared.right && p_shared.shared);
+        assert_eq!(push_shared, 0.0);
+
+        // Dragging against outer left edge of left_mon -> shared == false, push > 0.6.
+        let (p_outer, push_outer) =
+            compute_surface_drag_move(opts, sb, left_mon, &monitors, 64.0, 64.0, 2, 500);
+        assert!(p_outer.left && !p_outer.shared);
+        assert!(push_outer >= 0.6 && push_outer <= 1.0);
+
+        // Counts mode never produces push.
+        opts.mode = Some(FloatingMode::Counts);
+        let (_, push_counts) =
+            compute_surface_drag_move(opts, sb, left_mon, &monitors, 64.0, 64.0, 2, 500);
+        assert_eq!(push_counts, 0.0);
+
+        // Cross-monitor point lookup picks right_mon when cursor crosses x >= 1920.
+        assert_eq!(pick_monitor_for_point(&monitors, 1950, 400), Some(right_mon));
+        assert_eq!(pick_monitor_for_point(&monitors, 100, 400), Some(left_mon));
+    }
+
+    #[test]
+    fn surface_response_json_contract() {
+        let resp = SurfaceResponse::from_parts(None, -1000.0, -1000.0, 0.25, 500);
+        let v = serde_json::to_value(resp).unwrap();
+        for key in [
+            "x", "y", "left", "right", "top", "bottom", "shared", "px", "py", "push", "doubleMs",
+        ] {
+            assert!(v.get(key).is_some(), "missing key {key}");
+        }
+        assert_eq!(v["px"], -1000.0);
+        assert_eq!(v["py"], -1000.0);
+        assert_eq!(v["doubleMs"], 500);
     }
 }

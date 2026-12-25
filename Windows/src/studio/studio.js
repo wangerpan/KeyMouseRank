@@ -1612,6 +1612,38 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
     if (k === "save" || k === "copy") send(k, canvas.toDataURL("image/png"), m.id);
   }
 
+  let disposeCover;
+  let gameLink = src.gameLink !== false;
+  let gameInvite = !!src.gameInvite;
+  function companionHeader() {
+    const tab = (key, title, selected) =>
+      btn("look:tab:" + key, title, selected ? "btn-main" : "", 'aria-pressed="' + !!selected + '"');
+    const tabs = tab("gallery", t("伙伴总览", "Collection"), !s.play && !s.dress) +
+      tab("outfit", t("装扮", "Dress up"), s.dress) +
+      tab("play", t("摸鱼一下", "Take a break"), s.play);
+    return `<div class="page-title"><h2>${t("桌面伙伴", "Companion")}</h2>
+      <div class="actions">${tabs}</div>
+      <div class="actions">${scAct("open:buddy", ic("share") + t("已保存的名片", "Saved card"))}</div></div>`;
+  }
+  function breakRoom() {
+    return `${companionHeader()}
+      <section class="breakRoom">
+        <button class="crusherCover" type="button" data-act="crusher">
+          <canvas id="crusherArt" width="1080" height="720" aria-hidden="true"></canvas>
+          <span class="crusherCopy"><small>${t("橡皮鳄的下班时间", "Off duty with Nibble")}</small>
+          <strong>${t("烦恼粉碎机", "Worry Crusher")}</strong>
+          <span>${t("甩锅　压急件　捏气泡　碎稿", "Toss · Crush · Pop · Shred")}</span>
+          <b>▶　${t("来玩一下", "Play")}</b></span>
+        </button>
+        <div class="crusherOptions">
+          <span>${t("工位模式默认静音，点 ↗ 展开畅玩", "Starts muted in desk mode. Use ↗ to expand.")}</span>
+          ${btn("gameInvite", t("摸头邀玩", "Play hint") + "<i></i>", "gameLink", 'role="switch" title="' +
+            t("主动摸橡皮鳄的头时，偶尔提示右键入口", "Occasional hint when you pat Nibble") +
+            '" aria-checked="' + gameInvite + '"')}
+          ${btn("gameLink", t("游戏联动", "Buddy reaction") + "<i></i>", "gameLink", 'role="switch" aria-checked="' + gameLink + '"')}
+        </div>
+      </section>`;
+  }
   function wardrobe() {
     const g = s.look,
       b = buddy(g.id),
@@ -1671,7 +1703,7 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
           )
           .join(""),
       );
-    return `<div class="page-title"><h2>${t("桌面伙伴", "Companion")}</h2><div class="actions">${scAct("open:buddy", ic("share") + t("已保存的名片", "Saved card"))}</div></div>
+    return `${companionHeader()}
   <div class="wardrobe">
    <div><div class="try"><canvas id="actor" aria-label="${esc(label(b))}"></canvas>
     <h2>${esc(label(b))} · ${esc(b.legend)}</h2><p>${esc(t(...b.hello))}</p>
@@ -1680,7 +1712,7 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
     <div class="actions">${btn("look:save", t("保存并使用", "Save look"), "btn-main", disabled(!src.reliable))}</div>
     <small>${t("保存后可在悬浮窗中显示。试穿不改变分享名片。", "Save to use in the floating panel. Trials stay private.")}</small>
    </div></div>
-   <div class="outfits">${chips(t("选择角色", "Choose a character"), option("tab:gallery", t("图鉴", "Collection") + " · " + companions.length, !s.dress) + option("tab:outfit", t("装扮", "Dress up"), s.dress))}
+   <div class="outfits">
    ${
      s.dress
        ? appearance + controls + option("remove", t("全部卸下", "Remove all accessories"), false)
@@ -2002,7 +2034,11 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
       send("outfit", image.toDataURL("image/png"), JSON.stringify({ gear: s.look, hello, joy, legend }));
       return;
     }
-    if (k === "tab") s.dress = v === "outfit";
+    if (k === "tab") {
+      s.play = v === "play";
+      s.dress = v === "outfit";
+      view.scrollTop = 0;
+    }
     else if (k === "reset") {
       s.look = { ...s.equipped };
       locateBuddy(s.look.id);
@@ -2048,7 +2084,12 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
     host.setAttribute("data-platform", src.platform || "win");
     host.toggleAttribute("data-native-controls", !!src.nativeControls);
     appearance();
-    if (s.share11.id === "closet") {
+    disposeCover?.();
+    disposeCover = undefined;
+    if (s.share11.id === "closet" && s.play) {
+      view.innerHTML = breakRoom();
+      disposeCover = globalThis.paintCrusherCover?.($("crusherArt"), src.en);
+    } else if (s.share11.id === "closet") {
       view.innerHTML = wardrobe();
       paintBuddy($("actor"), s.look, "calm", "", 1, 560);
       paintStudio(view);
@@ -2067,7 +2108,18 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
       const b = e.target.closest("button[data-act]");
       if (!b || b.disabled) return;
       const [a, k, v] = b.dataset.act.split(":");
-      if (a === "back") back();
+      if (a === "crusher") send("playCrusher");
+      else if (a === "gameInvite") {
+        gameInvite = !gameInvite;
+        b.setAttribute("aria-checked", String(gameInvite));
+        send(a, gameInvite ? "on" : "off");
+      }
+      else if (a === "gameLink") {
+        gameLink = !gameLink;
+        b.setAttribute("aria-checked", String(gameLink));
+        send("gameLink", gameLink ? "on" : "off");
+      }
+      else if (a === "back") back();
       else if (a === "sc") scAction(k, v);
       else if (a === "look") fit(k, v);
       else galleryAction(a, k, v);
@@ -2136,6 +2188,7 @@ globalThis.mountKMRStudio = function mountKMRStudio(root, src, send) {
       if (["default","save","copy","browse"].includes(name)) return scAction(name);
     },
     dispose() {
+      disposeCover?.();
       events.abort();
       clearTimeout(toastTimer);
       root.replaceChildren();

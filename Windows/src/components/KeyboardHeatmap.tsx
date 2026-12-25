@@ -176,12 +176,14 @@ function wearLabel(count: number, lang: ResolvedLang): string {
 
 export function KeyboardHeatmap({
   keys,
+  onKey,
   compact = false,
   showControls = true,
   initialLayout = "macbook",
   lang = "zh",
 }: {
   keys: Record<string, number>;
+  onKey?: (name:string) => void;
   compact?: boolean;
   showControls?: boolean;
   initialLayout?: KeyboardLayoutMode;
@@ -211,6 +213,14 @@ export function KeyboardHeatmap({
     return `rgba(var(--highlight-rgb), ${(0.78 + (ratio - 0.72) * 0.78).toFixed(2)})`;
   };
 
+  const drillDown = (key:string) => onKey ? {
+    role:"button",tabIndex:0,
+    "aria-label":t("查看按键分布","View key distribution",lang)+" "+displayKeyName(key,lang),
+    onClick:()=>onKey(key),
+    onKeyDown:(event:React.KeyboardEvent)=>{
+      if (event.key==="Enter" || event.key===" ") {event.preventDefault();onKey(key);}
+    }
+  } : {};
   const renderGrid = (rows: KeySpec[][]) => (
     <div className="heatmap-grid">
       {rows.map((row, idx) => (
@@ -223,7 +233,7 @@ export function KeyboardHeatmap({
             return (
               <div
                 key={spec.id}
-                className="keycap"
+                className="keycap" {...drillDown(spec.keyName)}
                 onMouseEnter={() => setHovered(spec)}
                 onMouseLeave={() => setHovered(null)}
                 style={{
@@ -287,7 +297,7 @@ export function KeyboardHeatmap({
                   spec ? (
                     <div
                       key={spec.id}
-                      className="keycap"
+                      className="keycap" {...drillDown(spec.keyName)}
                       onMouseEnter={() => setHovered(spec)}
                       onMouseLeave={() => setHovered(null)}
                       style={{

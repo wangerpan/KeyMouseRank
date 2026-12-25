@@ -173,6 +173,8 @@ pub struct ChallengeSyncReceipt {
 #[serde(rename_all = "camelCase")]
 pub struct GroupSession {
     #[serde(default)]
+    pub privacy: friends_privacy::Privacy,
+    #[serde(default)]
     pub events: friends_events::EventState,
     #[serde(default)]
     pub pair_removals: friends_pairs::PairRemovals,
@@ -190,6 +192,8 @@ pub struct GroupSession {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendsWorkspace {
+    #[serde(default)]
+    pub unconfirmed_removals: u32,
     pub groups: Vec<GroupSession>,
     pub active_group_id: Option<String>,
 }
@@ -295,13 +299,7 @@ struct MembershipReply {
     membership: FriendMembership,
     token: String,
     sharing: Option<bool>,
-    #[serde(rename = "challengeSharing")]
-    challenge_sharing: Option<bool>,
-}
 
-#[derive(Deserialize)]
-struct MembershipWrapper {
-    membership: FriendMembership,
 }
 
 #[derive(Deserialize)]
@@ -312,11 +310,6 @@ struct ErrorReply {
 #[derive(Deserialize)]
 struct NicknameReply {
     nickname: String,
-}
-
-#[derive(Deserialize)]
-struct PlatformReply {
-    platform: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -336,11 +329,6 @@ struct InviteReply {
 #[derive(Deserialize)]
 struct LookupReply {
     title: String,
-}
-
-#[derive(Serialize)]
-struct PlatformPayload {
-    platform: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -404,6 +392,10 @@ pub struct FriendsStateSnapshot {
     pub notice: Option<String>,
 }
 
+#[path = "friends_privacy.rs"]
+mod friends_privacy;
+pub use friends_privacy::{check_role, pause_scores, stop_now};
+
 #[path = "friends_events.rs"]
 mod friends_events;
 #[path = "friends_pairs.rs"]
@@ -439,7 +431,7 @@ impl FriendsClient {
             .build()
             .expect("reqwest client");
 
-        Self {
+        let mut client = Self {
             state_path,
             workspace,
             board_synced_day: None,
@@ -453,7 +445,9 @@ impl FriendsClient {
             managed_members_by_group: HashMap::new(),
             notice: None,
             http,
-        }
+        };
+        client.restore_privacy();
+        client
     }
 
     pub fn active_group_id(&self) -> Option<String> {
@@ -470,14 +464,14 @@ impl FriendsClient {
             .workspace
             .groups
             .iter()
-            .filter(|g| g.sharing)
+            .filter(|g| g.can_share())
             .map(|g| g.membership.id.clone())
             .collect();
         let challenge = self
             .workspace
             .groups
             .iter()
-            .filter(|g| g.sharing && g.challenge_sharing == Some(true))
+            .filter(|g| g.can_challenge())
             .map(|g| g.membership.id.clone())
             .collect();
         (shared, challenge)
@@ -499,16 +493,8 @@ impl FriendsClient {
         }
     }
 
-    fn persist(&self) {
-        if let Some(parent) = self.state_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(bytes) = serde_json::to_vec(&self.workspace) {
-            let tmp = self.state_path.with_extension("json.tmp");
-            if fs::write(&tmp, &bytes).is_ok() {
-                let _ = fs::rename(&tmp, &self.state_path);
-            }
-        }
+    fn persist(&self) -> bool {
+        friends_privacy::save(&self.state_path, &self.workspace).is_ok()
     }
 
     pub async fn test_connection(&self, endpoint: &str) -> ConnectionDiagnostic {
@@ -665,15 +651,17 @@ impl FriendsClient {
                 other => other.into_message(),
             })?;
 
+        if self.workspace.groups.iter().any(|g|g.membership.id==reply.membership.id) {return Err("成员标识冲突。".into());}
         win_system::store_token(&reply.membership.id, &reply.token)?;
         let session = GroupSession {
+            privacy: Default::default(),
             events: Default::default(),
             pair_removals: Default::default(),
             membership: reply.membership.clone(),
             url: url.to_string(),
-            sharing: reply.sharing.unwrap_or(true),
+            sharing: reply.sharing != Some(false), // Creation and joining both require explicit basic consent.
             pending: None,
-            challenge_sharing: reply.challenge_sharing,
+            challenge_sharing: Some(false),
             share_platform: Some(false),
             challenge_receipt: None,
             cache: BTreeMap::new(),
@@ -681,7 +669,7 @@ impl FriendsClient {
         self.workspace.groups.retain(|g| g.membership.id != session.membership.id);
         self.workspace.active_group_id = Some(session.membership.id.clone());
         self.workspace.groups.push(session.clone());
-        self.persist();
+        if !self.persist(){return Err("本机未保存，成员状态待核对。".into());}
         Ok(session)
     }
 
@@ -698,24 +686,25 @@ impl FriendsClient {
             .await
             .map_err(|e| e.into_message())?;
 
-        win_system::store_token(&reply.membership.id, &reply.token)?;
-        let session = GroupSession {
-            events: Default::default(),
-            pair_removals: Default::default(),
-            membership: reply.membership.clone(),
-            url: url.to_string(),
-            sharing: reply.sharing.unwrap_or(true),
-            pending: None,
-            challenge_sharing: reply.challenge_sharing,
-            share_platform: Some(false),
-            challenge_receipt: None,
-            cache: BTreeMap::new(),
-        };
-        self.workspace.groups.retain(|g| g.membership.id != session.membership.id);
-        self.workspace.active_group_id = Some(session.membership.id.clone());
-        self.workspace.groups.push(session.clone());
-        self.persist();
-        Ok(session)
+        let id=reply.membership.id.clone();
+        if let Some(g)=self.workspace.groups.iter().find(|g|g.membership.id==id){
+            if g.url.trim_end_matches('/')!=url.as_str().trim_end_matches('/') {return Err("成员所属服务不一致。".into());}
+            self.isolate(&id);
+        } else {
+            self.workspace.groups.push(GroupSession{
+                privacy:Default::default(),events:Default::default(),pair_removals:Default::default(),
+                membership:reply.membership.clone(),url:url.to_string(),sharing:false,pending:None,
+                challenge_sharing:Some(false),share_platform:Some(false),challenge_receipt:None,cache:BTreeMap::new()
+            });
+        }
+        let idx=self.workspace.groups.iter().position(|g|g.membership.id==id).ok_or("未找到成员。")?;
+        self.workspace.groups[idx].membership=reply.membership;
+        self.workspace.groups[idx].privacy.recovered=true;
+        self.workspace.active_group_id=Some(id.clone());
+        if !self.persist(){return Err("本机未保存，授权保持停发。".into());}
+        win_system::store_token(&id,&reply.token)?;
+        self.notice=Some("仅恢复了成员身份，本机停发。其他设备待办未知，请核对授权及撤回结果。".into());
+        Ok(self.workspace.groups[idx].clone())
     }
 
     pub async fn synchronize(
@@ -728,65 +717,19 @@ impl FriendsClient {
         let Some(idx) = self.workspace.groups.iter().position(|g| g.membership.id == group_id) else {
             return Ok(false);
         };
-        let state = self.workspace.groups[idx].clone();
-        let token = win_system::read_token(group_id)?;
-
-        if state.pending == Some(PendingOp::Leave) {
-            match self
-                .fetch_json::<serde_json::Value>(&state.url, "v1/membership", reqwest::Method::DELETE, Some(&token), None)
-                .await
-            {
-                Ok(_) | Err(ApiErr::Expired) => {
-                    self.reset_local_membership(group_id);
-                    return Ok(true);
-                }
-                Err(e) => return self.handle_sync_err(group_id, e),
-            }
+        let token=win_system::read_token(group_id).map_err(|e|{self.isolate(group_id);e})?;
+        match self.verify_privacy(idx, &token).await {
+            Ok(true)=>return Ok(true),
+            Err(e)=>return self.handle_sync_err(group_id,e),
+            Ok(false)=>{}
         }
-
-        if state.pending == Some(PendingOp::Disable) {
-            match self
-                .fetch_json::<serde_json::Value>(
-                    &state.url,
-                    "v1/sharing",
-                    reqwest::Method::PUT,
-                    Some(&token),
-                    Some(serde_json::json!({ "enabled": false })),
-                )
-                .await
-            {
-                Ok(_) => {
-                    if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
-                        g.pending = None;
-                        g.pair_removals = Default::default();
-                    }
-                    self.persist();
-                }
-                Err(e) => return self.handle_sync_err(group_id, e),
-            }
+        match self.drain_removals(idx,&token,None,false).await {
+            Ok(true)=>return Ok(true),
+            Err(e)=>return self.handle_sync_err(group_id,e),
+            Ok(false)=>{}
         }
-
-        if state.pending == Some(PendingOp::DisableChallenge) {
-            match self
-                .fetch_json::<serde_json::Value>(
-                    &state.url,
-                    "v1/challenge-sharing",
-                    reqwest::Method::PUT,
-                    Some(&token),
-                    Some(serde_json::json!({ "enabled": false })),
-                )
-                .await
-            {
-                Ok(_) => {
-                    if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
-                        g.pending = None;
-                        g.pair_removals = Default::default();
-                    }
-                    self.persist();
-                }
-                Err(e) => return self.handle_sync_err(group_id, e),
-            }
-        }
+        let state=self.workspace.groups[idx].clone();
+        if state.pending.is_some() {return Ok(false);}
 
         // Withdrawals take priority. A downgraded server must not block regular group sync.
         if let Err(ApiErr::Expired) = self.flush_pairs(idx, &token).await {
@@ -795,22 +738,15 @@ impl FriendsClient {
         if let Err(e) = self.flush_events(idx, &token).await {
             return self.handle_sync_err(group_id, e);
         }
-        let current_sharing = self
-            .workspace
-            .groups
-            .iter()
-            .find(|g| g.membership.id == group_id)
-            .map(|g| g.sharing)
-            .unwrap_or(false);
-
-        if current_sharing && !scores.is_empty() {
+        if state.privacy.blocked { return Ok(false); }
+        if let Some(proof)=self.workspace.groups[idx].proof(false).filter(|_|!scores.is_empty()) {
             if let Err(e) = self
                 .fetch_json::<serde_json::Value>(
                     &state.url,
                     "v1/scores",
                     reqwest::Method::PUT,
                     Some(&token),
-                    Some(serde_json::json!({ "scores": scores })),
+                    Some(serde_json::json!({ "scores": scores, "proof":proof })),
                 )
                 .await
             {
@@ -819,11 +755,15 @@ impl FriendsClient {
             self.board_synced_day = Some(crate::time_util::today_key());
         }
 
-        if let Ok(challenge) = self
+        let challenge_reply = self
             .fetch_json::<GroupChallenge>(&state.url, "v1/challenges", reqwest::Method::GET, Some(&token), None)
-            .await
-        {
+            .await;
+        if matches!(challenge_reply,Err(ApiErr::Expired)) {
+            return self.handle_sync_err(group_id,ApiErr::Expired);
+        }
+        if let Ok(challenge) = challenge_reply {
             if let Some(m) = &challenge.membership {
+                if m.id != group_id {self.isolate(group_id);return Err("成员身份不一致。".into());}
                 if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
                     g.membership = m.clone();
                 }
@@ -831,15 +771,9 @@ impl FriendsClient {
             self.challenges_by_group.insert(group_id.to_string(), challenge);
         }
 
-        let is_challenge_active = self
-            .workspace
-            .groups
-            .iter()
-            .find(|g| g.membership.id == group_id)
-            .map(|g| g.sharing && g.challenge_sharing == Some(true))
-            .unwrap_or(false);
-
-        if is_challenge_active {
+        let challenge_proof = self.workspace.groups[idx].proof(true);
+        let is_challenge_active = challenge_proof.is_some();
+        if let Some(proof)=challenge_proof {
             if let Some(ch) = self.challenges_by_group.get(group_id).cloned() {
                 if !ch.participating {
                     if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
@@ -848,16 +782,19 @@ impl FriendsClient {
                         g.challenge_receipt = None;
                     }
                 } else if !challenge_scores.is_empty() {
-                    if let Ok(updated) = self
+                    let update = self
                         .fetch_json::<GroupChallenge>(
                             &state.url,
                             "v1/challenge-scores",
                             reqwest::Method::PUT,
                             Some(&token),
-                            Some(serde_json::json!({ "scores": challenge_scores })),
+                            Some(serde_json::json!({ "scores": challenge_scores, "proof":proof })),
                         )
-                        .await
-                    {
+                        .await;
+                    if matches!(update,Err(ApiErr::Expired)) {
+                        return self.handle_sync_err(group_id,ApiErr::Expired);
+                    }
+                    if let Ok(updated) = update {
                         if let Some(meters) = updated.own_meters {
                             if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
                                 g.challenge_receipt = Some(ChallengeSyncReceipt {
@@ -926,46 +863,14 @@ impl FriendsClient {
     }
 
     pub async fn set_sharing(&mut self, group_id: &str, enabled: bool) -> Result<(), String> {
-        let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) else {
-            return Err("未找到小组".to_string());
-        };
-        if !enabled {
-            g.sharing = false;
-            self.pairs_by_group.remove(group_id);
-            g.challenge_sharing = Some(false);
-            g.share_platform = Some(false);
-            g.challenge_receipt = None;
-            g.pending = Some(PendingOp::Disable);
-            g.cache.clear();
-            self.my_status_by_group.remove(group_id);
-            self.monthly_boards_by_group.remove(group_id);
-            self.weekly_boards_by_group.remove(group_id);
-            self.persist();
-            return Ok(());
-        }
-        let url = g.url.clone();
-        let token = win_system::read_token(group_id)?;
-        self.fetch_json::<serde_json::Value>(
-            &url,
-            "v1/sharing",
-            reqwest::Method::PUT,
-            Some(&token),
-            Some(serde_json::json!({ "enabled": true })),
-        )
-        .await
-        .map_err(|e| e.into_message())?;
-        if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
-            g.sharing = true;
-        }
-        self.persist();
-        Ok(())
+        if enabled { self.privacy_action(group_id,"enable").await } else { self.restrict(group_id,"disable") }
     }
 
     pub async fn set_member_status(&mut self, group_id: &str, status: Option<String>) -> Result<Option<String>, String> {
         let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
             return Err("未找到小组".to_string());
         };
-        if !g.sharing {
+        if !g.sharing || !g.privacy.identity_verified || g.pending.is_some() {
             return Err("请先开启榜单共享。".to_string());
         }
         let url = g.url.clone();
@@ -1052,67 +957,18 @@ impl FriendsClient {
     }
 
     pub async fn set_challenge_sharing(&mut self, group_id: &str, enabled: bool) -> Result<(), String> {
-        let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) else {
-            return Err("未找到小组".to_string());
-        };
-        if !enabled {
-            self.pairs_by_group.remove(group_id);
-            g.challenge_sharing = Some(false);
-            g.challenge_receipt = None;
-            g.pending = Some(PendingOp::DisableChallenge);
-            g.cache.clear();
-            self.persist();
-            return Ok(());
-        }
-        let url = g.url.clone();
-        let token = win_system::read_token(group_id)?;
-        self.fetch_json::<serde_json::Value>(
-            &url,
-            "v1/challenge-sharing",
-            reqwest::Method::PUT,
-            Some(&token),
-            Some(serde_json::json!({ "enabled": true })),
-        )
-        .await
-        .map_err(|e| e.into_message())?;
-        if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
-            g.challenge_sharing = Some(true);
-        }
-        self.persist();
-        Ok(())
+        if enabled { self.privacy_action(group_id,"enableChallenge").await } else { self.restrict(group_id,"disableChallenge") }
     }
 
     pub async fn set_share_platform(&mut self, group_id: &str, enabled: bool) -> Result<(), String> {
-        let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
-            return Err("未找到小组".to_string());
-        };
-        if !g.sharing {
-            return Err("请先开启榜单共享。".to_string());
-        }
-        let url = g.url.clone();
-        let token = win_system::read_token(group_id)?;
-        let body = serde_json::to_value(PlatformPayload {
-            platform: if enabled { Some("windows") } else { None },
-        })
-        .unwrap();
-        let reply: PlatformReply = self
-            .fetch_json(&url, "v1/membership/platform", reqwest::Method::PUT, Some(&token), Some(body))
-            .await
-            .map_err(|e| match e {
-                ApiErr::NotFound(_) => "当前好友榜服务暂不支持展示设备平台（需将服务端升级至 v1.2）。".to_string(),
-                other => other.into_message(),
-            })?;
-        if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
-            g.share_platform = Some(reply.platform.is_some());
-        }
-        self.persist();
-        Ok(())
+        if enabled { self.privacy_action(group_id,"enablePlatform").await } else { self.restrict(group_id,"disablePlatform") }
     }
 
     pub async fn toggle_kudos(&mut self, group_id: &str, target_member_id: &str, day: &str) -> Result<(), String> {
         let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
             return Err("未找到小组".to_string());
         };
+        if !g.sharing || !g.privacy.identity_verified || g.pending.is_some() {return Err("成员授权待核对。".into());}
         let url = g.url.clone();
         let currently_liked = g
             .cache
@@ -1189,27 +1045,7 @@ impl FriendsClient {
     }
 
     pub async fn transfer_owner(&mut self, group_id: &str, target_member_id: &str) -> Result<(), String> {
-        let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
-            return Err("未找到小组".to_string());
-        };
-        let url = g.url.clone();
-        let token = win_system::read_token(group_id)?;
-        let reply: MembershipWrapper = self
-            .fetch_json(
-                &url,
-                "v1/group/transfer-owner",
-                reqwest::Method::POST,
-                Some(&token),
-                Some(serde_json::json!({ "targetMemberId": target_member_id })),
-            )
-            .await
-            .map_err(|e| e.into_message())?;
-        if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
-            g.membership = reply.membership;
-        }
-        self.managed_members_by_group.remove(group_id);
-        self.persist();
-        Ok(())
+        self.execute_action(group_id,"transfer",Some(target_member_id)).await
     }
 
     pub async fn generate_recovery_code(&self, group_id: &str) -> Result<RecoveryCodeReply, String> {
@@ -1256,6 +1092,9 @@ impl FriendsClient {
         let Some(g) = self.workspace.groups.iter().find(|g| g.membership.id == group_id) else {
             return Err("未找到小组".to_string());
         };
+        if !g.privacy.identity_verified || !g.membership.owner || member_id.len()!=32 || !member_id.bytes().all(|b|b.is_ascii_hexdigit()) {
+            return Err("请先核对群主身份和成员。".into());
+        }
         let token = win_system::read_token(group_id)?;
         self.fetch_json::<serde_json::Value>(
             &g.url,
@@ -1270,17 +1109,8 @@ impl FriendsClient {
         Ok(())
     }
 
-    pub fn request_leave(&mut self, group_id: &str) {
-        if let Some(g) = self.workspace.groups.iter_mut().find(|g| g.membership.id == group_id) {
-            g.sharing = false;
-            self.pairs_by_group.remove(group_id);
-            g.challenge_sharing = Some(false);
-            g.share_platform = Some(false);
-            g.challenge_receipt = None;
-            g.pending = Some(PendingOp::Leave);
-            g.cache.clear();
-        }
-        self.persist();
+    pub fn request_leave(&mut self, group_id: &str) -> Result<(),String> {
+        self.restrict(group_id,"leave")
     }
 
     pub fn select_group(&mut self, group_id: &str) {
@@ -1291,12 +1121,18 @@ impl FriendsClient {
     }
 
     pub fn force_remove_local_group(&mut self, group_id: &str) {
-        self.reset_local_membership(group_id);
-        self.notice = None;
+        if let Some(group)=self.workspace.groups.iter().find(|g|g.membership.id==group_id) {
+            if !group.privacy.identity_verified || !group.privacy.withdrawn || !group.privacy.pending.is_empty(){
+                self.workspace.unconfirmed_removals=self.workspace.unconfirmed_removals.saturating_add(1);
+            }
+            self.reset_local_membership(group_id);
+        }
     }
 
     fn reset_local_membership(&mut self, group_id: &str) {
-        self.pairs_by_group.remove(group_id);
+        if let Some(i)=self.workspace.groups.iter().position(|g|g.membership.id==group_id){self.drop_caches(i);}
+        let _=self.clear_journal(group_id,None);
+        self.event_support.remove(group_id);
         win_system::delete_token(group_id);
         self.workspace.groups.retain(|g| g.membership.id != group_id);
         if self.workspace.active_group_id.as_deref() == Some(group_id) {
@@ -1311,11 +1147,15 @@ impl FriendsClient {
     fn handle_sync_err(&mut self, group_id: &str, err: ApiErr) -> Result<bool, String> {
         match err {
             ApiErr::Expired => {
-                self.reset_local_membership(group_id);
-                self.notice = Some("你已退出小组，或小组已被解散。".to_string());
-                Ok(true)
+                self.isolate(group_id);
+                self.notice = Some("身份待核对，服务端删除未确认。".to_string());
+                Ok(false)
             }
             ApiErr::Network => {
+                if let Some(g)=self.workspace.groups.iter_mut().find(|g|g.membership.id==group_id){
+                    g.privacy.network_failure();
+                    self.persist();
+                }
                 self.offline_by_group.insert(group_id.to_string(), true);
                 self.notice = Some("暂时无法连接好友榜服务。".to_string());
                 Ok(false)
@@ -1347,7 +1187,7 @@ impl ApiErr {
     fn into_message(self) -> String {
         match self {
             ApiErr::Network => "暂时无法连接好友榜服务。".to_string(),
-            ApiErr::Expired => "你已退出小组，或小组已被解散。".to_string(),
+            ApiErr::Expired => "身份待核对，服务端删除未确认。".to_string(),
             ApiErr::Invalid => "好友榜服务返回了无法识别的结果。".to_string(),
             ApiErr::NotFound(msg) | ApiErr::Rejected(msg) => msg,
         }

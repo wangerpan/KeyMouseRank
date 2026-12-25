@@ -928,7 +928,8 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
-        activity.$sessionHidden
+        activity.$sessionHidden.combineLatest(activity.$presentation)
+            .map { $0 || $1 }
             .removeDuplicates()
             .sink { [weak self] hidden in
                 self?.sessionHidden = hidden
@@ -1652,6 +1653,12 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             completionHandler: nil)
     }
 
+    func gameCue(_ cue: String) {
+        guard !isEffectivelyHidden, !clickThrough, effectiveMode != "counts",
+              !lastKnownTucked, webReady, !useFallback else { return }
+        sendSignal("game-" + cue)
+    }
+
     private func sendSignal(_ name: String, value: Double = 0) {
         guard let webView, webReady, !useFallback else { return }
         webView.callAsyncJavaScript(
@@ -1814,7 +1821,8 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         if useFallback {
             triggerFallbackGreeting()
         } else if webReady {
-            sendSignal(hit.rawValue, value: 0)
+            let invite = hit == .pat && UserDefaults.standard.bool(forKey: WorryCrusher.inviteKey)
+            sendSignal(invite ? "pat-invite" : hit.rawValue, value: 0)
         }
     }
 
@@ -2499,6 +2507,9 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         greetItem.target = self
         greetItem.isEnabled = snap.mode != "counts"
         menu.addItem(greetItem)
+        if let controller = NSApp.delegate as? AppController {
+            menu.addItem(controller.crusher.menuItem())
+        }
 
         menu.addItem(.separator())
 

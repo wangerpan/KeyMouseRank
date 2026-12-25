@@ -44,6 +44,9 @@ struct PendingScroll {
 }
 
 pub struct ActivityEngine {
+    pub(crate) privacy: crate::privacy::Privacy,
+    #[cfg(windows)]
+    pub(crate) policy_changed_at: u64,
     data_dir: PathBuf,
     activity_path: PathBuf,
     settings_path: PathBuf,
@@ -126,13 +129,24 @@ impl ActivityEngine {
         }
         Self::backfill_unlocked_shortcuts(&mut data, &archived_days);
 
-        let status = if !settings.collect_activity {
+        // Only a verified protected ledger can re-enable a prior shortcut choice.
+        // A missing ledger with existing files cannot be treated as a fresh install.
+        let fresh = settings_path.try_exists().ok() == Some(false)
+            && activity_path.try_exists().ok() == Some(false);
+        let privacy = crate::privacy::Privacy::load(
+            settings.collect_activity, settings.counts_shortcuts && fresh,
+        );
+        (settings.collect_activity, settings.counts_shortcuts) = privacy.settings();
+        let status = if privacy.blocked() {
             TrackingStatus::Paused
         } else {
             TrackingStatus::Active
         };
 
         let engine = Self {
+            privacy,
+            #[cfg(windows)]
+            policy_changed_at: unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() },
             data_dir: data_dir.to_path_buf(),
             activity_path,
             settings_path,
@@ -225,9 +239,8 @@ impl ActivityEngine {
     }
 
     pub fn set_collect_activity(&mut self, enabled: bool) {
-        self.settings.collect_activity = enabled;
-        self.save_settings();
-        self.refresh_status();
+        let _ = self.privacy.collect(enabled);
+        self.apply_privacy();
         if !enabled {
             self.clear_wheel_remainders();
             self.flush_pending();
@@ -235,9 +248,42 @@ impl ActivityEngine {
         }
     }
 
+    pub(crate) fn apply_privacy(&mut self) {
+        if !(self.is_suspended || self.session_locked || self.session_disconnected) {
+            (self.settings.collect_activity, self.settings.counts_shortcuts) = self.privacy.settings();
+            self.save_settings();
+        }
+        self.reset_input_state();
+        self.refresh_status();
+        self.ui_dirty = true;
+        #[cfg(windows)]
+        { self.policy_changed_at = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }; }
+        #[cfg(not(test))]
+        crate::friends::pause_scores(!self.privacy.can_send());
+    }
+
+    fn session_changed(&mut self) {
+        self.privacy.session(self.is_suspended || self.session_locked || self.session_disconnected);
+        self.apply_privacy();
+    }
+
+    pub(crate) fn shutdown(&mut self, clean: bool) {
+        self.flush_pending();
+        self.save();
+        self.privacy.shutdown(clean && !self.dirty);
+        self.refresh_status();
+    }
+
+    pub(crate) fn privacy_boundary(&mut self) {
+        self.flush_pending();
+        self.clear_wheel_remainders();
+        self.last_point = None;
+        self.last_point_day = None;
+    }
+
     pub fn set_suspended(&mut self, suspended: bool) {
         self.is_suspended = suspended;
-        self.refresh_status();
+        self.session_changed();
         if suspended {
             self.flush_pending();
             self.save();
@@ -246,7 +292,7 @@ impl ActivityEngine {
 
     pub fn set_session_locked(&mut self, locked: bool) {
         self.session_locked = locked;
-        self.refresh_status();
+        self.session_changed();
         if locked {
             self.flush_pending();
             self.save();
@@ -255,7 +301,7 @@ impl ActivityEngine {
 
     pub fn set_session_disconnected(&mut self, disconnected: bool) {
         self.session_disconnected = disconnected;
-        self.refresh_status();
+        self.session_changed();
         if disconnected {
             self.flush_pending();
             self.save();
@@ -263,6 +309,7 @@ impl ActivityEngine {
     }
 
     pub fn set_input_unavailable(&mut self, unavailable: bool) {
+        if unavailable != self.input_unavailable { self.privacy.changed(); }
         self.input_unavailable = unavailable;
         self.refresh_status();
     }
@@ -279,7 +326,7 @@ impl ActivityEngine {
     }
 
     pub fn refresh_status(&mut self) {
-        let next = if !self.settings.collect_activity || self.is_suspended || self.session_locked || self.session_disconnected {
+        let next = if self.privacy.blocked() || !self.settings.collect_activity || self.is_suspended || self.session_locked || self.session_disconnected {
             TrackingStatus::Paused
         } else if self.input_unavailable {
             TrackingStatus::Unavailable
@@ -381,6 +428,7 @@ impl ActivityEngine {
         let key_name = vk_to_key_name(vk, is_e0);
         let shortcut = match_shortcut(vk, ctrl, shift, alt, win_key).map(|s| s.id);
         let counts_shortcuts = self.settings.counts_shortcuts;
+        self.privacy.key(&day, key_name, shortcut);
 
         self.data
             .days
@@ -460,6 +508,7 @@ impl ActivityEngine {
         let covered_ref_points = (movement.points * WINDOWS_TO_REFERENCE_POINT_SCALE).min(ref_points);
         let fallback_meters = (ref_points - covered_ref_points).max(0.0) * self.estimated_meters_per_point;
         let segment_meters = movement.meters + fallback_meters;
+        self.privacy.movement(&day, segment_meters);
 
         let stamp = minute_stamp(now);
         let now_ms = now.timestamp_millis();
@@ -495,6 +544,7 @@ impl ActivityEngine {
         let day = beijing_day_key(now);
         let record = self.data.days.entry(day.clone()).or_default();
         record.mouse_clicks.get_or_insert_with(MouseClicks::default).record(button);
+        self.privacy.click(&day, button);
 
         if button != MouseButton::Middle {
             let challenge_ids: Vec<String> = self
@@ -607,6 +657,7 @@ impl ActivityEngine {
         } else {
             (0, ticks * POINTS_PER_NOTCH)
         };
+        self.privacy.wheel(&day, discrete_notches, continuous_points);
 
         let stamp = minute_stamp(now);
         let now_ms = now.timestamp_millis();
@@ -641,6 +692,9 @@ impl ActivityEngine {
     }
 
     pub fn tick_at(&mut self, now: DateTime<FixedOffset>) {
+        self.privacy.advance_day(&beijing_day_key(now));
+        if self.privacy.expire(now.timestamp()) { self.apply_privacy(); }
+        if self.privacy.poll_write().is_err() { self.apply_privacy(); }
         self.flush_pending();
         if let Some(prev) = self.observed_at {
             if beijing_day_key(now) != beijing_day_key(prev) {
@@ -658,7 +712,7 @@ impl ActivityEngine {
                     }
                 }
             }
-            if self.status == TrackingStatus::Active {
+            if self.status == TrackingStatus::Active && self.privacy.global_time_available() {
                 let elapsed = (now.timestamp_millis() - prev.timestamp_millis()) as f64 / 1000.0;
                 if elapsed > 0.0 && elapsed <= 10.0 {
                     let day = beijing_day_key(now);
@@ -900,10 +954,29 @@ impl ActivityEngine {
     }
 
     pub fn clear_local_history(&mut self) -> Result<(), String> {
+        self.start_clear(false)?;
+        self.complete_clear()
+    }
+
+    pub(crate) fn start_clear(&mut self, extended: bool) -> Result<(), String> {
+        let result = self.privacy.begin_wipe(extended);
+        self.apply_privacy();
+        result
+    }
+
+    pub(crate) fn complete_clear(&mut self) -> Result<(), String> {
+        let extended = self.privacy.wipe_pending().ok_or("缺少清理范围")?;
         let mut next = self.data.clone();
+        if extended {
+            next.group_shared = None;
+            next.group_challenge = None;
+            self.active_shared_member_ids.clear();
+            self.active_challenge_member_ids.clear();
+        }
         next.days.clear();
         next.unlocked_shortcuts = None;
         safety::replace(&self.data_dir, &next, true)?;
+        safety::finish_clear(&self.data_dir)?;
         self.data = next;
         self.pending_move = None;
         self.pending_scroll = None;
@@ -919,7 +992,10 @@ impl ActivityEngine {
         self.reset_input_state();
         self.dirty = true;
         self.save();
-        Ok(())
+        if self.dirty {return Err("清理结果未能核验，请按原范围重试。".into());}
+        let result = self.privacy.finish_wipe();
+        self.apply_privacy();
+        result
     }
 
     pub fn local_personal_days(&self) -> BTreeMap<String, DailyActivity> {
@@ -1050,6 +1126,10 @@ impl ActivityEngine {
         mode: BackupImportMode,
         custom_label: Option<String>,
     ) -> Result<usize, String> {
+        // Retrying a pending clear must never absorb a newly imported history.
+        if self.privacy.wipe_pending().is_some() {
+            return Err("本机清理尚未完成，请按原范围重试后再导入。".into());
+        }
         let backup = Self::validate_backup(raw_json)?;
         if self.unreadable {return Err(safety::ARCHIVE_ERROR.into())}
         self.flush_pending();
@@ -1190,6 +1270,9 @@ impl ActivityEngine {
                 .filter(|s| !s.is_empty())
                 .ok_or("未配置同步目录。")?,
         );
+        if self.privacy.overlaps(&dir) {
+            return Err("个人同步目录不得与隐私保护区重叠。".into());
+        }
         if !dir.is_dir() {
             return Err("同步目录不可用，已保留快照。".into());
         }
@@ -1392,8 +1475,14 @@ impl ActivityEngine {
         }
     }
 
-    pub fn save(&mut self) {
+    pub fn save(&mut self) { self.save_inner(false); }
+    pub(crate) fn save_periodic(&mut self) { self.save_inner(true); }
+    fn save_inner(&mut self, periodic: bool) {
         self.flush_pending();
+        let result = if periodic { self.privacy.schedule_flush() } else { self.privacy.flush() };
+        if result.is_err() {
+            self.apply_privacy();
+        }
         if !self.dirty || self.unreadable {
             return;
         }

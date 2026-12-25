@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src data:; connect-src 'self' ipc: http://ipc.localhost">
+<title>烦恼粉碎机</title>
+<link rel="stylesheet" href="game.css">
+<body>
+<main id="frame">
+<canvas tabindex="0" id="stage" aria-label="还是第一版好。点稿纸盖章，向左撕，向右喂，向下粉碎。问号查看快捷键。"></canvas>
+<header>
+<div class="wordmark"><svg viewBox="0 0 28 28"><path d="M7 13V3h10l4 4v6M3 13h22M6 17v6m4-6v9m4-9v5m4-5v8m4-8v4M16 3v5h5"/></svg>烦恼粉碎机</div>
+<nav><button id="work">工位模式</button><button id="play">畅玩模式</button></nav>
+<div class="tools">
+<button id="layers" class="layer" title="切换背景"><svg viewBox="0 0 24 24"><path d="M2 8l10-5 10 5-10 5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span>完整</span></button>
+<button id="volume" title="开启音效" aria-label="开启音效" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z"/><path class="off" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
+<button id="again" title="重新来过 (R)" aria-label="重新来过"><svg viewBox="0 0 24 24"><path d="M4 10a8.2 8.2 0 1 1 1 7M4 4v6h6"/></svg></button>
+<button id="help" title="怎么玩 (?)" aria-label="怎么玩"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2c-1 1-2 1-2 3M12 17v-.2"/></svg></button>
+</div>
+</header>
+<footer id="guide"><strong id="hint"></strong><section id="rack" aria-label="切换场景"></section></footer>
+<button id="replay"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>再来一份</button>
+<div id="compact">
+<button id="picker" title="切换场景 (右键)" aria-label="切换场景"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
+<button id="miniLayer" class="layer" title="切换背景" aria-label="切换背景">透</button>
+<button id="miniAgain" aria-label="重来" title="重来 (R)">↻</button>
+<i id="grip" title="拖动窗口">•••</i>
+<button id="fold" aria-label="收起" title="收起 (Esc)">−</button>
+<button id="expand" title="进入畅玩模式" aria-label="进入畅玩模式"><svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"/></svg></button>
+<button id="quit" title="关闭" aria-label="关闭">×</button>
+</div>
+<dialog id="manual">
+<button id="close" aria-label="关闭">×</button>
+<small id="index"></small>
+<h2 id="heading"></h2>
+<p id="intro"></p><dl id="moves"></dl>
+<div id="hotkeys"></div>
+<p>按住 Shift 让橡皮鳄暴走。⌘Z 或 Ctrl Z 撤回，数字 1–4 换场景，R 重来，Esc 收起。右键切换场景。</p>
+<label><input id="calm" type="checkbox"> 减弱震动和飞屑</label>
+<label id="passRow"><input id="pass" type="checkbox"> 透明背景的空白处允许点击穿透</label>
+</dialog>
+<section id="choices" hidden aria-label="选择场景"></section>
+<section id="backs" hidden aria-label="选择背景"></section>
+<div id="live" role="status"></div>
+</main>
+<script src="game.js"></script>
+</body></html>

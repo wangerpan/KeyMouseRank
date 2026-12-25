@@ -96,7 +96,6 @@ export const api = {
   }) => call<DashboardSnapshot>("update_settings", payload),
   syncFolderNow: () => call<DashboardSnapshot>("sync_folder_now"),
   checkUpdates: () => call<ReleaseCheckReply>("check_updates"),
-  clearLocalHistory: () => call<DashboardSnapshot>("clear_local_history"),
   exportBackupJson: () => call<string>("export_backup_json"),
   importBackupJson: (rawJson: string, mode: BackupImportMode, customLabel?: string) =>
     call<number>("import_backup_json", { rawJson, mode, customLabel: customLabel ?? null }),
@@ -141,17 +140,12 @@ export const api = {
     call<FriendsStateSnapshot>("friends_toggle_kudos", { groupId, targetMemberId, day }),
   friendsUpdateNickname: (groupId: string, nickname: string) =>
     call<FriendsStateSnapshot>("friends_update_nickname", { groupId, nickname }),
-  friendsTransferOwner: (groupId: string, targetMemberId: string) =>
-    call<FriendsStateSnapshot>("friends_transfer_owner", { groupId, targetMemberId }),
   friendsGenerateRecovery: (groupId: string) =>
     call<RecoveryCodeReply>("friends_generate_recovery", { groupId }),
   friendsRotateInvite: (groupId: string) => call<FriendsStateSnapshot>("friends_rotate_invite", { groupId }),
   friendsLoadMembers: (groupId: string) => call<FriendRow[]>("friends_load_members", { groupId }),
   friendsRemoveMember: (groupId: string, memberId: string) =>
     call<FriendsStateSnapshot>("friends_remove_member", { groupId, memberId }),
-  friendsLeaveGroup: (groupId: string) => call<FriendsStateSnapshot>("friends_leave_group", { groupId }),
-  friendsForceRemoveGroup: (groupId: string) =>
-    call<FriendsStateSnapshot>("friends_force_remove_group", { groupId }),
 };
 
 // Browser preview mode: local dashboard preview + real friends leaderboard client (via Vite proxy for official server)

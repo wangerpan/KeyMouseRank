@@ -150,9 +150,13 @@ function projection({
     details: card.fields.map(([label, value]) => ({ label, value })),
   };
   let outfit,
+    gameInvite = false,
+    gameLink = true,
     suggestions = true;
   try {
     outfit = JSON.parse(localStorage.getItem("buddy.v1") ?? "null")?.gear;
+    gameInvite = localStorage.getItem("worryCrusher.invite") === "on";
+    gameLink = localStorage.getItem("worryCrusher.link") !== "off";
     suggestions = localStorage.getItem("buddy.suggestions.v1") !== "false";
   } catch {
     /* The editor can run without saved preferences. */
@@ -161,6 +165,7 @@ function projection({
     en,
     today,
     theme: normalizeThemeId(settings.theme),
+    gameLink, gameInvite,
     template: insight?.id ?? template ?? "classic",
     dark:
       settings.appearance === "dark" ||
@@ -350,6 +355,16 @@ function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;
     root.adoptedStyleSheets = [sheet];
     const text = (zh: string, en: string) => (data.en ? en : zh);
     const editor = mountKMRStudio(root, {...data,platform:native?"win":undefined}, async (action, png, extra) => {
+      if (data.template === "closet" && action === "playCrusher") {
+        if (!native) { window.open("/worry-crusher/index.html", "worry-crusher"); return; }
+        try { await invoke("open_crusher"); }
+        catch { instance.current?.feedback(text("无法打开小游戏，请重试。", "Could not open the game. Please retry.")); }
+        return;
+      }
+      if (data.template === "closet" && (action === "gameLink" || action === "gameInvite") && (png === "on" || png === "off")) {
+        localStorage.setItem(action === "gameLink" ? "worryCrusher.link" : "worryCrusher.invite", png);
+        return;
+      }
       if (action === "openCloset") return void emitTo("main", "share-closet");
       if (action === "openCard") return actions.current.openCard?.();
       if (action === "viewBuddy" && data.outfit) { markAction(42, data.today); return; }

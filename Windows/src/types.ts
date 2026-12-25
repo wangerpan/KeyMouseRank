@@ -258,6 +258,14 @@ export interface GroupEvent {
   canCancel: boolean;
 }
 export interface GroupSession {
+  privacy?: {
+    identityVerified: boolean;
+    remote?: { owner: boolean; roleVersion: number; memberCount: number; sharing?: boolean; challengeSharing?: boolean } | null;
+    pending: {kind: string; requiresReview?: boolean}[];
+    staleLeave: boolean;
+    blocked: boolean;
+    unsaved: boolean;
+  };
   pairRemovals?: {disable: boolean; ids: string[]};
   events?: {list?:{serverDay:string;items:GroupEvent[]}; legacyVersion?:string; stale:boolean; removals:Record<string,boolean>};
   membership: FriendMembership;

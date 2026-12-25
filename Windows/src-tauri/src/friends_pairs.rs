@@ -375,3 +375,99 @@ impl FriendsClient {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn pending_game_must_not_return_opponent_answers() {
+        let mut wire = json!({"serverDay":"2026-12-30","enabled":true,"eligible":true,"candidates":[],
+            "games":[{"id":"game","opponentId":"player","nickname":"B","initiator":false,
+                    "startDay":"2027-01-01","status":"pending","validDays":0,"picks":[]}]});
+        assert!(serde_json::from_value::<PairList>(wire.clone())
+            .unwrap()
+            .checked()
+            .is_ok());
+        wire["games"][0]["opponentPicks"] = json!(["same", "same", "different"]);
+        assert!(serde_json::from_value::<PairList>(wire)
+            .unwrap()
+            .checked()
+            .is_err());
+    }
+
+    #[test]
+    fn pending_removal_survives_failed_delivery_and_a_legacy_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            let health = r#"{"ready":true,"version":"1.5","capabilities":["pair_guess_v1"]}"#;
+            let reply = r#"{"serverDay":"2026-12-30","enabled":true,"eligible":true,"candidates":[],"games":[]}"#;
+            for (status, body) in [
+                (
+                    "200 OK",
+                    r#"{"ready":true,"version":"1.4","capabilities":[]}"#,
+                ),
+                ("200 OK", health),
+                ("503 Service Unavailable", "{}"),
+                ("200 OK", health),
+                ("200 OK", reply),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut input = BufReader::new(&stream);
+                let mut route = String::new();
+                input.read_line(&mut route).unwrap();
+                paths.push(route);
+                loop {
+                    let mut line = String::new();
+                    if input.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    assert!(
+                        !line.to_ascii_lowercase().starts_with("content-length: ")
+                            || line.trim().ends_with(" 0")
+                    );
+                }
+                write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+            paths
+        });
+        let dir = std::env::temp_dir().join(format!("kmr-pair-{}", uuid::Uuid::new_v4()));
+        tauri::async_runtime::block_on(async {
+            let mut f = FriendsClient::load(&dir);
+            f.workspace.groups.push(
+                serde_json::from_value(json!({
+                    "membership":{"id":"local","title":"test","nickname":"sample","owner":false},
+                    "url":url,"sharing":true,"challengeSharing":true,"pairRemovals":{"ids":["game"]}
+                }))
+                .unwrap(),
+            );
+            f.persist();
+            assert!(matches!(f.flush_pairs(0, "").await, Err(ApiErr::Invalid)));
+            let mut failed = FriendsClient::load(&dir);
+            assert!(matches!(
+                failed.flush_pairs(0, "").await,
+                Err(ApiErr::Network)
+            ));
+            let mut retry = FriendsClient::load(&dir);
+            assert_eq!(retry.workspace.groups[0].pair_removals.ids, vec!["game"]);
+            assert!(retry.flush_pairs(0, "").await.is_ok());
+            assert!(!FriendsClient::load(&dir).workspace.groups[0]
+                .pair_removals
+                .pending());
+        });
+        let paths = server.join().unwrap();
+        for i in [0, 1, 3] {
+            assert!(paths[i].starts_with("GET /health "));
+        }
+        assert!(paths[2].starts_with("DELETE /v1/pair-games/game "));
+        assert_eq!(paths[2], paths[4]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

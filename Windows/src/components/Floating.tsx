@@ -71,6 +71,8 @@ type KMRMotionSignal =
   | "wear"
   | "greet"
   | "celebrate"
+  | "pat-invite"
+  | `game-${string}`
   | "leave";
 
 interface KMRMotionInstance {
@@ -806,6 +808,7 @@ export function FloatingView() {
       setStoredMode(resolveStoredMode(next));
     };
     const onStorage = (event: StorageEvent) => {
+      if (event.key === "worryCrusher.link" && event.newValue === "off") motionRef.current?.signal("game-start");
       if (!event.key || event.key.startsWith("buddy.")) {
         refreshBuddy();
       }
@@ -878,6 +881,14 @@ export function FloatingView() {
         cancelGesture();
         motionRef.current?.signal("reset", 0);
         syncLayout(true);
+      }),
+      listen<string>("crusher-cue", ({payload}) => {
+        if (!alive) return;
+        const state = stateRef.current;
+        if (payload === "start" || (state.canSignalActivity && !state.clickThrough &&
+            localStorage.getItem("worryCrusher.link") !== "off")) {
+          motionRef.current?.signal(`game-${payload}`);
+        }
       }),
       listen("floating-celebrate", () => {
         if (!alive) return;
@@ -1194,7 +1205,8 @@ export function FloatingView() {
             const pending = clickChainRef.current;
             clickChainRef.current = null;
             if (pending && !draggingRef.current && !downRef.current && !stateRef.current.hidden) {
-              motionRef.current?.signal(pending.hit, 0);
+              const invite = pending.hit === "pat" && localStorage.getItem("worryCrusher.invite") === "on";
+              motionRef.current?.signal(invite ? "pat-invite" : pending.hit, 0);
             }
           }, dblMs);
         } else if (nextCount === 2) {

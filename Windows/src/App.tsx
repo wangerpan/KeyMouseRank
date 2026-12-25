@@ -1,3 +1,5 @@
+import { Privacy, type PrivacyAction, type PrivacyOptions } from "./components/Privacy";
+import { usePrivacy, PrivacyCover, PauseOptions } from "./usePrivacy";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Journey } from "./components/Journey";
@@ -111,7 +113,12 @@ export function App() {
   const [dayDetail,setDayDetail] = useState<string|null>(null);
   const [insight,setInsight] = useState<{entry:InsightTab;initialDays:number}|null>(null);
   const [tab, selectTab] = useState<Tab>("today");
+  const [route, setRoute] = useState<PrivacyOptions | null>(null);
+  const [homeVersion, rebuildHome] = useState(0);
+  const [returnFocus, setReturnFocus] = useState<string>();
   function setTab(next:Tab) {
+    setRoute(null);
+    setReturnFocus(undefined);
     setDayDetail(null);
     setInsight(null);
     selectTab(next);
@@ -122,6 +129,32 @@ export function App() {
   const [catalog, setCatalog] = useState<ShortcutDef[]>([]);
   const [pendingInvite, setPendingInvite] = useState<GroupInvitation | null>(null);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const guard = usePrivacy(() => {
+    setStudio(null);
+    setPendingInvite(null);
+    setThemeMenuOpen(false);
+    rebuildHome(value=>value+1);
+    setTab("today");
+  }, () => setRoute({page:"center"}));
+  const openPrivacy = (page: PrivacyOptions["page"]) => {
+    setInsight(null); setDayDetail(null); setStudio(null);
+    setRoute({page});
+    document.querySelector(".content-scroll")?.scrollTo(0,0);
+  };
+  function privacyAction(req: PrivacyAction) {
+    switch (req.action) {
+      case "navigate":
+        setReturnFocus(req.focus);
+        setRoute({page:req.page ?? "center",id:req.id,metric:req.metric,from:req.from,to:req.to});
+        document.querySelector(".content-scroll")?.scrollTo(0,0);
+        break;
+      case "hide": void guard.run("hide"); break;
+      case "pause": guard.pause(); break;
+      case "reset": setTab("today"); break;
+      case "back": setRoute(null); break;
+      case "settings": case "friends": setTab(req.action); break;
+    }
+  }
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const prevSedentaryRef = useRef(false);
   const [floatingEnabled, setFloatingEnabled] = useState(false);
@@ -284,7 +317,7 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    if (!floatingEnabled) {
+    if (!floatingEnabled || guard.state?.protected) {
       progressRef.current = null;
       return;
     }
@@ -319,6 +352,13 @@ export function App() {
 
   const activeTheme = getThemeMeta(themeId);
   const lang = resolveLang(snapshot.settings.language);
+  const en = lang === "en";
+  const dark = appearanceId === "dark" || (appearanceId === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  if (!guard.state) return <div role="status" style={{padding:30}}>
+    {guard.error ? t("隐私状态无法核对","Privacy unavailable",lang) : t("正在核对隐私保护…","Checking privacy…",lang)}
+    {guard.error && <button className="btn" onClick={()=>void guard.run("read")}>{t("重试","Retry",lang)}</button>}
+  </div>;
+  if (guard.state.protected) return <PrivacyCover guard={guard} en={en} total={snapshot.current.presses}/>;
   const statusText =
     snapshot.status === "active"
       ? t("统计中", "Active", lang)
@@ -413,7 +453,7 @@ export function App() {
             {t("桌面伙伴","Companions",lang)}
             {portrait && <img src={portrait} width={26} height={26} alt="" style={{marginLeft:"auto", marginBlock:-5}} />}
           </button>
-          <button className="nav-btn" onClick={()=>setStudio({template:"classic"})}>
+          <button className="nav-btn" onClick={() => setStudio({template:"classic"})}>
             <NavIcon tab="journey" />{t("分享中心", "Share Center",lang)}
           </button>
         </div>
@@ -479,18 +519,20 @@ export function App() {
           </div>
         </div>
 
+        <button className="btn" onClick={()=>openPrivacy("apps")}>{t("应用统计","App statistics",lang)}</button>
+        <button className="btn" onClick={()=>openPrivacy("center")}>{t("隐私中心","Privacy center",lang)}</button>
         <div style={{ fontSize: 11, color: "var(--text-muted)", textAlign: "center", padding: "4px 6px 2px" }}>
           仅统计运行期汇总 · 零原始按键落盘
         </div>
       </aside>
 
       <main className="main-area">
-        <header className="topbar">
-          <h1 className="topbar-title">{tabTitles[tab]}</h1>
+        {!route && <header className="topbar">
+          <h1 className="topbar-title">{route ? t("隐私中心","Privacy center",lang) : tabTitles[tab]}</h1>
           <span style={{ color: "var(--text-muted)", fontSize: 13 }}>{formatDayLabel(snapshot.today)}</span>
 
-          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-            {!insight && entries[tab]?.map(entry=><button className="btn" key={entry} onClick={()=>setInsight({entry,initialDays:30})}>{labels[entry]}</button>)}
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexWrap:"wrap", justifyContent:"end", gap: 8 }}>
+            {!route && !insight && entries[tab]?.map(entry=><button className="btn" key={entry} onClick={()=>setInsight({entry,initialDays:30})}>{labels[entry]}</button>)}
             {tab === "journey" && !dayDetail &&
               <button className="btn" disabled={!!snapshot.storageWarning} onClick={()=>setStudio({template:"growth"})}>{t("成长名片","Growth card",lang)}</button>}
             {tab === "closet" && portrait && <CompanionDisplayControl en={lang==="en"} />}
@@ -498,15 +540,10 @@ export function App() {
               <span className="dot" />
               {statusText}
             </span>
-            <button
-              className="btn"
-              onClick={async () =>
-                setSnapshot(await api.setCollectActivity(snapshot.status !== "active"))
-              }
-            >
-              {snapshot.status === "active" ? t("暂停统计", "Pause", lang) : t("开启统计", "Resume", lang)}
+            <button className="btn" onClick={()=>void guard.run("hide")}>{t("紧急隐藏","Hide now",lang)}</button>
+            <button className="btn" onClick={guard.pause}>
+              {guard.state.paused ? t("恢复统计","Resume",lang) : t("暂停统计","Pause",lang)}
             </button>
-
             <div className="theme-popover-wrap" ref={themeMenuRef}>
               <button className="btn" onClick={() => setThemeMenuOpen((v) => !v)} title="切换主题配色与浅深外观">
                 <span
@@ -568,26 +605,34 @@ export function App() {
               )}
             </div>
 
-            <button className="btn btn-primary" onClick={() => setStudio({template:"classic"})}>
+            <button className="btn btn-primary" onClick={()=>setStudio({template:"classic"})}>
               {t("生成分享卡", "Share Card", lang)}
             </button>
           </div>
-        </header>
+        </header>}
 
         <div className="content-scroll">
+          {guard.error && <p role="alert">{t("保护状态待核对，操作可能未保存。","Review protection. The change may not be saved.",lang)}</p>}
+          <PauseOptions guard={guard} en={en}/>
+          {route ? guard.state.fault==="preview" ?
+            <section className="card"><button className="btn" onClick={()=>setRoute(null)}>{t("返回","Back",lang)}</button>
+            {t("浏览器预览不访问本机输入或隐私数据，请在桌面客户端管理。","Privacy settings are available in the desktop app.",lang)}</section>
+            : <Privacy options={{...route,en,dark}} onAction={privacyAction}/> : <>
           {insight&&<InsightView {...insight} snapshot={snapshot} lang={lang} catalog={catalog} close={()=>setInsight(null)}/>}
           {!insight && <>
           {tab === "closet" && <ShareCard key={snapshot.historyRevision} snapshot={snapshot} template="closet" catalog={catalog} close={()=>setTab("today")}/>}
+          {tab === "today" && guard.state.fault!=="preview" && <Privacy key={homeVersion} options={{page:"home",en,dark,focus:returnFocus}} onAction={privacyAction}/>}
           {tab === "today" && <FirstWeekNotice snapshot={snapshot} lang={lang} start={async()=>setSnapshot(await api.setCollectActivity(true))} onFirstWeek={()=>setInsight({entry:"profile",initialDays:7})}/>}
           {tab === "today" && (
             <TodayView
               snapshot={snapshot}
               catalog={catalog}
               lang={lang}
-              onToggleTracking={async () => setSnapshot(await api.setCollectActivity(true))}
+              onToggleTracking={()=>guard.state?.fault ? openPrivacy("center") : void guard.run("resume")}
               onDismissSedentary={async () => setSnapshot(await api.dismissSedentaryBanner())}
               onOpenReport={() => setTab("annual")}
               onOpenAtlas={() => setTab("atlas")}
+              onDistribution={metric=>privacyAction({action:"navigate",page:"reverse",metric})}
             />
           )}
           {tab === "rhythm" && <RhythmView snapshot={snapshot} lang={lang} />}
@@ -601,6 +646,7 @@ export function App() {
               pendingInvite={pendingInvite}
               lang={lang}
               onClearPendingInvite={() => setPendingInvite(null)}
+              openSharing={()=>openPrivacy("sharing")}
               onFriendsChange={setFriends}
               onOpenShare={() => setStudio({template:"classic"})}
             />
@@ -630,9 +676,10 @@ export function App() {
               snapshot={snapshot}
               friends={friends}
               onSnapshotChange={setSnapshot}
-              onFriendsChange={setFriends}
+              openPrivacy={openPrivacy}
             />
           )}
+          </>}
           </>}
           {studio && <ShareCard {...studio} snapshot={snapshot} catalog={catalog} friends={friends} close={()=>setStudio(null)}/>}
         </div>

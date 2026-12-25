@@ -319,12 +319,6 @@ struct RecoveryCodeReply: Decodable {
 private struct MembershipReply: Decodable {
     var membership: FriendMembership
     var token: String
-    var sharing: Bool?
-    var challengeSharing: Bool?
-}
-
-private struct MembershipWrapper: Decodable {
-    var membership: FriendMembership
 }
 
 private struct HealthReply: Decodable {
@@ -339,24 +333,8 @@ private struct JoinRequest: Encodable {
     var nickname: String
 }
 
-private struct SharingRequest: Encodable { var enabled: Bool }
-private struct ScoreRequest: Encodable { var scores: [SharedScore] }
-private struct ChallengeScoreRequest: Encodable { var scores: [ChallengeScore] }
 private struct NicknameRequest: Encodable { var nickname: String }
 private struct NicknameReply: Decodable { var nickname: String }
-private struct PlatformRequest: Encodable {
-    var platform: String?
-    enum CodingKeys: String, CodingKey { case platform }
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        if let platform {
-            try container.encode(platform, forKey: .platform)
-        } else {
-            try container.encodeNil(forKey: .platform)
-        }
-    }
-}
-private struct PlatformReply: Decodable { var platform: String? }
 private struct StatusRequest: Encodable {
     var status: String?
     enum CodingKeys: String, CodingKey { case status }
@@ -377,7 +355,6 @@ private struct KudosReply: Decodable {
     var liked: Bool
     var count: Int
 }
-private struct TransferOwnerRequest: Encodable { var targetMemberId: String }
 private struct RecoverRequest: Encodable { var recoveryCode: String }
 private struct ErrorReply: Decodable { var message: String }
 private struct InviteReply: Decodable { var invite: String }
@@ -390,7 +367,7 @@ private enum FriendsError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .endpoint: return "请填写好友榜服务地址。远程服务需要使用 HTTPS。"
-        case .expired: return "你已退出小组，或小组已被解散。"
+        case .expired: return "身份待核对，服务端删除未确认。"
         case .invalidResponse: return "好友榜服务返回了无法识别的结果。"
         case .keychain: return "无法访问 macOS 钥匙串，请检查后重试。"
         case .notFound(let message), .rejected(let message), .finalRejection(let message): return message
@@ -443,6 +420,79 @@ struct ReleaseMetadata: Decodable {
 final class FriendsStore: ObservableObject {
     enum Pending: String, Codable { case disable, leave, disableChallenge }
 
+    struct RemotePrivacy: Codable, Equatable {
+        var serviceId, groupId, memberId: String
+        var roleVersion, memberCount: Int
+        var owner: Bool
+        var sharing, challengeSharing, sharePlatform: Bool?
+        var basicVersion, challengeVersion, platformVersion: Int
+
+        func version(_ kind: String) -> Int {
+            if kind.hasSuffix("Challenge") { return challengeVersion }
+            if kind.hasSuffix("Platform") { return platformVersion }
+            return basicVersion
+        }
+
+        func matches(_ other: RemotePrivacy) -> Bool {
+            serviceId == other.serviceId && groupId == other.groupId && memberId == other.memberId
+        }
+
+        func operation(_ kind: String, target: String? = nil) -> PrivacyOperation {
+            PrivacyOperation(serviceId: serviceId, groupId: groupId, memberId: memberId,
+                requestId: UUID().uuidString, kind: kind, version: version(kind),
+                roleVersion: roleVersion, memberCount: memberCount, targetMemberId: target,
+                platform: kind == "enablePlatform" ? "macos" : nil)
+        }
+    }
+
+    struct PrivacyOperation: Codable, Equatable {
+        var serviceId, groupId, memberId, requestId, kind: String
+        var version, roleVersion, memberCount: Int
+        var targetMemberId, platform: String?
+    }
+
+    struct Removal: Codable {
+        var kind: String
+        var operation: PrivacyOperation?
+        var issue: String?
+        var requiresReview = false
+    }
+
+    struct PrivacyState: Codable {
+        var identityVerified = false
+        var remote: RemotePrivacy?
+        var blocked = false
+        var staleLeave = false
+        var pending: [Removal] = []
+        var recovered = false
+        var withdrawn = false
+        var unsaved = false
+        var unresolvedDissolve: PrivacyOperation?
+    }
+
+    private struct PrivacyReceipt: Decodable {
+        var operation: PrivacyOperation
+        var covered: [String]
+        var remote: RemotePrivacy?
+    }
+
+    private struct ScoreProof: Encodable {
+        var serviceId, groupId, memberId, scope: String
+        var version: Int
+        init(_ remote: RemotePrivacy, challenge: Bool) {
+            serviceId = remote.serviceId
+            memberId = remote.memberId
+            groupId = remote.groupId
+            scope = challenge ? "challenge" : "basic"
+            version = challenge ? remote.challengeVersion : remote.basicVersion
+        }
+    }
+
+    private struct Upload<Score: Encodable>: Encodable {
+        var scores: [Score]
+        var proof: ScoreProof
+    }
+
     struct GroupSession: Codable, Identifiable {
         var membership: FriendMembership
         var url: URL
@@ -460,12 +510,26 @@ final class FriendsStore: ObservableObject {
         var eventsStale: Bool?
         var cache: [String: FriendBoard] = [:]
 
+        var privacyRecord: PrivacyState?
+        var privacy: PrivacyState {
+            get { privacyRecord ?? PrivacyState() }
+            set { privacyRecord = newValue }
+        }
+        var canShare: Bool {
+            sharing && !privacy.blocked && privacy.identityVerified && privacy.remote?.sharing == true
+                && !privacy.unsaved && privacy.unresolvedDissolve == nil && pending != .leave && pending != .disable
+        }
+        var canChallenge: Bool {
+            canShare && challengeSharing == true && privacy.remote?.challengeSharing == true
+                && !privacy.pending.contains(where: { $0.kind == "disableChallenge" })
+        }
         var id: String { membership.id }
     }
 
     private struct WorkspaceState: Codable {
         var groups: [GroupSession]
         var activeGroupID: String?
+        var unconfirmedRemovals: Int?
     }
 
     private struct LegacyState: Codable {
@@ -503,6 +567,13 @@ final class FriendsStore: ObservableObject {
     private let session: URLSession
     private let keychainService = "com.opc.keymouserank.friends"
     private let stateKey = "friendsState"
+    private let stateURL = URL.applicationSupportDirectory.appending(path: "KeyMouseRank/friends-state-v17.json")
+    private var invalidWorkspace = false
+    private(set) var failedPrivacyWrite = false
+    var privacyAvailable: Bool { !invalidWorkspace }
+    var canFinishPrivately: Bool {
+        !invalidWorkspace && !failedPrivacyWrite && !workspace.groups.contains { $0.privacy.unsaved }
+    }
     private let serviceModeKey = "friendsServiceMode"
 
     var groups: [GroupSession] { workspace.groups }
@@ -567,7 +638,11 @@ final class FriendsStore: ObservableObject {
         config.timeoutIntervalForRequest = 8
         config.timeoutIntervalForResource = 12
         session = URLSession(configuration: config, delegate: FriendsSessionDelegate(), delegateQueue: nil)
-        if let data = UserDefaults.standard.data(forKey: stateKey) {
+        // Unit hosts must not access the user's group state, credentials or network.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        let hasWorkspace = FileManager.default.fileExists(atPath: stateURL.path)
+        let data = hasWorkspace ? (try? Data(contentsOf: stateURL)) : UserDefaults.standard.data(forKey: stateKey)
+        if let data {
             if let decoded = try? JSONDecoder().decode(WorkspaceState.self, from: data) {
                 workspace = decoded
             } else if let legacy = try? JSONDecoder().decode(LegacyState.self, from: data) {
@@ -582,8 +657,20 @@ final class FriendsStore: ObservableObject {
                 )
                 workspace = WorkspaceState(groups: [session], activeGroupID: session.id)
                 activity.migrateLegacyGroupData(to: session.id)
-                persist()
+            } else { invalidWorkspace = true }
+        } else if hasWorkspace { invalidWorkspace = true }
+        if invalidWorkspace { notice = "好友状态无法读取，已停发。请保留原文件并核对。" }
+        for i in workspace.groups.indices where workspace.groups[i].privacyRecord == nil {
+            if let pending = workspace.groups[i].pending {
+                workspace.groups[i].privacy.pending = [Removal(kind: pending.rawValue, issue: "旧版意图需要重新核对。", requiresReview: true)]
+                workspace.groups[i].privacy.staleLeave = pending == .leave
+                if pending == .disableChallenge { workspace.groups[i].pending = nil }
             }
+        }
+        if data != nil && !hasWorkspace && persist() { UserDefaults.standard.removeObject(forKey: stateKey) }
+        // Do not release a previously queued score solely because the local vault opens again.
+        if activity.privacy.failed || activity.privacy.state.recovery {
+            try? blockScores()
         }
         syncActivityFlags()
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -601,8 +688,11 @@ final class FriendsStore: ObservableObject {
     }
 
     func forceRemoveLocalGroup(groupID: String) {
+        guard let g = session(for: groupID) else { return }
+        if !g.privacy.withdrawn || !g.privacy.pending.isEmpty || !g.privacy.identityVerified {
+            workspace.unconfirmedRemovals = unconfirmedRemovals + 1
+        }
         resetLocalMembership(for: groupID)
-        notice = nil
     }
 
     func serviceOriginLabel(for url: URL) -> String {
@@ -738,25 +828,21 @@ final class FriendsStore: ObservableObject {
                 throw FriendsError.rejected(L10n.t("尚未确认是否加入。请先检查小组列表，或向群主核对昵称后再试。", "Membership not confirmed. Check your groups or ask the owner before retrying."))
             }
             let result = try JSONDecoder().decode(MembershipReply.self, from: data)
-            do {
-                try self.storeToken(result.token, for: result.membership.id)
-            } catch {
-                _ = try? await self.fetch(base, "v1/membership", method: "DELETE", token: result.token)
-                throw error
-            }
+            guard self.index(of: result.membership.id) == nil else { throw FriendsError.invalidResponse }
+            try self.storeToken(result.token, for: result.membership.id)
             let newSession = GroupSession(membership: result.membership, url: base, sharing: true)
             self.workspace.groups.append(newSession)
             self.workspace.activeGroupID = newSession.id
             self.incomingInvitation = nil
             self.syncActivityFlags()
-            self.persist()
+            guard self.persist() else { self.isolate(newSession.id); throw FriendsError.rejected("成员身份未能保存，停发并等待核对。") }
             // Membership is durable at this point. Never submit a second join for a failed first read.
             succeeded = true
             do {
                 try await self.synchronize(groupID: newSession.id, day: RankDay.key())
                 self.notice = L10n.t("已加入小组。", "Joined group.")
             } catch FriendsError.expired {
-                self.resetLocalMembership(for: newSession.id)
+                self.isolate(newSession.id)
                 throw FriendsError.expired
             } catch {
                 self.offlineByGroup[newSession.id] = true
@@ -773,25 +859,23 @@ final class FriendsStore: ObservableObject {
             let data = try await self.fetch(base, "v1/membership/recover", method: "POST",
                                             body: try JSONEncoder().encode(RecoverRequest(recoveryCode: recoveryCode)))
             let result = try JSONDecoder().decode(MembershipReply.self, from: data)
-            try self.storeToken(result.token, for: result.membership.id)
-            let sharing = result.sharing ?? true
-            if let index = self.index(of: result.membership.id) {
-                self.workspace.groups[index].membership = result.membership
-                self.workspace.groups[index].url = base
-                self.workspace.groups[index].sharing = sharing
-                if let challengeSharing = result.challengeSharing {
-                    self.workspace.groups[index].challengeSharing = sharing && challengeSharing
-                }
-                self.workspace.groups[index].pending = nil
+            let id = result.membership.id
+            if let old = self.session(for: id), !sameEndpoint(old.url, base) { throw FriendsError.invalidResponse }
+            if let i = self.index(of: id) {
+                self.isolate(id)
+                self.workspace.groups[i].membership = result.membership
             } else {
-                self.workspace.groups.append(GroupSession(membership: result.membership, url: base,
-                                                          sharing: sharing, challengeSharing: result.challengeSharing))
+                self.workspace.groups.append(GroupSession(membership: result.membership, url: base, sharing: false))
             }
-            self.workspace.activeGroupID = result.membership.id
+            if let i = self.index(of: id) { self.workspace.groups[i].privacy.recovered = true }
+            self.workspace.activeGroupID = id
             self.incomingInvitation = nil
             self.syncActivityFlags()
-            self.persist()
-            try await self.synchronize(groupID: result.membership.id, day: RankDay.key())
+            guard self.persist() else { throw FriendsError.rejected("本机未保存，授权保持停发。") }
+            try self.storeToken(result.token, for: id)
+            self.activity.clearSharedScores(for: id)
+            self.notice = "仅恢复了成员身份，本机停发。其他设备的待办未知，请核对授权及撤回结果。"
+            _ = try? await self.verify(id, result.token)
             succeeded = true
         }
         return succeeded
@@ -825,7 +909,7 @@ final class FriendsStore: ObservableObject {
             notice = nil
             lastForegroundRefreshAt = .now
         } catch FriendsError.expired {
-            resetLocalMembership(for: groupID)
+            isolate(groupID)
             offlineByGroup[groupID] = false
             notice = FriendsError.expired.localizedDescription
         } catch is URLError {
@@ -859,7 +943,7 @@ final class FriendsStore: ObservableObject {
                 offlineByGroup[id] = false
                 lastForegroundRefreshAt = .now
             } catch FriendsError.expired {
-                resetLocalMembership(for: id)
+                isolate(id)
                 if id == activeGroupID || workspace.groups.isEmpty {
                     notice = FriendsError.expired.localizedDescription
                 }
@@ -874,66 +958,15 @@ final class FriendsStore: ObservableObject {
     }
 
     func changeSharing(_ enabled: Bool, for groupID: String? = nil) async {
-        guard let targetID = groupID ?? activeGroupID,
-              let idx = index(of: targetID) else { return }
-        let current = workspace.groups[idx]
-        guard current.sharing != enabled, current.pending == nil, !busy else { return }
-        if !enabled {
-            requestRemoval(.disable, for: targetID)
-            await perform(trackGroupID: targetID) { try await self.synchronize(groupID: targetID, day: RankDay.key()) }
-        } else {
-            await perform(trackGroupID: targetID) {
-                let token = try self.token(for: targetID)
-                _ = try await self.fetch(current.url, "v1/sharing", method: "PUT", token: token,
-                                         body: try JSONEncoder().encode(SharingRequest(enabled: true)))
-                self.activity.clearSharedScores(for: targetID)
-                if let latestIdx = self.index(of: targetID) {
-                    self.workspace.groups[latestIdx].sharing = true
-                }
-                self.syncActivityFlags()
-                self.persist()
-                try await self.synchronize(groupID: targetID, day: RankDay.key())
-            }
-        }
+        if let id = groupID ?? activeGroupID { await privacyAction(enabled ? "enable" : "disable", for: id) }
     }
 
     func leave(groupID: String? = nil) async {
-        guard let targetID = groupID ?? activeGroupID,
-              index(of: targetID) != nil, !busy else { return }
-        requestRemoval(.leave, for: targetID)
-        await perform(trackGroupID: targetID) { try await self.synchronize(groupID: targetID, day: RankDay.key()) }
+        if let id = groupID ?? activeGroupID { await privacyAction("leave", for: id) }
     }
 
     func changeChallengeSharing(_ enabled: Bool, for groupID: String? = nil) async {
-        guard let targetID = groupID ?? activeGroupID,
-              let idx = index(of: targetID) else { return }
-        let session = workspace.groups[idx]
-        let isChallengeActive = session.sharing && session.challengeSharing == true
-        guard session.sharing, session.pending == nil, !enabled || challengesByGroup[targetID] != nil,
-              isChallengeActive != enabled, !busy else { return }
-        if !enabled {
-            stopChallengeSharing(for: targetID)
-            if let latestIdx = index(of: targetID) {
-                workspace.groups[latestIdx].pending = .disableChallenge
-                workspace.groups[latestIdx].cache = [:]
-            }
-            syncActivityFlags()
-            persist()
-            await perform(trackGroupID: targetID) { try await self.synchronize(groupID: targetID, day: RankDay.key()) }
-        } else {
-            await perform(trackGroupID: targetID) {
-                let token = try self.token(for: targetID)
-                _ = try await self.fetch(session.url, "v1/challenge-sharing", method: "PUT", token: token,
-                                         body: try JSONEncoder().encode(SharingRequest(enabled: true)))
-                self.activity.clearChallengeScores(for: targetID)
-                if let latestIdx = self.index(of: targetID) {
-                    self.workspace.groups[latestIdx].challengeSharing = true
-                }
-                self.syncActivityFlags()
-                self.persist()
-                try await self.synchronize(groupID: targetID, day: RankDay.key())
-            }
-        }
+        if let id = groupID ?? activeGroupID { await privacyAction(enabled ? "enableChallenge" : "disableChallenge", for: id) }
     }
 
     func updateNickname(_ nickname: String, for groupID: String? = nil) async -> Bool {
@@ -1029,27 +1062,7 @@ final class FriendsStore: ObservableObject {
     }
 
     func setSharePlatform(_ enabled: Bool, for groupID: String? = nil) async {
-        guard let targetID = groupID ?? activeGroupID,
-              let session = session(for: targetID),
-              session.sharing, session.pending == nil else { return }
-        await perform(trackGroupID: targetID) {
-            let token = try self.token(for: targetID)
-            let data: Data
-            do {
-                data = try await self.fetch(
-                    session.url, "v1/membership/platform", method: "PUT", token: token,
-                    body: try JSONEncoder().encode(PlatformRequest(platform: enabled ? "macos" : nil))
-                )
-            } catch FriendsError.notFound {
-                throw FriendsError.notFound("当前好友榜服务暂不支持展示设备平台（需将服务端升级至 v1.2）。")
-            }
-            let reply = try JSONDecoder().decode(PlatformReply.self, from: data)
-            if let idx = self.index(of: targetID) {
-                self.workspace.groups[idx].sharePlatform = reply.platform != nil
-                self.persist()
-            }
-            try await self.synchronize(groupID: targetID, day: RankDay.key())
-        }
+        if let id = groupID ?? activeGroupID { await privacyAction(enabled ? "enablePlatform" : "disablePlatform", for: id) }
     }
 
     func toggleKudos(targetMemberID: String, day: String) async {
@@ -1099,23 +1112,11 @@ final class FriendsStore: ObservableObject {
     }
 
     func transferOwner(to memberID: String, for groupID: String? = nil) async -> Bool {
-        guard let targetID = groupID ?? activeGroupID,
-              let session = session(for: targetID), session.membership.owner else { return false }
-        var succeeded = false
-        await perform(trackGroupID: targetID) {
-            let token = try self.token(for: targetID)
-            let data = try await self.fetch(session.url, "v1/group/transfer-owner", method: "POST", token: token,
-                                            body: try JSONEncoder().encode(TransferOwnerRequest(targetMemberId: memberID)))
-            let reply = try JSONDecoder().decode(MembershipWrapper.self, from: data)
-            if let idx = self.index(of: targetID) {
-                self.workspace.groups[idx].membership = reply.membership
-                self.managedMembersByGroup.removeValue(forKey: targetID)
-                self.persist()
-            }
-            try await self.synchronize(groupID: targetID, day: RankDay.key())
-            succeeded = true
-        }
-        return succeeded
+        guard let id = groupID ?? activeGroupID else { return false }
+        do {
+            try await handlePrivacy(["op": "transfer", "groupId": id, "targetMemberId": memberID])
+            return true
+        } catch { notice = error.localizedDescription; return false }
     }
 
     func generateRecoveryCode(for groupID: String? = nil) async -> RecoveryCodeReply? {
@@ -1156,9 +1157,11 @@ final class FriendsStore: ObservableObject {
     }
 
     func remove(_ memberID: String, for groupID: String? = nil) async {
-        guard let targetID = groupID ?? activeGroupID else { return }
+        guard let targetID = groupID ?? activeGroupID,
+              memberID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return }
         await perform(trackGroupID: targetID) {
-            guard let session = self.session(for: targetID), session.membership.owner else { return }
+            guard let session = self.session(for: targetID), session.membership.owner,
+                  session.privacy.identityVerified, session.privacy.remote?.owner == true else { return }
             let token = try self.token(for: targetID)
             _ = try await self.fetch(session.url, "v1/members/\(memberID)", method: "DELETE", token: token)
             try await self.fetchMembers(for: targetID)
@@ -1170,27 +1173,406 @@ final class FriendsStore: ObservableObject {
         workspace.groups.firstIndex { $0.id == groupID }
     }
 
+    var unconfirmedRemovals: Int { workspace.unconfirmedRemovals ?? 0 }
+
     private func syncActivityFlags() {
-        activity.activeSharedMemberIDs = Set(workspace.groups.filter(\.sharing).map(\.id))
-        activity.activeChallengeMemberIDs = Set(
-            workspace.groups.filter { $0.sharing && $0.challengeSharing == true }.map(\.id)
-        )
+        activity.activeSharedMemberIDs = Set(workspace.groups.filter(\.canShare).map(\.id))
+        activity.activeChallengeMemberIDs = Set(workspace.groups.filter(\.canChallenge).map(\.id))
     }
 
-    private func requestRemoval(_ pending: Pending, for groupID: String) {
-        stopChallengeSharing(for: groupID)
-        if let idx = index(of: groupID) {
-            workspace.groups[idx].pending = pending
-            workspace.groups[idx].sharing = false
-            workspace.groups[idx].sharePlatform = false
-            workspace.groups[idx].cache = [:]
+    private func dropCaches(_ id: String) {
+        clearPair(id)
+        challengesByGroup[id] = nil
+        monthlyBoardsByGroup[id] = nil
+        weeklyBoardsByGroup[id] = nil
+        managedMembersByGroup[id] = nil
+        myStatusByGroup[id] = nil
+        if let i = index(of: id) {
+            workspace.groups[i].cache = [:]
+            workspace.groups[i].challengeReceipt = nil
+            workspace.groups[i].events = nil
         }
-        myStatusByGroup.removeValue(forKey: groupID)
-        monthlyBoardsByGroup.removeValue(forKey: groupID)
-        weeklyBoardsByGroup.removeValue(forKey: groupID)
+    }
+
+    func blockScores() throws {
+        for id in workspace.groups.map(\.id) {
+            if let i = index(of: id) { workspace.groups[i].privacy.blocked = workspace.groups[i].sharing }
+            dropCaches(id)
+        }
+        syncActivityFlags()
+        guard persist() else { throw FriendsError.rejected("好友停发状态未保存，清除已中止。") }
+    }
+
+    private func isolate(_ id: String) {
+        guard let i = index(of: id) else { return }
+        workspace.groups[i].privacy.identityVerified = false
+        workspace.groups[i].sharing = false
+        workspace.groups[i].privacy.blocked = false
+        workspace.groups[i].sharePlatform = false
+        workspace.groups[i].challengeSharing = false
+        for j in workspace.groups[i].privacy.pending.indices {
+            workspace.groups[i].privacy.pending[j].requiresReview = true
+            workspace.groups[i].privacy.pending[j].issue = "身份待核对，服务端删除未确认。"
+        }
+        dropCaches(id)
         syncActivityFlags()
         persist()
-        activity.clearSharedScores(for: groupID)
+    }
+
+    private func restrict(_ kind: String, _ id: String) throws {
+        guard let i = index(of: id) else { throw FriendsError.expired }
+        let g = workspace.groups[i]
+        if kind == "leave" && (!g.privacy.identityVerified || g.privacy.remote?.owner != false || g.privacy.staleLeave) {
+            throw FriendsError.rejected("须核实为普通成员才能退出。群主请先转让。")
+        }
+        let operation = g.privacy.identityVerified ? g.privacy.remote?.operation(kind) : nil
+        if kind != "disablePlatform" { stopChallengeSharing(for: id) }
+        if kind != "disableChallenge" { workspace.groups[i].sharePlatform = false }
+        if kind == "disable" || kind == "leave" {
+            workspace.groups[i].sharing = false
+            workspace.groups[i].privacy.blocked = false
+            workspace.groups[i].pending = kind == "leave" ? .leave : .disable
+            dropCaches(id)
+            syncActivityFlags()
+            activity.clearSharedScores(for: id)
+        }
+        var pending = g.privacy.pending
+        if let existing = pending.firstIndex(where: { $0.kind == kind }) {
+            // A failed write never becomes a remote request through background refresh.
+            guard pending[existing].requiresReview || g.privacy.unsaved else { return }
+            pending.remove(at: existing)
+        }
+        pending.append(Removal(kind: kind, operation: operation, requiresReview: operation == nil))
+        workspace.groups[i].privacy.pending = pending
+        workspace.groups[i].privacy.unsaved = false
+        guard persist() else {
+            workspace.groups[i].privacy.unsaved = true
+            // A later unrelated write must never turn this in-memory stop into an executable intent.
+            workspace.groups[i].privacy.pending = g.privacy.pending
+            workspace.groups[i].pending = g.pending
+            syncActivityFlags()
+            throw FriendsError.rejected("本机未保存，未提交，当前已停发。请重新确认。")
+        }
+    }
+
+    @discardableResult
+    private func verify(_ id: String, _ token: String) async throws -> RemotePrivacy {
+        guard let g = session(for: id) else { throw FriendsError.expired }
+        let data: Data
+        do {
+            data = try await fetch(g.url, "v1/privacy/check", method: "POST", token: token, body: Data("{}".utf8))
+        } catch FriendsError.notFound {
+            isolate(id)
+            throw FriendsError.rejected("服务不支持安全核对，已停发并保留待办。请升级好友榜服务。")
+        }
+        guard let i = index(of: id), workspace.groups[i].url == g.url, try self.token(for: id) == token else {
+            throw FriendsError.invalidResponse
+        }
+        guard let remote = try? JSONDecoder().decode(RemotePrivacy.self, from: data),
+              remote.memberId == id, !remote.groupId.isEmpty, !remote.serviceId.isEmpty,
+              remote.memberCount > 0, remote.roleVersion > 0,
+              workspace.groups[i].privacy.remote?.matches(remote) != false else {
+            isolate(id)
+            throw FriendsError.invalidResponse
+        }
+        var current = workspace.groups[i]
+        if let old = current.privacy.remote {
+            guard remote.roleVersion >= old.roleVersion, remote.basicVersion >= old.basicVersion,
+                  remote.challengeVersion >= old.challengeVersion, remote.platformVersion >= old.platformVersion else {
+                throw FriendsError.rejected("核对结果已过期，请刷新。")
+            }
+            if old.basicVersion != remote.basicVersion { current.sharing = false }
+            if old.challengeVersion != remote.challengeVersion { current.challengeSharing = false }
+            if old.platformVersion != remote.platformVersion { current.sharePlatform = false }
+        }
+        if remote.sharing != true { current.sharing = false }
+        if !current.sharing { current.privacy.blocked = false }
+        if !current.sharing || remote.challengeSharing != true { current.challengeSharing = false }
+        if !current.sharing || remote.sharePlatform != true { current.sharePlatform = false }
+        if remote.sharing != false { current.privacy.withdrawn = false }
+        if let leave = current.privacy.pending.first(where: { $0.kind == "leave" }) {
+            current.privacy.staleLeave = current.privacy.staleLeave || remote.owner
+                || leave.operation?.roleVersion != remote.roleVersion || leave.operation?.memberCount != remote.memberCount
+        }
+        current.membership.owner = remote.owner
+        if !remote.owner {
+            current.membership.invite = nil
+            managedMembersByGroup[id] = nil
+        }
+        current.privacy.identityVerified = true
+        current.privacy.remote = remote
+        current.privacy.unresolvedDissolve = nil
+        workspace.groups[i] = current
+        syncActivityFlags()
+        guard persist() else { throw FriendsError.rejected("授权核对结果未保存。") }
+        return remote
+    }
+
+    private func submit(_ op: PrivacyOperation, _ token: String, lookup: Bool = false) async throws -> PrivacyReceipt {
+        guard let g = session(for: op.memberId) else { throw FriendsError.expired }
+        let data = try await fetch(g.url, lookup ? "v1/privacy/receipt" : "v1/privacy",
+            method: lookup ? "POST" : "PUT", token: token, body: try JSONEncoder().encode(op))
+        let receipt = try JSONDecoder().decode(PrivacyReceipt.self, from: data)
+        guard receipt.operation == op, receipt.covered.contains(op.kind),
+              session(for: op.memberId)?.url == g.url, try self.token(for: op.memberId) == token else {
+            throw FriendsError.invalidResponse
+        }
+        if op.kind == "leave" || op.kind == "dissolve" {
+            guard Set(receipt.covered) == [op.kind, "disable", "disableChallenge", "disablePlatform"]
+            else { throw FriendsError.invalidResponse }
+        } else {
+            guard op.kind == "disable" || receipt.covered == [op.kind],
+                  let r = receipt.remote, r.memberId == op.memberId, r.groupId == op.groupId, r.serviceId == op.serviceId,
+                  op.kind == "transfer" ? (!r.owner && r.roleVersion > op.roleVersion)
+                    : (r.version(op.kind) > op.version && r.version(op.kind) - op.version == 1)
+            else { throw FriendsError.invalidResponse }
+            switch op.kind {
+            case "disable":
+                guard r.sharing == false, r.challengeSharing == false, r.sharePlatform == false,
+                      Set(receipt.covered) == ["disable", "disableChallenge", "disablePlatform"]
+                else { throw FriendsError.invalidResponse }
+            case "disableChallenge": guard r.challengeSharing == false else { throw FriendsError.invalidResponse }
+            case "disablePlatform": guard r.sharePlatform == false else { throw FriendsError.invalidResponse }
+            case "enableChallenge": guard r.challengeSharing == true && r.sharing == true else { throw FriendsError.invalidResponse }
+            case "enablePlatform": guard r.sharePlatform == true && r.sharing == true else { throw FriendsError.invalidResponse }
+            case "enable", "resume": guard r.sharing == true else { throw FriendsError.invalidResponse }
+            default: break
+            }
+        }
+        return receipt
+    }
+
+    private func drainRemovals(_ id: String, _ token: String, only: String? = nil, manual: Bool = false) async throws {
+        guard let g = session(for: id), g.privacy.identityVerified, !g.privacy.unsaved else { return }
+        for kind in ["leave", "disable", "disableChallenge", "disablePlatform"] where only == nil || kind == only {
+            guard let i = index(of: id), let remote = workspace.groups[i].privacy.remote,
+                  let j = workspace.groups[i].privacy.pending.firstIndex(where: { $0.kind == kind }) else { continue }
+            var task = workspace.groups[i].privacy.pending[j]
+            if kind == "leave" && (remote.owner || workspace.groups[i].privacy.staleLeave) {
+                workspace.groups[i].privacy.pending[j].issue = "原退出已失效，请先放弃旧请求。本机仍停发。"
+                persist()
+                continue
+            }
+            if task.requiresReview && !manual { continue }
+            guard let op = task.operation, op.memberId == id, op.groupId == remote.groupId, op.serviceId == remote.serviceId else {
+                workspace.groups[i].privacy.pending[j].issue = "原请求待核对，请重新确认范围。"
+                persist()
+                continue
+            }
+            task.requiresReview = false
+            workspace.groups[i].privacy.pending[j] = task
+            guard persist() else { throw FriendsError.rejected("待办未保存，未提交。") }
+            do {
+                let receipt = try await submit(op, token)
+                guard let latest = index(of: id),
+                      workspace.groups[latest].privacy.pending.contains(where: { $0.operation == op }) else { continue }
+                if kind == "leave" { resetLocalMembership(for: id); return }
+                guard let result = receipt.remote, let checked = workspace.groups[latest].privacy.remote,
+                      checked.version(kind) <= result.version(kind), checked.roleVersion <= result.roleVersion else { throw FriendsError.invalidResponse }
+                var current = workspace.groups[latest]
+                current.privacy.pending.removeAll {
+                    $0.operation == op || (kind == "disable" && receipt.covered.contains($0.kind) &&
+                        ($0.operation?.version ?? Int.max) < result.version($0.kind))
+                }
+                if kind == "disable" { current.privacy.withdrawn = true }
+                if kind != "disablePlatform" {
+                    current.pairDisable = nil
+                    current.pairRemovals = nil
+                }
+                current.pending = current.privacy.pending.contains(where: { $0.kind == "leave" }) ? .leave
+                    : current.privacy.pending.contains(where: { $0.kind == "disable" }) ? .disable : nil
+                current.privacy.remote = result
+                current.membership.owner = result.owner
+                if !result.owner { current.membership.invite = nil }
+                workspace.groups[latest] = current
+                syncActivityFlags()
+                guard persist() else { throw FriendsError.rejected("回执未保存，请再次核对。") }
+            } catch FriendsError.expired { throw FriendsError.expired }
+            catch {
+                if let i = index(of: id), let j = workspace.groups[i].privacy.pending.firstIndex(where: { $0.operation == op }) {
+                    workspace.groups[i].privacy.pending[j].issue = error is URLError ? "暂时离线，删除未确认。" : error.localizedDescription
+                    if case FriendsError.rejected = error { workspace.groups[i].privacy.pending[j].requiresReview = true }
+                    persist()
+                }
+            }
+        }
+    }
+
+    private func checkOrResolve(_ id: String, _ token: String) async throws -> Bool {
+        do {
+            try await verify(id, token)
+            return true
+        } catch FriendsError.expired {
+            let p = session(for: id)?.privacy
+            if let op = p?.unresolvedDissolve ?? p?.pending.first(where: { $0.kind == "leave" })?.operation,
+               (try? await submit(op, token, lookup: true)) != nil {
+                resetLocalMembership(for: id)
+                return false
+            }
+            isolate(id)
+            throw FriendsError.expired
+        }
+    }
+
+    func handlePrivacy(_ request: [String: Any]) async throws {
+        guard let id = request["groupId"] as? String, let kind = request["op"] as? String,
+              let g = session(for: id) else { throw FriendsError.invalidResponse }
+        if request["action"] as? String == "group" {
+            if !["verify", "members", "retry", "retryChallenge", "retryPlatform", "retryDisable", "retryLeave"].contains(kind),
+               request["confirmed"] as? Bool != true { throw FriendsError.rejected("请先确认操作。") }
+            if ["leave", "transfer", "dissolve"].contains(kind) {
+                guard g.privacy.identityVerified, let role = g.privacy.remote,
+                      request["roleVersion"] as? Int == role.roleVersion,
+                      request["memberCount"] as? Int == role.memberCount else {
+                    throw FriendsError.rejected("人数或角色已变化，请重新确认。")
+                }
+            }
+        }
+        switch kind {
+        case "remove":
+            guard request["acknowledge"] as? Bool == true || (g.privacy.withdrawn && g.privacy.pending.isEmpty && g.privacy.identityVerified) else { throw FriendsError.rejected("请确认断开连接后的风险。") }
+            forceRemoveLocalGroup(groupID: id)
+            return
+        case "discardLeave":
+            guard g.privacy.staleLeave, let i = index(of: id) else { throw FriendsError.invalidResponse }
+            workspace.groups[i].privacy.pending.removeAll { $0.kind == "leave" }
+            workspace.groups[i].privacy.staleLeave = false
+            workspace.groups[i].pending = g.privacy.pending.contains(where: { $0.kind == "disable" }) ? .disable : nil
+            guard persist() else { throw FriendsError.rejected("未能保存，请重新核对。") }
+            return
+        case "disable", "leave", "disableChallenge", "disablePlatform":
+            try restrict(kind, id)
+            if busy || silentRefreshing { queuedRefresh = RankDay.key(); return }
+        case "members":
+            await loadMembers(for: id)
+            return
+        default: break
+        }
+        guard !busy, !silentRefreshing else { throw FriendsError.rejected("正在同步，请稍后核对。") }
+        busy = true
+        defer { busy = false }
+        do {
+            let token = try token(for: id)
+            guard try await checkOrResolve(id, token), let fresh = session(for: id), let remote = fresh.privacy.remote else { return }
+            offlineByGroup[id] = false
+            switch kind {
+            case "verify": return
+            case "retry", "retryChallenge", "retryPlatform", "retryDisable", "retryLeave",
+                 "disable", "leave", "disableChallenge", "disablePlatform":
+                let only = ["retryChallenge": "disableChallenge", "retryPlatform": "disablePlatform",
+                            "retryDisable": "disable", "retryLeave": "leave"][kind]
+                try await drainRemovals(id, token, only: only, manual: kind.hasPrefix("retry"))
+            case "enable", "enableChallenge", "enablePlatform", "resume", "dissolve", "transfer":
+                guard let previous = g.privacy.remote, g.privacy.identityVerified, remote.matches(previous),
+                      previous.version(kind) == remote.version(kind), !fresh.privacy.unsaved else {
+                    throw FriendsError.rejected("授权状态已变化，请核对后重新确认。")
+                }
+                let target = request["targetMemberId"] as? String
+                let role = kind == "transfer" || kind == "dissolve"
+                if role {
+                    guard previous.owner, remote.owner, remote.roleVersion == previous.roleVersion,
+                          remote.memberCount == previous.memberCount, kind != "transfer" || target != nil else {
+                        throw FriendsError.rejected("人数或角色已变化，请重新确认。")
+                    }
+                } else {
+                    guard fresh.privacy.pending.isEmpty, !fresh.privacy.blocked || kind == "resume",
+                          activity.canSendScores, kind == "enable" || (fresh.sharing && remote.sharing == true),
+                          kind != "enableChallenge" || remote.challengeSharing != nil,
+                          kind != "enablePlatform" || remote.sharePlatform != nil,
+                          kind != "resume" || fresh.privacy.blocked else {
+                        throw FriendsError.rejected("请先处理待办、核对授权及成绩接续。")
+                    }
+                }
+                let op = remote.operation(kind, target: kind == "transfer" ? target : nil)
+                if kind == "dissolve", let i = index(of: id) {
+                    workspace.groups[i].privacy.unresolvedDissolve = op
+                    syncActivityFlags()
+                    guard persist() else { throw FriendsError.rejected("未能保存核对信息，没有提交解散。") }
+                }
+                let receipt = try await submit(op, token)
+                if kind == "dissolve" { resetLocalMembership(for: id); return }
+                guard let i = index(of: id), let result = receipt.remote else { throw FriendsError.invalidResponse }
+                workspace.groups[i].privacy.remote = result
+                if kind == "transfer" {
+                    workspace.groups[i].membership.owner = false
+                    workspace.groups[i].membership.invite = nil
+                    managedMembersByGroup[id] = nil
+                } else {
+                    guard workspace.groups[i].privacy.pending.isEmpty, activity.canSendScores,
+                          !workspace.groups[i].privacy.blocked || kind == "resume" else {
+                        throw FriendsError.rejected("本机已停发，先前请求可能已到达服务。")
+                    }
+                    if kind == "enable" {
+                        activity.clearSharedScores(for: id)
+                        workspace.groups[i].sharing = true
+                        workspace.groups[i].privacy.withdrawn = false
+                    }
+                    if kind == "enableChallenge" {
+                        activity.clearChallengeScores(for: id)
+                        workspace.groups[i].challengeSharing = true
+                    }
+                    if kind == "enablePlatform" { workspace.groups[i].sharePlatform = true }
+                    if kind == "resume" { workspace.groups[i].privacy.blocked = false }
+                }
+                guard persist() else { isolate(id); throw FriendsError.rejected("授权未保存，本机仍停发。") }
+                syncActivityFlags()
+            default: throw FriendsError.invalidResponse
+            }
+        } catch FriendsError.expired { isolate(id); throw FriendsError.expired }
+        catch is URLError {
+            offlineByGroup[id] = true
+            if let i = index(of: id) {
+                for j in workspace.groups[i].privacy.pending.indices {
+                    workspace.groups[i].privacy.pending[j].issue = "网络不可用，服务端删除未确认。"
+                }
+                persist()
+            }
+            throw FriendsError.rejected("未收到服务确认，请联网核对。")
+        }
+    }
+
+    func privacyAction(_ action: String, for groupID: String) async {
+        do { try await handlePrivacy(["op": action, "groupId": groupID]) }
+        catch { notice = error.localizedDescription }
+    }
+
+    func privacySnapshot(detailed: Bool) -> [[String:Any]] {
+        func rows<T: Encodable>(_ data: [T]) -> [[String:Any]] {
+            (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(data)) as? [[String:Any]]) ?? []
+        }
+        return workspace.groups.map { g in
+            let p = g.privacy
+            var summary: [String:Any] = [
+                "pending": p.pending.map { ["kind": $0.kind, "issue": detailed ? ($0.issue ?? "") : "", "requiresReview": $0.requiresReview] as [String:Any] },
+                "identityVerified": p.identityVerified, "remote": NSNull(), "blocked": p.blocked,
+                "staleLeave": p.staleLeave, "unsaved": p.unsaved, "recovered": p.recovered, "withdrawn": p.withdrawn
+            ]
+            if p.identityVerified, let r = p.remote {
+                var values: [String:Any] = ["sharing": r.sharing as Any, "challengeSharing": r.challengeSharing as Any,
+                    "sharePlatform": r.sharePlatform as Any]
+                if detailed {
+                    values["owner"] = r.owner
+                    values["memberCount"] = r.memberCount
+                    values["roleVersion"] = r.roleVersion
+                }
+                summary["remote"] = values
+            }
+            let canSend = g.canShare && activity.canSendScores
+            var item: [String:Any] = [
+                "sharing": g.sharing, "challengeSharing": g.challengeSharing == true,
+                "sharePlatform": g.sharePlatform == true, "privacy": summary, "offline": offlineByGroup[g.id] == true,
+                "canSend": canSend, "canSendChallenge": canSend && g.canChallenge
+            ]
+            if detailed {
+                item["id"] = g.id
+                item["title"] = g.membership.title
+                item["members"] = (managedMembersByGroup[g.id] ?? []).filter { $0.id != g.id }.map { ["id": $0.id, "nickname": $0.nickname] }
+                item["scores"] = canSend ? rows(activity.scores(for: g.id)) : []
+                item["challengeScores"] = canSend && g.canChallenge ? rows(activity.challengeScores(for: g.id)) : []
+                item["pairCount"] = pairs[g.id]?.games.count ?? 0
+            }
+            return item
+        }
     }
 
     private func stopChallengeSharing(for groupID: String) {
@@ -1235,7 +1617,7 @@ final class FriendsStore: ObservableObject {
             guard generation == pairGeneration[id] else { return }
             guard supported else { pairSupported.remove(id); clearPair(id); return }
             pairSupported.insert(id)
-            guard group.sharing, group.challengeSharing == true else { clearPair(id); return }
+            guard group.canChallenge else { clearPair(id); return }
             let data = try await fetch(group.url, pairPath, token: token)
             guard generation == pairGeneration[id], session(for: id)?.url == group.url else { return }
             let state = try PairState.decode(data)
@@ -1300,7 +1682,7 @@ final class FriendsStore: ObservableObject {
             }
             return
         }
-        guard pairSupported.contains(id), !pairStale.contains(id), !group.pairWaiting,
+        guard group.canChallenge, pairSupported.contains(id), !pairStale.contains(id), !group.pairWaiting,
               !offline, let state = pairs[id], state.eligible else { return }
         let path: String, method: String
         switch action {
@@ -1392,7 +1774,7 @@ final class FriendsStore: ObservableObject {
             guard CustomEvent.valid(id), let item = state.events?.items.first(where: { $0.id == id }),
                 item.open
             else { return }
-            if action == "join" && (!challengeSharing || !item.canJoin) { return }
+            if action == "join" && (!state.canChallenge || !item.canJoin) { return }
             if action == "cancel" && !item.canCancel { return }
         }
         if removing, let i = index(of: groupID) {
@@ -1407,7 +1789,7 @@ final class FriendsStore: ObservableObject {
             do {
                 if action == "create", state.membership.owner, let create {
                     _ = try await self.fetch(state.url, self.eventPath, method: "POST", token: token, body: create)
-                } else if action == "join" {
+                } else if action == "join", self.session(for: groupID)?.canChallenge == true {
                     _ = try await self.fetch(
                         state.url, self.eventPath + "/" + id + "/participation", method: "PUT",
                         token: token, body: Data(#"{"enabled":true,"consentVersion":1}"#.utf8))
@@ -1427,50 +1809,29 @@ final class FriendsStore: ObservableObject {
         guard let idx = index(of: groupID) else { return }
         var state = workspace.groups[idx]
         let token = try token(for: groupID)
-        if state.pending == .leave {
-            _ = try await fetch(state.url, "v1/membership", method: "DELETE", token: token)
-            resetLocalMembership(for: groupID)
-            return
-        }
-        if state.pending == .disable {
-            _ = try await fetch(state.url, "v1/sharing", method: "PUT", token: token,
-                                body: try JSONEncoder().encode(SharingRequest(enabled: false)))
-            if let latest = index(of: groupID) {
-                workspace.groups[latest].pending = nil
-                workspace.groups[latest].pairDisable = nil
-                workspace.groups[latest].pairRemovals = nil
-                state = workspace.groups[latest]
-            }
-            persist()
-        }
-        if state.pending == .disableChallenge {
-            _ = try await fetch(state.url, "v1/challenge-sharing", method: "PUT", token: token,
-                                body: try JSONEncoder().encode(SharingRequest(enabled: false)))
-            if let latest = index(of: groupID) {
-                workspace.groups[latest].pending = nil
-                workspace.groups[latest].pairDisable = nil
-                workspace.groups[latest].pairRemovals = nil
-                state = workspace.groups[latest]
-            }
-            persist()
-        }
+        guard try await checkOrResolve(groupID, token) else { return }
+        try await drainRemovals(groupID, token)
+        guard let current = self.session(for: groupID), current.pending == nil else { return }
         do { try await flushPairRemovals(groupID, token) }
         catch FriendsError.expired { throw FriendsError.expired }
         catch { pairStale.insert(groupID) }
         try await flushEventRemovals(groupID, token)
-        guard let fresh = index(of: groupID), workspace.groups[fresh].pending == nil else { return }
+        guard let fresh = index(of: groupID), workspace.groups[fresh].pending == nil,
+              !workspace.groups[fresh].privacy.blocked else { return }
         state = workspace.groups[fresh]
-        if state.sharing {
+        if state.canShare, activity.canSendScores, let remote = state.privacy.remote {
             let scores = activity.scores(for: groupID)
             if !scores.isEmpty {
                 _ = try await fetch(state.url, "v1/scores", method: "PUT", token: token,
-                                    body: try JSONEncoder().encode(ScoreRequest(scores: scores)))
+                                    body: try JSONEncoder().encode(Upload(scores: scores, proof: ScoreProof(remote, challenge: false))))
                 MedalActions.mark(31, day: RankDay.key())
             }
         }
         do {
             let overview = try await fetch(state.url, "v1/challenges", token: token)
             let decoded = try JSONDecoder().decode(GroupChallenge.self, from: overview)
+            guard let now = session(for: groupID), !now.privacy.blocked, now.pending == nil,
+                  decoded.membership?.id == nil || decoded.membership?.id == groupID else { return }
             challengesByGroup[groupID] = decoded
             if let latestMembership = decoded.membership, let latest = index(of: groupID) {
                 workspace.groups[latest].membership = latestMembership
@@ -1485,8 +1846,7 @@ final class FriendsStore: ObservableObject {
             workspace.groups[latest].eventRemovals?.isEmpty != false
         else { return }
         state = workspace.groups[latest]
-        let isChallengeActive = state.sharing && state.challengeSharing == true
-        if isChallengeActive, let currentChallenge {
+        if state.canChallenge, activity.canSendScores, let remote = state.privacy.remote, let currentChallenge {
             if !currentChallenge.participating {
                 stopChallengeSharing(for: groupID)
                 persist()
@@ -1494,8 +1854,11 @@ final class FriendsStore: ObservableObject {
                 let scores = activity.challengeScores(for: groupID)
                 if !scores.isEmpty {
                     let result = try await fetch(state.url, "v1/challenge-scores", method: "PUT", token: token,
-                                                 body: try JSONEncoder().encode(ChallengeScoreRequest(scores: scores)))
+                                                 body: try JSONEncoder().encode(Upload(scores: scores, proof: ScoreProof(remote, challenge: true))))
                     let updated = try JSONDecoder().decode(GroupChallenge.self, from: result)
+                    guard let latest = session(for: groupID), latest.canChallenge,
+                          latest.privacy.remote?.challengeVersion == remote.challengeVersion,
+                          updated.membership?.id == nil || updated.membership?.id == groupID else { return }
                     challengesByGroup[groupID] = updated
                     if let latestMembership = updated.membership, let latest = index(of: groupID) {
                         workspace.groups[latest].membership = latestMembership
@@ -1518,7 +1881,7 @@ final class FriendsStore: ObservableObject {
         if !pairUpdates.contains(groupID) { await loadPairs(groupID, token) }
         let data = try await fetch(state.url, "v1/board", token: token, day: day)
         let members = try JSONDecoder().decode([FriendRow].self, from: data)
-        if let latest = index(of: groupID) {
+        if let latest = index(of: groupID), !workspace.groups[latest].privacy.blocked, workspace.groups[latest].pending == nil {
             workspace.groups[latest].cache[day] = FriendBoard(members: members, refreshed: .now)
             if let selfRow = members.first(where: { $0.id == groupID }) {
                 if let s = selfRow.status {
@@ -1549,7 +1912,7 @@ final class FriendsStore: ObservableObject {
             if let trackGroupID { offlineByGroup[trackGroupID] = false }
         } catch FriendsError.expired {
             if let trackGroupID {
-                resetLocalMembership(for: trackGroupID)
+                isolate(trackGroupID)
                 offlineByGroup[trackGroupID] = false
             }
             notice = FriendsError.expired.localizedDescription
@@ -1596,12 +1959,28 @@ final class FriendsStore: ObservableObject {
         return data
     }
 
-    private func persist() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(workspace), forKey: stateKey)
+    @discardableResult
+    private func persist() -> Bool {
+        guard !invalidWorkspace else { return false }
+        do {
+            var durable = workspace
+            for i in durable.groups.indices where durable.groups[i].privacy.unsaved {
+                durable.groups[i].privacy.unsaved = false
+            }
+            let data = try JSONEncoder().encode(durable)
+            try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: stateURL, options: .atomic)
+            guard try Data(contentsOf: stateURL) == data else { throw CocoaError(.fileWriteUnknown) }
+            return true
+        } catch {
+            failedPrivacyWrite = true
+            notice = "好友状态未保存，撤回或授权结果请重新核对。"
+            return false
+        }
     }
 
     private func resetLocalMembership(for groupID: String) {
-        clearPair(groupID)
+        dropCaches(groupID)
         pairGeneration[groupID] = nil
         pairSupported.remove(groupID)
         SecItemDelete(keychainQuery(groupID) as CFDictionary)
@@ -1636,7 +2015,7 @@ final class FriendsStore: ObservableObject {
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data, let token = String(data: data, encoding: .utf8)
-        else { throw FriendsError.keychain }
+        else { isolate(id); throw FriendsError.keychain }
         return token
     }
 }

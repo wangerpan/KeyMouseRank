@@ -89,7 +89,7 @@ mod win_impl {
         let mutex_name = to_wide("Local\\KeyMouseRank_SingleInstance_v1");
         let handle = unsafe { CreateMutexW(ptr::null(), 0, mutex_name.as_ptr()) };
         if handle.is_null() {
-            return Some(SingleInstanceGuard(ptr::null_mut()));
+            return None;
         }
         let err = unsafe { GetLastError() };
         if err == ERROR_ALREADY_EXISTS {

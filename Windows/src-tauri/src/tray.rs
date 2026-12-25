@@ -42,13 +42,16 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, zh: &str, en: &str| {
         MenuItem::with_id(app, id, if is_en { en } else { zh }, true, None::<&str>)
     };
+    let privacy = item("privacy", "隐私中心", "Privacy center")?;
+    let conceal = item("conceal", "紧急隐藏", "Hide details now")?;
+    let game = crate::worry_crusher::menu(app, is_en, "tray-crusher")?;
     let show = item("float-show", "显示悬浮窗", "Show floating window")?;
     let hide = item("float-hide", "关闭悬浮窗", "Hide floating window")?;
     let pass = item("float-pass", "取消穿透", "Restore clicks")?;
     let reset = item("float-reset", "重置悬浮窗位置", "Reset floating position")?;
     Menu::with_items(
         app,
-        &[&show_item, &toggle_item, &show, &hide, &pass, &reset, &quit_item],
+        &[&show_item, &toggle_item, &privacy, &conceal, &game, &show, &hide, &pass, &reset, &quit_item],
     )
 }
 
@@ -71,7 +74,13 @@ pub fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
         .tooltip(if is_en { "KeyMouseRank" } else { "键鼠趣味榜" })
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
+            "tray-crusher" => crate::worry_crusher::from_menu(app),
+            "conceal" => crate::privacy_api::hide_now(app),
+            "show" | "privacy" => {
+                if event.id.as_ref()=="privacy" {
+                    use tauri::Emitter;
+                    let _ = app.emit_to("main", "open-privacy", ());
+                }
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.show();
                     let _ = win.set_focus();
@@ -80,8 +89,10 @@ pub fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
             "toggle" => {
                 let state = app.state::<AppState>();
                 if let Ok(mut eng) = state.engine.lock() {
-                    let next = !eng.settings.collect_activity;
+                    let next = !eng.settings.collect_activity || eng.privacy.timed();
                     eng.set_collect_activity(next);
+                    use tauri::Emitter;
+                    let _ = app.emit_to("main", "privacy-changed", ());
                 };
             }
             id if id.starts_with("float-") => {
