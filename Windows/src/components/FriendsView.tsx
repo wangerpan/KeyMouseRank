@@ -1,3 +1,4 @@
+import { useSensitive } from "../usePrivacy";
 import { TaskDialog, confirmAction } from "./TaskDialog";
 import { WeeklyTheme } from "./WeeklyTheme";
 import { PairGames } from "./PairGames";
@@ -170,6 +171,7 @@ export function FriendsView({
   onClearPendingInvite,
   onFriendsChange,
   onOpenShare,
+  openSharing,
 }: {
   snapshot: DashboardSnapshot;
   friends: FriendsStateSnapshot;
@@ -178,6 +180,7 @@ export function FriendsView({
   onClearPendingInvite: () => void;
   onFriendsChange: (next: FriendsStateSnapshot) => void;
   onOpenShare?: () => void;
+  openSharing: () => void;
 }) {
   const initialCustom =
     snapshot.settings.customEndpoint.trim() && !isOfficialUrl(snapshot.settings.customEndpoint)
@@ -226,6 +229,7 @@ export function FriendsView({
   const groups = friends.workspace.groups;
   const activeId = friends.activeGroupId ?? groups[0]?.membership.id ?? null;
   const activeSession = groups.find((g) => g.membership.id === activeId) ?? null;
+  const inputReady = useSensitive(!activeSession || addingGroup || modal === "nickname" || modal === "recovery" || modal === "invite");
   const activeChallenge = activeId ? friends.challengesByGroup[activeId] : undefined;
   const isOffline = activeId ? friends.offlineByGroup[activeId] === true : false;
 
@@ -494,6 +498,7 @@ export function FriendsView({
     </div>
   );
 
+  if (!inputReady) return <p role="status">{t("正在保护敏感输入…","Protecting sensitive input…",lang)}</p>;
   if (!activeSession || addingGroup) {
     if (confirm) {
       const isCreate = joinMode === "create";
@@ -712,8 +717,16 @@ export function FriendsView({
   }
 
   const membership = activeSession.membership;
+  const policy = activeSession.privacy;
+  const verified = policy?.identityVerified && policy.remote;
+  const wholePending = policy?.pending.some(item=>item.kind==="disable"||item.kind==="leave");
+  const canManage = !!verified && verified.owner && !policy?.staleLeave && !wholePending;
+  const canShare = !!verified && verified.sharing === true && activeSession.sharing &&
+    !wholePending && !policy?.staleLeave && !policy?.blocked && !policy?.unsaved;
+  const challengeAllowed = canShare && !!verified && verified.challengeSharing === true &&
+    !policy?.pending.some(item=>item.kind==="disableChallenge");
   const challengeParticipating =
-    activeSession.sharing &&
+    challengeAllowed &&
     activeSession.challengeSharing === true &&
     (!activeChallenge || (activeChallenge.weekStart <= snapshot.today && snapshot.today <= activeChallenge.weekEnd));
   const { primary: qKey, alt: qAltKey } = challengeParticipating
@@ -786,7 +799,7 @@ export function FriendsView({
             <strong style={{ fontSize: 18 }}>{membership.title}</strong>
           )}
           <span className="pill">{serviceOriginLabel(activeSession.url)}</span>
-          {activeSession.sharing && !activeSession.pending && <small role="status">{t("已加入","Joined",lang)} · {joinStatus}</small>}
+          {canShare && <small role="status">{t("已加入","Joined",lang)} · {joinStatus}</small>}
           {(macCount > 0 || winCount > 0) && (
             <span className="pill" style={{ background: "var(--primary-soft)", color: "var(--primary)" }}>
               {macCount > 0 ? `Mac ${macCount}` : ""}
@@ -812,7 +825,7 @@ export function FriendsView({
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <button
             className="btn"
-            disabled={busy || activeSession.pending === "leave"}
+            disabled={busy || !verified || wholePending || policy?.staleLeave}
             onClick={() => {
               setEditingNickname(membership.nickname);
               setModal("nickname");
@@ -822,7 +835,7 @@ export function FriendsView({
           </button>
           <button
             className="btn"
-            disabled={busy || activeSession.pending === "leave"}
+            disabled={busy || !verified || wholePending || policy?.staleLeave}
             onClick={() => {
               setRecoveryReply(null);
               setCopyFeedback("");
@@ -831,7 +844,7 @@ export function FriendsView({
           >
             恢复口令
           </button>
-          {membership.owner && (
+          {canManage && (
             <button
               className="btn"
               disabled={activeSession.pending === "leave"}
@@ -1106,7 +1119,7 @@ export function FriendsView({
       {activeChallenge && !activeSession.pending && <WeeklyTheme challenge={activeChallenge} en={lang==="en"} />}
       {!activeSession.pending && <PairGames
         key={`pair-games:${membership.id}`} groupId={membership.id} en={lang==="en"} busy={busy} offline={isOffline}
-        sharing={activeSession.sharing && activeSession.challengeSharing===true}
+        sharing={challengeAllowed && activeSession.challengeSharing===true}
         waiting={!!(activeSession.pairRemovals?.disable || activeSession.pairRemovals?.ids.length)}
         session={friends.pairsByGroup?.[membership.id]}
         refresh={()=>void performSilentRefresh(day)}
@@ -1122,14 +1135,16 @@ export function FriendsView({
           runAction(async () => onFriendsChange(await api.friendsEvent(membership.id, action, id, body)))
         }
       />
-      {(activeSession.pending != null || isOffline || !activeSession.sharing || friends.notice || errMsg) && (
+      {(activeSession.pending != null || !!policy?.pending.length || isOffline || !canShare || friends.notice || errMsg) && (
         <div
           className="card"
           style={{ padding: 10, fontSize: 12.5, color: "#c2410c", background: "rgba(234,88,12,0.08)", textAlign: "center" }}
         >
           {errMsg ||
-            (activeSession.pending != null
-              ? "待同步移除 · 恢复连接后会自动重试"
+            (!verified || policy?.staleLeave || policy?.blocked || policy?.unsaved
+              ? t("共享状态待核对，请前往隐私中心。","Review sharing in Privacy.",lang)
+              : policy?.pending.length
+              ? t("有项目待撤回，其他已授权项目独立处理。","Pending withdrawals. Other permissions are independent.",lang)
               : isOffline
                 ? isLoopbackUrl(activeSession.url)
                   ? "当前小组连接本机联调地址（未启动）· 可点击上方「+」加入官方托管小组，或在「设置 → 好友榜」移除本机旧组"
@@ -1140,7 +1155,7 @@ export function FriendsView({
         </div>
       )}
 
-      {activeSession.sharing && activeSession.pending == null && (
+      {canShare && (
         <div className="card row-bar" style={{ padding: "8px 12px", flexWrap: "wrap", gap: 8 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
@@ -1312,7 +1327,7 @@ export function FriendsView({
                             padding: "3px 8px",
                             color: liked ? "var(--highlight)" : "var(--text-muted)",
                           }}
-                          disabled={!activeSession.sharing || isOffline || busy || activeSession.pending != null}
+                          disabled={!canShare || isOffline || busy}
                           title={liked ? `取消点赞 · 本周获赞 ${weekCount} 次` : `给 TA 点赞 · 本周获赞 ${weekCount} 次`}
                           onClick={() =>
                             runAction(async () =>
@@ -1669,7 +1684,7 @@ export function FriendsView({
         </section>
       )}
 
-      {modal === "management" && (
+      {modal === "management" && canManage && (
         <section className="card friends-detail">
             <div className="row-bar">
               <strong>小组管理</strong>
@@ -1696,17 +1711,8 @@ export function FriendsView({
                     <div key={m.id} className="row-bar" style={{ padding: 8, background: "var(--surface-muted)", borderRadius: 8 }}>
                       <span>{m.nickname}</span>
                       <div style={{ display: "flex", gap: 6 }}>
-                        <button
-                          className="btn"
-                          onClick={() =>
-                            runAction(async () => {
-                              if (!await confirmAction(`确定将群主身份转让给「${m.nickname}」？转让后你将失去管理权限。`, "转让群主", "取消")) return;
-                              onFriendsChange(await api.friendsTransferOwner(membership.id, m.id));
-                              setModal(null);
-                            })
-                          }
-                        >
-                          设为群主
+                        <button className="btn" onClick={openSharing}>
+                          {t("前往隐私中心转让","Transfer in Privacy",lang)}
                         </button>
                         <button
                           className="btn btn-danger"

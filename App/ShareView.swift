@@ -230,7 +230,7 @@ struct ShareView: View {
         VStack(spacing: 0) {
           if template != "closet" || controls.page == "detail" { toolbar }
           LocalStudio(
-            controls: controls, data: snapshot, valid: { revision == version && activity.today == RankDay.key() },
+            controls: controls, isCloset: template == "closet", data: snapshot, valid: { revision == version && activity.today == RankDay.key() },
             close: finish,
             failure: { failed = true },
             savedOutfit: {
@@ -330,6 +330,7 @@ struct ShareView: View {
     }
     var src: [String: Any] = [
       "today": today, "en": L10n.isEnglish, "dark": scheme == .dark,
+      "gameLink": WorryCrusher.linked, "gameInvite": UserDefaults.standard.bool(forKey: WorryCrusher.inviteKey),
       "theme": String(describing: theme), "template": template, "platform": "mac", "nativeControls": true,
       "current": day(today, activity.current), "days": days.filter { $0.key <= today }.map(day),
       "reliable": reliable, "level": state.level, "dates": state.dates, "earned": state.earned,
@@ -411,6 +412,7 @@ struct ShareView: View {
 
 private struct LocalStudio: NSViewRepresentable {
   let controls: StudioControls
+  let isCloset: Bool
   let data: Data
   let valid: () -> Bool
   let close: () -> Void
@@ -437,7 +439,8 @@ private struct LocalStudio: NSViewRepresentable {
       DispatchQueue.main.async { failure() }
       return web
     }
-    let source = art + "\n;\n" + studio
+    let cover = file("crusherArt", "js") ?? ""
+    let source = [art, cover, studio].joined(separator: "\n;\n")
     config.userContentController.addUserScript(
       WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     web.loadHTMLString(
@@ -488,6 +491,16 @@ private struct LocalStudio: NSViewRepresentable {
       guard message.frameInfo.isMainFrame, let fields = message.body as? [String: Any],
         let action = fields["action"] as? String
       else { return }
+      if owner.isCloset && action == "playCrusher" {
+        (NSApp.delegate as? AppController)?.openGame()
+        return
+      }
+      if owner.isCloset && ["gameLink", "gameInvite"].contains(action), let value = fields["png"] as? String,
+         ["on", "off"].contains(value) {
+        UserDefaults.standard.set(value == "on", forKey: action == "gameLink" ? WorryCrusher.linkKey : WorryCrusher.inviteKey)
+        if action == "gameLink" && value == "off" { (NSApp.delegate as? AppController)?.floating.gameCue("start") }
+        return
+      }
       if action == "close" || !owner.valid() {
         owner.close()
         return

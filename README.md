@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.5.2-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.2)
+[![Version](https://img.shields.io/badge/Release-v1.7.0-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.0)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,28 +17,18 @@
 
 **键鼠趣味榜（KeyMouseRank）** 是一款注重隐私的桌面应用，在 **macOS 13+**（AppKit + SwiftUI + WidgetKit）与 **Windows**（Tauri + Rust + React）上以只读方式实时汇总每天的敲击次数、鼠标移动距离、点击、滚轮与常用键帽分布，并可选择与好友组队参加每日排行榜和每周趣味挑战。
 
-**[下载 v1.5.2](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.2)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank_1.5.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/SHA256SUMS.txt)
+**[下载 v1.7.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.0)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank-1.7.0-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank-1.7.0-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank_1.7.0_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/SHA256SUMS.txt)
 
-v1.5.2（2026-12-18）面向 macOS 13+ 与 Windows x64 升级了光标里程与滚动统计，跨屏移动时按每个屏幕分段计算距离且不重复计算重叠区域，并在各页面保持统一换算。普通鼠标滚轮格数与连续滚动量分开展示，显示的滚动米数为估算值，不同于页面实际滚动像素。
+**v1.7.0** 从今日概览查看隐私与安全状态。在隐私中心开启应用统计，按需排除应用。 [更新日志](CHANGELOG.md#v170)
 
-本地新增可选聚合项，旧数据保留不重算且历史缺失分项不补写，沿用好友榜协议 1.5 且无服务端改动、无新增上传字段、不记录坐标轨迹。[查看更新日志](CHANGELOG.md)
+应用统计默认关闭。应用标识、排除规则、授权和按日汇总仅在本机加密保存，逐键统计需逐款同意，快捷键和时长另行授权。历史保留至手动清理。
 
-## 体验版进展
-
-以下版本仅供 macOS 和 Windows 本地体验，尚未发布。上方下载链接仍指向正式版 v1.5.2。
-
-| 版本 | 主要变化 |
-| --- | --- |
-| [v1.7.2](CHANGELOG.md#v172) | 键帽风云榜、应用变化分析和本机周报。分享周报时默认只勾选按键总数。 |
-| [v1.7.1](CHANGELOG.md#v171) | 对比最多 4 款应用，使用键鼠秒表记录任务并生成结算单，按小组暂停好友榜共享。 |
-| [v1.7.0](CHANGELOG.md#v170) | 今日概览新增隐私与安全栏，可在隐私中心开启应用统计。默认关闭，逐键统计须逐款授权，应用汇总仅在本机加密保存。 |
+自建用户请注意，仓库随附的 1.5 版好友榜服务不支持新版隐私回执。缺少匹配回执时，不能确认服务端已删除数据。
 
 ## 核心特性
 
-以下功能及隐私说明适用于正式版 v1.5.2。
-
 - **本机即算、严守隐私红线**
-  - 仅在内存中对跨应用输入事件做实时计数累计，**绝不落盘或上传原始按键序列、逐次时间戳、前台应用信息或鼠标坐标轨迹**。
+  - 不保存或上传原始按键序列、逐次事件时间或光标轨迹。应用数据不上传，不进入好友榜、同步、导出或分享卡。
   - macOS 使用 `CGEvent.tapCreate(..., options: .listenOnly)`，并在 `IsSecureEventInputEnabled()` 开启（如密码框输入）时自动静默跳过；Windows 使用 Raw Input（`RIDEV_INPUTSINK`）并配合锁屏/睡眠状态监听暂停统计。
 - **丰富的日常洞察与年度报告**
   - 今日实时面板、历史趋势与活跃热力图、物理趣味换算（操场圈数 / 按键做功）、节律 15 分钟峰值、快捷键图鉴、个人键帽馆、年度总结以及多风格分享卡片。

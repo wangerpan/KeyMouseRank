@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.5.2-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.2)
+[![Version](https://img.shields.io/badge/Release-v1.7.0-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.0)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,28 +17,18 @@
 
 **KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
 
-**[Download v1.5.2](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.5.2)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank-1.5.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/KeyMouseRank_1.5.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.5.2/SHA256SUMS.txt)
+**[Download v1.7.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.0)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank-1.7.0-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank-1.7.0-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank_1.7.0_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/SHA256SUMS.txt)
 
-v1.5.2 (2026-12-18) upgrades cursor distance and scroll tracking on macOS 13+ and Windows x64, segmenting cursor travel per display without double-counting overlaps and keeping conversions consistent across views. Standard mouse wheel notches and continuous scroll input are shown separately, with scroll meters marked as estimates distinct from on-page scroll pixels.
+**v1.7.0** Check privacy status in Today. Opt in to app statistics or exclude individual apps in Privacy Center. [Changelog](CHANGELOG.en.md#v170)
 
-Existing local data is preserved without recalculation or backfilling missing historical breakdowns. Local storage adds optional aggregates while keeping leaderboard protocol 1.5 with no server changes, no new upload fields, and no coordinate trail logging. [Release notes](CHANGELOG.en.md)
+App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it.
 
-## Preview highlights
-
-These macOS and Windows builds are local previews only. The downloads above still point to the public v1.5.2 release.
-
-| Version | Highlights |
-| --- | --- |
-| [v1.7.2](CHANGELOG.en.md#v172) | Explore Key charts, compare weekly changes by app and view a local weekly report. Only total keystrokes are selected by default when sharing a report. |
-| [v1.7.1](CHANGELOG.en.md#v171) | Compare up to four apps, time tasks and view receipts in Stopwatch, and pause leaderboard sharing for individual groups. |
-| [v1.7.0](CHANGELOG.en.md#v170) | Check privacy status in Today. App statistics are off by default in Privacy Center. Per-key counts require separate consent for each app. App summaries are encrypted and stored only on this device. |
+The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
 
 ## Key Features
 
-The features and privacy details below apply to the public v1.5.2 release.
-
 - **Local-First & Strict Privacy Guarantees**
-  - Cross-application input events are counted in memory in real time. **Raw keystroke sequences, per-event timestamps, foreground application details, and cursor coordinate trails are never persisted to disk or uploaded.**
+  - Raw key sequences, per-event timestamps and cursor paths are never saved or uploaded. App data stay out of uploads, leaderboards, sync, exports and shared images.
   - macOS uses `CGEvent.tapCreate(..., options: .listenOnly)` and automatically drops keyboard events while `IsSecureEventInputEnabled()` is active (e.g. password fields). Windows uses Raw Input (`RIDEV_INPUTSINK`) and automatically pauses collection on lock/sleep session events.
 - **Playful Daily Insights & Annual Report**
   - Today live dashboard, history heatmaps & streaks, real-world physical conversions (running-track laps & key press force), 15-minute rhythm peaks, shortcut atlas, keycap collection, annual reports, and themed share cards.

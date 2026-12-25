@@ -1,6 +1,18 @@
 mod floating;
+mod worry_crusher;
 pub mod friends;
 mod history_safety;
+mod privacy;
+mod privacy_api;
+use privacy_api::stop_group;
+#[cfg(windows)]
+use privacy_api::conceal_windows;
+#[cfg(any(windows, test))]
+mod publisher;
+#[cfg(any(windows, test))]
+mod identity_cache;
+#[cfg(windows)]
+mod win_identity;
 pub mod keymap;
 pub mod model;
 pub mod storage;
@@ -74,9 +86,12 @@ fn get_snapshot(state: State<'_, AppState>) -> Result<DashboardSnapshot, String>
 }
 
 #[tauri::command]
-fn set_collect_activity(state: State<'_, AppState>, enabled: bool) -> Result<DashboardSnapshot, String> {
+fn set_collect_activity(app: tauri::AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<DashboardSnapshot, String> {
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
-    eng.set_collect_activity(enabled);
+    let result = eng.privacy.collect(enabled);
+    eng.apply_privacy();
+    let _ = app.emit_to("main", "privacy-changed", ());
+    result?;
     Ok(eng.snapshot())
 }
 
@@ -104,11 +119,21 @@ fn update_settings(
     goals: Option<DailyGoalsConfig>,
 ) -> Result<DashboardSnapshot, String> {
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+    // Stale settings forms cannot undo a privacy choice. Grants are made only
+    // through the versioned confirmation in the privacy center.
+    if counts_shortcuts != eng.settings.counts_shortcuts {
+        return Err("请在隐私中心核对快捷键授权。".into());
+    }
+    if let Some(folder) = &sync_folder {
+        let trimmed = folder.trim();
+        if !trimmed.is_empty() && eng.privacy.overlaps(std::path::Path::new(trimmed)) {
+            return Err("个人同步目录不得与隐私保护区重叠。".into());
+        }
+    }
     let trimmed_label = device_label.trim();
     if !trimmed_label.is_empty() {
         eng.settings.device_label = trimmed_label.chars().take(24).collect();
     }
-    eng.settings.counts_shortcuts = counts_shortcuts;
     if eng.settings.autostart != autostart {
         win_system::set_autostart(autostart)?;
         eng.settings.autostart = autostart;
@@ -163,12 +188,6 @@ fn sync_folder_now(state: State<'_, AppState>) -> Result<DashboardSnapshot, Stri
     Ok(eng.snapshot())
 }
 
-#[tauri::command]
-fn clear_local_history(state: State<'_, AppState>) -> Result<DashboardSnapshot, String> {
-    let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
-    eng.clear_local_history()?;
-    Ok(eng.snapshot())
-}
 
 #[tauri::command]
 fn export_backup_json(state: State<'_, AppState>) -> Result<String, String> {
@@ -250,19 +269,21 @@ async fn sync_engine_group_flags(state: &AppState) {
 }
 
 async fn sync_single_group(state: &AppState, group_id: &str, day: &str) -> Result<(), String> {
-    let (scores, challenge_scores) = {
-        let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
-        (eng.scores_for(group_id), eng.challenge_scores_for(group_id))
-    };
     let removed = {
         let mut f = state.friends.lock().await;
-        f.synchronize(group_id, day, scores, challenge_scores).await?
+        let (scores, challenge_scores) = {
+            let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
+            if eng.privacy.can_send() {
+                (eng.scores_for(group_id), eng.challenge_scores_for(group_id))
+            } else { (Vec::new(),Vec::new()) }
+        };
+        f.synchronize(group_id, day, scores, challenge_scores).await
     };
-    if removed {
+    sync_engine_group_flags(state).await;
+    if removed? {
         if let Ok(mut eng) = state.engine.lock() {
             eng.clear_shared_scores(group_id);
         }
-        sync_engine_group_flags(state).await;
     }
     Ok(())
 }
@@ -331,6 +352,7 @@ async fn friends_set_sharing(
     group_id: String,
     enabled: bool,
 ) -> Result<FriendsStateSnapshot, String> {
+    if !enabled { stop_group(&state, &group_id, "disable")?; }
     {
         let mut f = state.friends.lock().await;
         f.set_sharing(&group_id, enabled).await?;
@@ -376,6 +398,7 @@ async fn friends_set_challenge_sharing(
     group_id: String,
     enabled: bool,
 ) -> Result<FriendsStateSnapshot, String> {
+    if !enabled { stop_group(&state, &group_id, "disableChallenge")?; }
     {
         let mut f = state.friends.lock().await;
         f.set_challenge_sharing(&group_id, enabled).await?;
@@ -395,6 +418,7 @@ async fn friends_set_share_platform(
     group_id: String,
     enabled: bool,
 ) -> Result<FriendsStateSnapshot, String> {
+    if !enabled { stop_group(&state, &group_id, "disablePlatform")?; }
     {
         let mut f = state.friends.lock().await;
         f.set_share_platform(&group_id, enabled).await?;
@@ -474,20 +498,6 @@ async fn friends_update_nickname(
     Ok(f.snapshot())
 }
 
-#[tauri::command]
-async fn friends_transfer_owner(
-    state: State<'_, AppState>,
-    group_id: String,
-    target_member_id: String,
-) -> Result<FriendsStateSnapshot, String> {
-    {
-        let mut f = state.friends.lock().await;
-        f.transfer_owner(&group_id, &target_member_id).await?;
-    }
-    let _ = sync_single_group(&state, &group_id, &today_key()).await;
-    let f = state.friends.lock().await;
-    Ok(f.snapshot())
-}
 
 #[tauri::command]
 async fn friends_generate_recovery(
@@ -532,14 +542,14 @@ async fn friends_remove_member(
     Ok(f.snapshot())
 }
 
-#[tauri::command]
 async fn friends_leave_group(
     state: State<'_, AppState>,
     group_id: String,
 ) -> Result<FriendsStateSnapshot, String> {
+    stop_group(&state, &group_id, "leave")?;
     {
         let mut f = state.friends.lock().await;
-        f.request_leave(&group_id);
+        f.request_leave(&group_id)?;
     }
     if let Ok(mut eng) = state.engine.lock() {
         eng.clear_shared_scores(&group_id);
@@ -550,26 +560,15 @@ async fn friends_leave_group(
     Ok(f.snapshot())
 }
 
-#[tauri::command]
-async fn friends_force_remove_group(
-    state: State<'_, AppState>,
-    group_id: String,
-) -> Result<FriendsStateSnapshot, String> {
-    {
-        let mut f = state.friends.lock().await;
-        f.force_remove_local_group(&group_id);
-    }
-    if let Ok(mut eng) = state.engine.lock() {
-        eng.clear_shared_scores(&group_id);
-    }
-    sync_engine_group_flags(&state).await;
-    let f = state.friends.lock().await;
-    Ok(f.snapshot())
-}
 
 // Only main can create this fixed, local route. The editor never receives account state or tokens.
 #[tauri::command]
 async fn present_share(app: tauri::AppHandle, english: bool) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+        if eng.privacy.concealed() { return Err("请先退出演示保护。".into()); }
+    }
     let title = if english { "Share Center" } else { "分享中心" };
     if let Some(window) = app.get_webview_window("share") {
         window.set_title(title).map_err(|e| e.to_string())?;
@@ -621,9 +620,19 @@ pub fn run() {
         return;
     };
 
+    friends::pause_scores(true);
     let data_dir = win_system::data_dir();
     let mut engine = ActivityEngine::load(&data_dir);
-    let friends = FriendsClient::load(&data_dir);
+    let mut friends = FriendsClient::load(&data_dir);
+    if engine.privacy.needs_score_review() && friends.block_scores().is_err() {
+        engine.privacy.unsaved_stop();
+    }
+    if let Some(extended) = engine.privacy.wipe_pending() {
+        if !extended || friends.block_scores().is_ok() {
+            let _ = engine.complete_clear();
+        }
+    }
+    friends::pause_scores(!engine.privacy.can_send());
     let (shared, challenge) = friends.active_flags();
     engine.set_active_groups(shared, challenge);
 
@@ -645,6 +654,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(app_state)
+        .manage(worry_crusher::Session::default())
         .manage(Mutex::new(floating::Floating::load(&data_dir)))
         .setup(move |app| {
             let init_lang = engine_arc
@@ -664,13 +674,36 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     tick_count += 1;
 
-                    let (presses, meters, status_label, is_en, ui_changed) = {
+                    // Verify without the engine or UI locked. Never carry time
+                    // across a policy, input or session transition.
+                    #[cfg(all(windows, not(test)))]
+                    let sample = engine_bg.lock().ok().and_then(|eng| {
+                        if eng.status != crate::model::TrackingStatus::Active || !eng.privacy.needs_time() {
+                            return None;
+                        }
+                        Some((eng.privacy.revision, eng.privacy.boundary, crate::win_identity::epoch()?, crate::win_identity::current_window()))
+                    });
+                    #[cfg(all(windows, not(test)))]
+                    let sample = sample.map(|stamp| (stamp, crate::win_identity::foreground(stamp.2, stamp.3)));
+                    let (presses, meters, status_label, is_en, ui_changed, privacy_changed) = {
                         if let Ok(mut eng) = engine_bg.lock() {
-                            eng.tick_at(beijing_now());
-                            if tick_count % 5 == 0 {
-                                eng.save();
+                            let revision = eng.privacy.revision;
+                            let now = beijing_now();
+                            eng.tick_at(now);
+                            #[cfg(all(windows, not(test)))]
+                            if let Some(((rev, boundary, ticket, window), front)) = sample {
+                                if (eng.privacy.revision, eng.privacy.boundary) == (rev, boundary)
+                                    && crate::win_identity::epoch() == Some(ticket)
+                                    && window == crate::win_identity::current_window()
+                                    && eng.status == crate::model::TrackingStatus::Active && eng.privacy.needs_time()
+                                {
+                                    eng.privacy.sample(front.as_ref(), now.timestamp(), &crate::time_util::beijing_day_key(now));
+                                    if eng.privacy.blocked() { eng.apply_privacy(); }
+                                }
                             }
+                            if tick_count % 5 == 0 { eng.save_periodic(); }
                             if tick_count%60==0 { eng.sync_if_needed(tick_count%120==0); }
+                            let notify = revision != eng.privacy.revision || (tick_count % 3 == 0 && eng.privacy.take_update());
                             let changed = eng.take_ui_dirty();
                             let today = today_key();
                             let snap = eng.data.days.get(&today);
@@ -682,12 +715,13 @@ pub fn run() {
                                 crate::model::TrackingStatus::Paused => if en { "Paused" } else { "已暂停" },
                                 crate::model::TrackingStatus::Unavailable => if en { "Unavailable" } else { "暂不可用" },
                             };
-                            (p, m, st, en, changed)
+                            (p, m, st, en, changed, notify)
                         } else {
-                            (0, 0.0, "统计中", false, false)
+                            (0, 0.0, "统计中", false, false, false)
                         }
                     };
 
+                    if privacy_changed { let _ = handle.emit_to("main","privacy-changed",()); }
                     if floating::tick(&handle).is_err() {
                         let _ = floating::floating_options(handle.clone(), "hide".into(), None);
                         let _ = handle.emit_to("main", "floating-failed", ());
@@ -711,16 +745,21 @@ pub fn run() {
                         let has_groups = !ids.is_empty();
                         let today = today_key();
                         for gid in ids {
-                            let (scores, ch_scores) = {
-                                if let Ok(mut eng) = engine_bg.lock() {
-                                    (eng.scores_for(&gid), eng.challenge_scores_for(&gid))
-                                } else {
-                                    (Vec::new(), Vec::new())
-                                }
-                            };
                             let removed = {
                                 let mut f = friends_bg.lock().await;
-                                f.synchronize(&gid, &today, scores, ch_scores).await.unwrap_or(false)
+                                let (scores, ch_scores) = {
+                                    if let Ok(mut eng) = engine_bg.lock() {
+                                        if eng.privacy.can_send() {
+                                            (eng.scores_for(&gid), eng.challenge_scores_for(&gid))
+                                        } else { (Vec::new(),Vec::new()) }
+                                    } else { (Vec::new(), Vec::new()) }
+                                };
+                                let removed = f.synchronize(&gid, &today, scores, ch_scores).await.unwrap_or(false);
+                                let (shared, challenge) = f.active_flags();
+                                if let Ok(mut eng) = engine_bg.lock() {
+                                    eng.set_active_groups(shared, challenge);
+                                }
+                                removed
                             };
                             if removed {
                                 if let Ok(mut eng) = engine_bg.lock() {
@@ -741,6 +780,10 @@ pub fn run() {
             floating::handle_menu_event(app, event.id.as_ref());
         })
         .on_window_event(|window, event| {
+            if window.label() == worry_crusher::LABEL {
+                worry_crusher::window_event(window.app_handle(), event);
+                return;
+            }
             if window.label() == "share" {
                 if let WindowEvent::Destroyed = event {
                     let _ = window.app_handle().emit_to("main", "share-closed", ());
@@ -762,19 +805,20 @@ pub fn run() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                let _ = window.emit("privacy-dismissed", ());
                 let _ = window.hide();
             }
         })
         .invoke_handler({
           let main_commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
-            present_share, dismiss_share,
+            privacy_api::privacy_request,
+            present_share, dismiss_share, worry_crusher::open_crusher,
             floating::floating_options,
             insight_sources, history_check, preview_restore, rollback_json,
             get_snapshot,
             set_collect_activity,
             dismiss_sedentary_banner,
             update_settings,
-            clear_local_history,
             export_backup_json,
             import_backup_json,
             remove_external_device,
@@ -799,22 +843,21 @@ pub fn run() {
             friends_monthly_board,
             friends_toggle_kudos,
             friends_update_nickname,
-            friends_transfer_owner,
             friends_generate_recovery,
             friends_rotate_invite,
             friends_load_members,
             friends_remove_member,
-            friends_leave_group,
-            friends_force_remove_group,
             sync_folder_now,
             check_updates,
           ]);
+          let game_commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![worry_crusher::crusher_event]);
           let floating_commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
             floating::floating_control,
             floating::floating_open_closet,
           ]);
           move |invoke: tauri::ipc::Invoke<tauri::Wry>| match invoke.message.webview_ref().label() {
               "main" => main_commands(invoke),
+              worry_crusher::LABEL if invoke.message.command() == "crusher_event" => game_commands(invoke),
               "floating" => match invoke.message.command() {
                   "floating_control" | "floating_open_closet" => floating_commands(invoke),
                   _ => {
@@ -828,8 +871,16 @@ pub fn run() {
               }
           }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app,event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                friends::pause_scores(true);
+                let state = app.state::<AppState>();
+                let idle = state.friends.try_lock().is_ok();
+                if let Ok(mut eng) = state.engine.lock() { eng.shutdown(idle); };
+            }
+        });
 }
 
 #[cfg(test)]

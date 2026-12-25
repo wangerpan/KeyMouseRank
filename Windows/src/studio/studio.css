@@ -1505,3 +1505,69 @@ body[data-native-controls] #detail:has(.scZoom) > .actions {display:none}
 body[data-native-controls] #view:has(.scPage) {padding-top:0}
 body[data-native-controls] .scPage {grid-template-rows:auto minmax(0,1fr)}
 body[data-native-controls] #detail>.box-title {padding-top:3px}
+
+/* The launcher stays in the wardrobe. All gameplay lives in its own window. */
+.breakRoom {
+  max-width: 970px;
+  margin: 4% auto 0;
+  container-type: inline-size;
+}
+#view .breakRoom .crusherCover {
+  justify-content:flex-start;
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 43cqw;
+  padding: 0 0 0 6%;
+  white-space: nowrap;
+  text-align: left;
+  overflow: hidden;
+  border: 1px solid #644a35;
+  border-radius: 2.6cqw;
+  color: #fff2d4;
+  background:
+    linear-gradient(95deg,#1c1917ee 1%,#281f19d6 29%,transparent 74%),
+    radial-gradient(ellipse at 69% 38%,#fbd89784,transparent 58%),
+    repeating-linear-gradient(0deg,#291e1680 0 1px,#f5ce9138 1px 2px,transparent 2px 9cqw),
+    repeating-linear-gradient(2deg,#533823 0,#835b38 1px,#714930 4px,#825b3f 10px);
+}
+.crusherCover::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:radial-gradient(ellipse at 53% 46%,transparent 41%,#100f10ad);
+}
+#crusherArt { position: absolute; right: 0; width: 63%; height:auto; pointer-events:none }
+.crusherCopy { position:relative; display:flex; gap:.9cqw; flex-direction:column; align-items:flex-start; font-size:2.3cqw; font-weight:650 }
+.crusherCopy small { padding:.52cqw 1.4cqw; border-radius:20px; color:#452b17; background:#ead1a0; transform:rotate(-3deg); font-size:1.7cqw }
+.crusherCopy strong {
+  letter-spacing:-.016em;
+  font-size:6.75cqw;
+  line-height:1.3;
+  font-weight:800;
+  transform:rotate(-3deg);
+  -webkit-text-stroke:.06cqw;
+  text-shadow:0 .36cqw #201609;
+  background:linear-gradient(transparent 73%, #bf591f 73% 89%, transparent 89%);
+}
+.crusherCopy:lang(en) strong {font-size:5.25cqw}
+.crusherCopy b {
+  font-size:2.45cqw;
+  font-weight:850;
+  border:.34cqw solid;
+  color:#341e0d;
+  background:#ffaf4c;
+  border-radius:1.95cqw;
+  padding:1.35cqw 3.7cqw;
+  margin-top:2.7cqw;
+  box-shadow:0 .6cqw #241b16,inset 0 .32cqw #ffcf81,inset 0 -.55cqw #ec7d28;
+}
+.crusherCover:hover b {background:#ffe788}
+.crusherCover:active b {transform:translateY(.36cqw)}
+.crusherOptions>span {margin-right:auto}
+.crusherOptions {display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding-top:18px;color:var(--muted)}
+.gameLink i {display:inline-block;vertical-align:middle;background:var(--muted);padding:3px;width:34px;border-radius:14px;margin-left:8px}
+.gameLink i::after {content:"";display:block;background:white;border-radius:50%;width:14px;height:14px}
+.gameLink[aria-checked="true"] i {background:var(--primary)}
+.gameLink[aria-checked="true"] i::after {transform:translateX(14px)}

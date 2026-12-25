@@ -1893,10 +1893,11 @@ dependencies = [
 
 [[package]]
 name = "keymouserank-windows"
-version = "1.5.2"
+version = "1.7.0"
 dependencies = [
  "chrono",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tauri",
@@ -1905,6 +1906,7 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.59.0",
+ "zeroize",
 ]
 
 [[package]]

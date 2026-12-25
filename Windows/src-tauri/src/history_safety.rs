@@ -226,3 +226,21 @@ pub fn replace(dir: &Path, next: &ActivityFile, clear: bool) -> Result<(), Strin
     }
     result
 }
+
+/// Only our UUID-named, owned staging files. A crash can leave one behind
+/// before an archive rename or a rollback replacement completes.
+pub fn finish_clear(dir: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|_| ARCHIVE_ERROR)? {
+        let path = entry.map_err(|_| ARCHIVE_ERROR)?.path();
+        let Some(name) = path.file_name().and_then(|v| v.to_str()) else { continue };
+        let Some(rest) = name.strip_suffix(".tmp").or_else(|| name.strip_suffix(".staged"))
+            else { continue };
+        let Some((owner, token)) = rest.rsplit_once('.') else { continue };
+        if uuid::Uuid::parse_str(token).is_err() { continue; }
+        let archive = owner.strip_suffix(".json").unwrap_or(owner);
+        let ours = matches!(owner, "activity" | "restore")
+            || archive.strip_prefix("archive-").is_some_and(|y|y.len()==4 && y.bytes().all(|c|c.is_ascii_digit()));
+        if ours { fs::remove_file(&path).map_err(|_| ARCHIVE_ERROR)?; }
+    }
+    Ok(())
+}

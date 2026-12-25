@@ -14,6 +14,7 @@ export function TodayView({
   onDismissSedentary,
   onOpenReport,
   onOpenAtlas,
+  onDistribution,
 }: {
   snapshot: DashboardSnapshot;
   catalog: ShortcutDef[];
@@ -22,6 +23,7 @@ export function TodayView({
   onDismissSedentary?: () => void;
   onOpenReport?: () => void;
   onOpenAtlas?: () => void;
+  onDistribution: (metric:string) => void;
 }) {
   const [funExpanded, setFunExpanded] = useState(true);
   const [dismissedRecap, setDismissedRecap] = useState<string>(() => {
@@ -190,7 +192,7 @@ export function TodayView({
             borderColor: "rgba(234, 88, 12, 0.28)",
           }}
         >
-          <span>当前处于暂停统计状态。开启后仅在内存累计全局键鼠汇总，不落盘原始按键与坐标轨迹。</span>
+          <span>当前未新增统计。恢复后仍按隐私中心设置执行授权与排除。</span>
           <button className="btn btn-primary" onClick={onToggleTracking}>
             开启统计
           </button>
@@ -204,12 +206,12 @@ export function TodayView({
           <div className="kpi-sub">{fun.fingerWeightText ?? t("今日累计敲击", "Today's total", lang)}</div>
         </div>
         <div className="kpi-card accent-secondary">
-          <div className="kpi-title">{t("屏幕光标移动", "Screen Cursor Distance", lang)}</div>
+          <button className="kpi-title" style={{background:"none",border:0,padding:0,cursor:"pointer"}} onClick={()=>onDistribution("meters")}>{t("屏幕光标移动", "Screen Cursor Distance", lang)} ›</button>
           <div className="kpi-value">{formatMeters(meters)}</div>
           <div className="kpi-sub">{fun.trackLapsText ?? t("按显示器物理 DPI 换算", "Scaled by display DPI", lang)}</div>
         </div>
         <div className="kpi-card accent-highlight">
-          <div className="kpi-title">{t("鼠标点击与滚轮", "Clicks & Scroll", lang)}</div>
+          <button className="kpi-title" style={{background:"none",border:0,padding:0,cursor:"pointer"}} onClick={()=>onDistribution("clicks")}>{t("鼠标点击与滚轮", "Clicks & Scroll", lang)} ›</button>
           <div className="kpi-value">{stats.mouseClicks ? `${totalClicks.toLocaleString()}` : "—"}</div>
           <div className="kpi-sub">
             {stats.mouseClicks
@@ -284,6 +286,7 @@ export function TodayView({
               </div>
             ) : (
               <KeyboardHeatmap
+                onKey={key=>onDistribution("key:"+key)}
                 keys={stats.keys}
                 initialLayout={(snapshot.settings.keyboardLayout as KeyboardLayoutMode) || "macbook"}
                 lang={lang}
@@ -358,7 +361,7 @@ export function TodayView({
                 rankedKeys.map((item) => (
                   <div key={item.name}>
                     <div className="row-bar" style={{ fontSize: 13 }}>
-                      <span style={{ fontWeight: 600 }}>{item.name}</span>
+                      <button className="btn" onClick={()=>onDistribution("key:"+item.name)}>{item.name} ›</button>
                       <span style={{ color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
                         {item.count.toLocaleString()} 次
                       </span>

@@ -13,7 +13,7 @@ You can verify these guarantees directly in the source files below:
 | Security Control | Implementation Details | Source Reference |
 | --- | --- | --- |
 | **Read-Only Input & Secure Input Silence** | macOS uses `CGEvent.tapCreate(..., options: .listenOnly)` and drops events whenever `IsSecureEventInputEnabled()` is `true` (e.g., password fields); Windows uses Raw Input and suspends on lock/sleep events | [`App/Activity.swift`](App/Activity.swift), [`Windows/src-tauri/src/win_input.rs`](Windows/src-tauri/src/win_input.rs) |
-| **Aggregated Counters Only** | Stores only daily, 15-minute rhythm slot, and keycap histogram totals; never persists or uploads raw keystroke sequences, timestamps, active app info, or cursor trajectories | [`App/Activity.swift`](App/Activity.swift), [`Windows/src-tauri/src/storage.rs`](Windows/src-tauri/src/storage.rs) |
+| **Local summaries and consent** | Raw key sequences, per-event timestamps and cursor paths are never saved or uploaded. App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it. App data stay out of uploads, leaderboards, sync, exports and shared images. | [AppPrivacy.swift](App/AppPrivacy.swift) · [privacy.rs](Windows/src-tauri/src/privacy.rs) |
 | **Transport Security** | Remote friends endpoints require HTTPS (`127.0.0.1` / `localhost` allowed over HTTP only for local testing); HTTP redirects and URLs with embedded credentials are explicitly rejected | [`App/Friends.swift`](App/Friends.swift), [`Windows/src-tauri/src/friends.rs`](Windows/src-tauri/src/friends.rs), [`Windows/src/api.ts`](Windows/src/api.ts) |
 | **Credential Storage** | Group tokens are stored per-member in macOS Keychain or Windows Credential Manager (`CredWriteW`) | [`App/Friends.swift`](App/Friends.swift), [`Windows/src-tauri/src/win_system.rs`](Windows/src-tauri/src/win_system.rs) |
 | **Loopback Default & Proxy Hardening** | `Server/server.py` defaults to `127.0.0.1:8765`, caps request bodies at 32 KiB, and disables cache/referrer leaks in proxy templates | [`Server/server.py`](Server/server.py), [`Server/Caddyfile.example`](Server/Caddyfile.example) |
@@ -24,11 +24,12 @@ You can verify these guarantees directly in the source files below:
 
 | Version | Security Support |
 | --- | --- |
-| `v1.5.x` (Current) | Supported |
+| `v1.7.x` (Current) | Supported |
+| `v1.5.x` | Supported |
 | `v1.4.x` | Supported |
-| `v1.3.x` | Upgrade to `v1.5.2` recommended |
+| `v1.3.x` | Upgrade to `v1.7.0` recommended |
 | `v1.2.x` | Supported |
-| `v1.1.0` | Upgrade to `v1.5.2` recommended |
+| `v1.1.0` | Upgrade to `v1.7.0` recommended |
 | `v1.0.0` and older | Unsupported |
 
 ---

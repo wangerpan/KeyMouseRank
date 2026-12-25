@@ -103,8 +103,11 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class MainWorkspaceModel: ObservableObject {
-    @Published var selectedTab: MainTab = .today { didSet { insight = nil } }
+    @Published var selectedTab: MainTab = .today { didSet { insight = nil; privacy = nil; privacyFocus = nil } }
     @Published var insight: InsightTab?
+    @Published var privacy: PrivacyRoute?
+    var privacyFocus: String?
+    @Published var homeID = UUID()
     var insightDays = 30
 }
 
@@ -123,8 +126,20 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         case share = "分享预览"
     }
 
-    let activity = ActivityStore()
+    let activity: ActivityStore
+    override init() {
+        activity = ActivityStore()
+        super.init()
+    }
+    init(activity: ActivityStore) {
+        self.activity = activity
+        super.init()
+    }
     lazy var floating = FloatingPanel(activity)
+    lazy var crusher = WorryCrusher(
+        focused: { [weak self] in self?.activity.gameFocusChanged($0) },
+        response: { [weak self] in self?.floating.gameCue($0) }
+    )
     lazy var friends = FriendsStore(activity: activity)
     let workspace = MainWorkspaceModel()
     let theme = ThemeStore()
@@ -137,13 +152,36 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     private(set) var mainWindow: NSWindow?
     private var auxiliaryWindows: [Screen: NSWindow] = [:]
     private var statusItem: NSStatusItem?
+    private struct StatusAppearance: Equatable {
+        let symbol: String, tooltip: String, title: String
+        let disabled: Bool
+    }
+    private var lastAppearance: StatusAppearance?
+    private var shortcutMonitor: Any?
+    private var externalShortcutMonitor: Any?
     private let popover = NSPopover()
     private var popoverContent: NSHostingController<MenuBarPopoverView>?
     private var statusCancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = friends
+        if let extended = activity.privacy.state.wipePending, !activity.privacy.failed {
+            Task {
+                _ = try? await activity.privacyRequest(["action":"wipe","confirmed":true,"extended":extended,
+                                                       "revision":activity.privacy.revision], friends:friends)
+            }
+        }
         _ = floating
+        activity.conceal = { [weak self] in self?.emergencyHide() }
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if self?.isHideShortcut(event) == true { self?.emergencyHide(); return nil }
+            return event
+        }
+        externalShortcutMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if self?.isHideShortcut(event) == true { self?.emergencyHide() }
+        }
+        activity.$presentation.combineLatest(activity.$sessionHidden)
+            .receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatusItem() }.store(in:&statusCancellables)
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.action = #selector(handleStatusItemClick)
         status.button?.target = self
@@ -191,33 +229,39 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                 disabledAppearance = false
             }
         }
-        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "键鼠趣味榜")
-        image?.isTemplate = true
-        button.image = image
-        button.appearsDisabled = disabledAppearance
-        if activity.permissionWarning != nil {
-            button.toolTip = L10n.t(
+        let covered = activity.presentation || activity.sessionHidden
+        let tooltip: String
+        if covered {
+            tooltip = L10n.t("隐私保护", "Privacy protection")
+        } else if activity.permissionWarning != nil {
+            tooltip = L10n.t(
                 "键鼠趣味榜 · 输入监控权限可能已失效（请重启应用）",
                 "KeyMouseRank · Input Monitoring may be stale (relaunch required)"
             )
         } else {
-            button.toolTip = "键鼠趣味榜 · \(activity.status.rawValue)"
+            tooltip = "键鼠趣味榜 · \(activity.status.rawValue)"
         }
-
-        switch menuBarDisplayMode {
-        case .iconOnly:
-            statusItem.length = NSStatusItem.squareLength
-            button.title = ""
-        case .presses:
-            statusItem.length = NSStatusItem.variableLength
-            button.imagePosition = .imageLeading
-            button.title = " " + Self.formatCompactPresses(activity.current.presses)
+        let title: String
+        switch covered ? .iconOnly : menuBarDisplayMode {
+        case .iconOnly: title = ""
+        case .presses: title = " " + Self.formatCompactPresses(activity.current.presses)
         case .meters:
-            statusItem.length = NSStatusItem.variableLength
-            button.imagePosition = .imageLeading
             let meters = activity.current.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
-            button.title = " " + Self.formatCompactMeters(meters)
+            title = " " + Self.formatCompactMeters(meters)
         }
+        let next = StatusAppearance(symbol: symbolName, tooltip: tooltip, title: title, disabled: disabledAppearance)
+        guard next != lastAppearance else { return }
+        if lastAppearance?.symbol != symbolName {
+            let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "键鼠趣味榜")
+            image?.isTemplate = true
+            button.image = image
+        }
+        button.appearsDisabled = disabledAppearance
+        button.toolTip = tooltip
+        statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        if !title.isEmpty { button.imagePosition = .imageLeading }
+        button.title = title
+        lastAppearance = next
     }
 
     private static func formatCompactPresses(_ count: Int) -> String {
@@ -245,6 +289,20 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         popover.performClose(nil)
         let menu = NSMenu()
         menu.autoenablesItems = false
+        if !activity.presentation && !activity.sessionHidden {
+            let hide = menu.addItem(withTitle: L10n.t("紧急隐藏","Hide now"), action: #selector(emergencyHide), keyEquivalent: "")
+            hide.target = self
+            let center = menu.addItem(withTitle: L10n.t("隐私中心","Privacy center"), action: #selector(privacyFromMenu), keyEquivalent: "")
+            center.target = self
+        }
+        if activity.presentation || activity.sessionHidden {
+            let show = menu.addItem(withTitle: L10n.t("查看保护状态", "Show protection"), action: #selector(openTodayFromMenu), keyEquivalent: "")
+            show.target = self
+            let quit = menu.addItem(withTitle: L10n.t("退出","Quit"), action: #selector(quitAppFromMenu), keyEquivalent: "")
+            quit.target = self
+            menu.popUp(positioning: nil, at: NSPoint(x:0,y:button.bounds.height), in:button)
+            return
+        }
         let toggleTitle: String = switch activity.status {
         case .active: "暂停统计"
         case .unavailable: "重试监听"
@@ -259,6 +317,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         let openItem = NSMenuItem(title: L10n.t("打开主窗口", "Open Window"), action: #selector(openTodayFromMenu), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
+        menu.addItem(crusher.menuItem())
 
         let shareItem = NSMenuItem(title: L10n.t("分享今日…", "Share Today…"), action: #selector(openShareFromMenu), keyEquivalent: "")
         shareItem.target = self
@@ -313,9 +372,55 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if requestPermission { activity.requestPermission() }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { activity.save(synchronous: true) }
+    func applicationWillTerminate(_ notification: Notification) { activity.shutdown(clean: friends.canFinishPrivately) }
+
+    func openPrivacy(_ page: String = "center", id: String? = nil, metric: String? = nil) {
+        guard !activity.presentation && !activity.sessionHidden else { return }
+        popover.performClose(nil)
+        if workspace.insight != nil { workspace.insight = nil }
+        workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric)
+        showMainWindow()
+    }
+    @objc private func privacyFromMenu() { openPrivacy() }
+    private func isHideShortcut(_ event: NSEvent) -> Bool {
+        activity.privacy.state.hotkey && event.keyCode == 4 &&
+            event.modifierFlags.intersection([.control,.command,.shift,.option]) == [.shift,.option]
+    }
+    @objc func emergencyHide() {
+        guard !activity.presentation || activity.sessionHidden else { return }
+        popover.performClose(nil)
+        popoverContent = nil
+        popover.contentViewController = nil
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        for window in NSApp.windows where window != mainWindow && window != statusItem?.button?.window && window.isVisible {
+            window.orderOut(nil)
+        }
+        if let mainWindow, let sheet = mainWindow.attachedSheet { mainWindow.endSheet(sheet, returnCode: .cancel) }
+        ShareWindow.closeEditor()
+        workspace.selectedTab = .today
+        activity.presentPrivately(true, pause: activity.presentationPaused)
+        updateStatusItem()
+        if !activity.sessionHidden { showMainWindow() }
+    }
+    func choosePause() {
+        if activity.privacy.state.paused || !UserDefaults.standard.bool(forKey: "collectActivity") {
+            activity.pauseFor(nil)
+            return
+        }
+        let menu = NSMenu()
+        for (title, mins) in [(L10n.t("暂停 5 分钟","5 minutes"),5), (L10n.t("暂停 15 分钟","15 minutes"),15),
+                              (L10n.t("暂停 1 小时","1 hour"),60), (L10n.t("至北京时间明天零点","Until midnight in Beijing"),-1),
+                              (L10n.t("直到手动恢复","Until I resume"),0)] {
+            let item = menu.addItem(withTitle: title, action: #selector(selectPause(_:)), keyEquivalent: "")
+            item.target = self; item.tag = mins
+        }
+        let point = mainWindow.map { NSPoint(x: $0.frame.midX, y: $0.frame.maxY - 100) } ?? NSEvent.mouseLocation
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+    @objc private func selectPause(_ item: NSMenuItem) { activity.pauseFor(item.tag) }
 
     @objc private func togglePopover() {
+        if activity.presentation || activity.sessionHidden { showMainWindow(); return }
         guard let button = statusItem?.button else { return }
         if popover.isShown {
             popover.performClose(nil)
@@ -335,6 +440,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func open(_ screen: Screen) {
+        if activity.presentation || activity.sessionHidden { showMainWindow(); return }
         popover.performClose(nil)
         switch screen {
         case .welcome, .example:
@@ -354,6 +460,12 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
+    func openGame() {
+        guard !activity.presentation && !activity.sessionHidden else { return }
+        popover.performClose(nil)
+        crusher.open()
+    }
+
     func openCompanions() { showMainWindow(tab: .companions) }
     @objc private func handleOpenCompanions() { openCompanions() }
 
@@ -366,6 +478,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if let tab { workspace.selectedTab = tab }
         let window = mainWindow ?? makeMainWindow()
         mainWindow = window
+        if window.isKeyWindow && window.isVisible && !window.isMiniaturized { return }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -382,6 +495,12 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         window.contentMinSize = NSSize(width: 880, height: 600)
         let screen = statusItem?.button?.window?.screen ?? NSScreen.main
         window.setContentSize(Self.defaultContentSize(on: screen))
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+            .sink { [weak self] _ in
+                self?.activity.privacy.discardDrafts()
+                self?.workspace.selectedTab = .today
+                self?.workspace.homeID = UUID()
+            }.store(in: &statusCancellables)
         window.isReleasedWhenClosed = false
         window.center()
         return window
@@ -451,6 +570,7 @@ struct MenuBarPopoverView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("今日速览").font(.headline)
+                    Button(L10n.t("紧急隐藏","Hide now")) { controller.emergencyHide() }.buttonStyle(.link)
                     Text(RankDay.label(activity.today)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -553,6 +673,13 @@ struct MenuBarPopoverView: View {
                 .buttonStyle(.plain)
                 .font(.caption)
                 Spacer()
+                Button { controller.openGame() } label: {
+                    Label(L10n.t("摸鱼一下", "Take a break"), systemImage: "gamecontroller")
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .help(L10n.t("烦恼粉碎机", "Worry Crusher"))
+                Spacer()
                 Button { NSApp.terminate(nil) } label: {
                     Label("退出", systemImage: "power")
                 }
@@ -607,12 +734,22 @@ struct MainWorkspaceView: View {
     let controller: AppController
 
     var body: some View {
+        if activity.presentation || activity.sessionHidden {
+            PrivacyCurtain(activity: activity, friends: friends)
+        } else {
+            workspaceContent
+        }
+    }
+
+    private var workspaceContent: some View {
         NavigationSplitView {
             sidebar
         } detail: {
             VStack(spacing: 0) {
-                topBar
-                Divider()
+                if workspace.privacy == nil {
+                    topBar
+                    Divider()
+                }
                 ZStack(alignment: .topLeading) {
                     ThemeAmbientBackground(theme: theme.current)
                     detailContent
@@ -638,6 +775,10 @@ struct MainWorkspaceView: View {
                     sidebarGroup(language.t("个人统计", "Personal"), tabs: [.today, .rhythm, .history, .report, .atlas, .journey, .companions])
                     sidebarGroup(language.t("社交挑战", "Social"), tabs: [.friends])
                     sidebarGroup(language.t("系统", "System"), tabs: [.settings])
+                    Button { controller.openPrivacy("apps") } label: { Label(language.t("应用统计","App statistics"), systemImage:"square.grid.2x2") }
+                        .buttonStyle(.plain).padding(.horizontal, 10)
+                    Button { controller.openPrivacy() } label: { Label(language.t("隐私中心","Privacy center"), systemImage:"checkmark.shield") }
+                        .buttonStyle(.plain).padding(.horizontal, 10)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
@@ -728,7 +869,14 @@ struct MainWorkspaceView: View {
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(statusColor.opacity(0.14), in: Capsule())
 
-            ForEach(workspace.insight == nil ? insightEntries : []) { destination in
+            Button { controller.choosePause() } label: {
+                Image(systemName: activity.status == .active ? "pause.fill" : "play.fill")
+            }
+            .help(activity.status == .active ? language.t("暂停统计","Pause") : language.t("恢复统计","Resume"))
+            Button { controller.emergencyHide() } label: {
+                Label(language.t("紧急隐藏","Hide now"), systemImage: "eye.slash")
+            }
+            ForEach(workspace.insight == nil && workspace.privacy == nil ? insightEntries : []) { destination in
                 Button(destination.label) {
                     workspace.insightDays = 30; workspace.insight = destination
                 }
@@ -790,7 +938,9 @@ struct MainWorkspaceView: View {
 
     @ViewBuilder
     private var detailContent: some View {
-        if let tab = workspace.insight {
+        if let route = workspace.privacy {
+            PrivacyPanel(activity: activity, friends: friends, controller: controller, route: route)
+        } else if let tab = workspace.insight {
             InsightView(store: activity, theme: theme.current, tab: tab, length: workspace.insightDays,
                         back: { workspace.insight = nil })
         } else {
@@ -807,7 +957,7 @@ struct MainWorkspaceView: View {
             ShareView(activity: activity, theme: theme.current, template: "closet")
                 .id(theme.current)
         case .today:
-            TodayDashboardView(activity: activity, theme: theme, controller: controller)
+            TodayDashboardView(activity: activity, theme: theme, controller: controller).id(workspace.homeID)
         case .rhythm:
             RhythmView(activity: activity, theme: theme.current)
         case .history:
@@ -1090,6 +1240,10 @@ struct TodayDashboardView: View {
         }
     }
 
+    private func showKey(_ key: String) {
+        controller.openPrivacy("reverse", metric: "key:" + key)
+    }
+
     private func dashboard(wide: Bool) -> some View {
         let stats = stats
         let meters = stats.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
@@ -1104,6 +1258,10 @@ struct TodayDashboardView: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if !example {
+                    PrivacyPanel(activity: activity, friends: controller.friends, controller: controller,
+                                 route: PrivacyRoute(page: "home", focus: controller.workspace.privacyFocus))
+                }
                 if example {
                     Text("以下为示例数据。关闭窗口后点击「开启统计」即可开始记录本机键鼠。")
                         .font(.callout).foregroundStyle(.secondary)
@@ -1197,7 +1355,9 @@ struct TodayDashboardView: View {
                         symbol: "cursorarrow", watermark: "cursorarrow.motionlines",
                         accent: activeTheme.secondary, theme: activeTheme
                     )
+                    .onTapGesture { if !example { controller.openPrivacy("reverse", metric: "meters") } }
                     .help(L10n.t("屏幕上的光标移动距离按显示器物理尺寸换算。", "On-screen cursor distance scaled by physical display size."))
+
                     let scrollDetail = stats.scroll?.formattedSummary()
                     let scrollCompact = stats.scroll?.formattedSummary(compact: true)
                     let mouseCard = DashboardKPICard(
@@ -1218,10 +1378,9 @@ struct TodayDashboardView: View {
                         symbol: "computermouse", watermark: "computermouse.fill",
                         accent: activeTheme.tertiary, theme: activeTheme
                     )
-                    if let scrollDetail {
-                        mouseCard.help(scrollDetail)
-                    } else {
-                        mouseCard
+                    if example { mouseCard } else {
+                        Button { controller.openPrivacy("reverse", metric: "clicks") } label: { mouseCard }
+                            .buttonStyle(.plain).help(scrollDetail ?? L10n.t("按应用查看鼠标操作","Mouse activity by app"))
                     }
                     DashboardKPICard(
                         title: L10n.t("今日黑马键", "Dark Horse Key"),
@@ -1250,7 +1409,7 @@ struct TodayDashboardView: View {
                                     .font(.callout).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, minHeight: 150)
                             } else {
-                                KeyboardHeatmapView(keys: stats.keys, theme: activeTheme)
+                                KeyboardHeatmapView(keys: stats.keys, theme: activeTheme, onDistribution: example ? nil : showKey)
                             }
                         }
 
@@ -1301,7 +1460,7 @@ struct TodayDashboardView: View {
                                 Text("暂无按键数据").font(.callout).foregroundStyle(.secondary)
                             } else {
                                 KeyFrequencyRows(keys: stats.topKeys, totalPresses: stats.presses,
-                                                 accentColor: activeTheme.primary)
+                                                 accentColor: activeTheme.primary, onDistribution: example ? nil : showKey)
                             }
                         }
 
@@ -1825,6 +1984,7 @@ struct KeyFrequencyRows: View {
     var totalPresses: Int? = nil
     var limit: Int? = nil
     var accentColor: Color = .rankBlue
+    var onDistribution: ((String) -> Void)?
 
     var body: some View {
         let maximum = keys.first?.count ?? 1
@@ -1836,6 +1996,11 @@ struct KeyFrequencyRows: View {
                 let value = "\(key.count.formatted()) 次" + (share.map { " · \($0)" } ?? "")
                 HStack(spacing: 8) {
                     rankBadge(index)
+                    if let onDistribution {
+                        Button { onDistribution(key.name) } label: { Image(systemName:"chart.bar") }
+                            .buttonStyle(.plain)
+                            .help(L10n.t("查看按键分布","View key distribution"))
+                    }
                     Text(LocalizedKeyName.display(key.name))
                         .fontWeight(index == 0 ? .semibold : .regular)
                         .lineLimit(1)
@@ -1931,10 +2096,7 @@ struct SettingsView: View {
     var onOpenFriends: (() -> Void)? = nil
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
     @State private var startupHint = ""
-    @State private var clearHistory = false
     @State private var removingPeer: ExternalDeviceSnapshot?
-    @State private var leavingSession: FriendsStore.GroupSession?
-    @State private var forceRemovingSession: FriendsStore.GroupSession?
     @State private var settingsDiagnostic: ConnectionDiagnostic?
     @State private var testingConnection = false
     @State private var pendingImportData: Data?
@@ -1971,16 +2133,6 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .alert("清除本机历史？", isPresented: $clearHistory) {
-            Button("取消", role: .cancel) {}
-            Button("清除", role: .destructive) { activity.clearLocalHistory() }
-        } message: {
-            Text(
-                L10n.t(
-                    "将清除本机每日记录、归档、回滚副本、成就进度、伙伴装扮、纪录已读标记、快捷键解锁与历史练习进度。本周进度归零，保留本周计划、快捷键收藏、其他设备快照及自行导出的备份。好友榜授权和累计不变。",
-                    "Removes local history, archives, rollback copies, achievement progress, companion outfits, read markers, unlocks and practice history. Weekly progress resets. This week’s selection, favorites, other devices, exported backups and group sharing stay intact."
-                ))
-        }
         .sheet(
             isPresented: $showImportModeAlert,
             onDismiss: {
@@ -1998,46 +2150,6 @@ struct SettingsView: View {
             Button(L10n.t("移除", "Remove"), role: .destructive) { activity.removeExternalDevice(id: peer.id) }
         } message: { _ in
             Text(L10n.t("只影响本机展示。同步目录仍启用时可能再次导入。", "Only changes local views. Folder sync may import it again."))
-        }
-        .alert(
-            leavingSession?.membership.owner == true ? "解散或退出小组？" : "退出小组？",
-            isPresented: Binding(get: { leavingSession != nil }, set: { if !$0 { leavingSession = nil } }),
-            presenting: leavingSession
-        ) { session in
-            Button("取消", role: .cancel) { leavingSession = nil }
-            if session.membership.owner {
-                Button("去转让群主") {
-                    leavingSession = nil
-                    friends.selectGroup(session.id)
-                    onOpenFriends?()
-                }
-                Button("直接解散小组", role: .destructive) {
-                    leavingSession = nil
-                    Task { await friends.leave(groupID: session.id) }
-                }
-            } else {
-                Button("确认退出", role: .destructive) {
-                    leavingSession = nil
-                    Task { await friends.leave(groupID: session.id) }
-                }
-            }
-        } message: { session in
-            Text(session.membership.owner
-                 ? "若「\(session.membership.title)」还有其他成员，建议先去「好友榜 → 管理」转让群主后再退出；直接解散将移除全部成员权限与组内榜单。"
-                 : "你从「\(session.membership.title)」退出后，服务端榜单记录会被移除，本机个人历史继续保留。")
-        }
-        .alert(
-            "仅从本机移除小组？",
-            isPresented: Binding(get: { forceRemovingSession != nil }, set: { if !$0 { forceRemovingSession = nil } }),
-            presenting: forceRemovingSession
-        ) { session in
-            Button("取消", role: .cancel) { forceRemovingSession = nil }
-            Button("仅从本机移除", role: .destructive) {
-                forceRemovingSession = nil
-                friends.forceRemoveLocalGroup(groupID: session.id)
-            }
-        } message: { session in
-            Text("将清除本机对「\(session.membership.title)」的连接与本地缓存，服务端小组与成员记录不受影响；本机个人历史数据继续保留。")
         }
     }
 
@@ -2066,7 +2178,7 @@ struct SettingsView: View {
             Picker("菜单栏显示", selection: $controller.menuBarDisplayMode) {
                 ForEach(MenuBarDisplayMode.allCases) { Text($0.rawValue).tag($0) }
             }
-            Toggle("统计快捷键", isOn: $activity.countsShortcuts)
+            Button(L10n.t("管理应用权限与快捷键…","Manage app permissions and shortcuts…")) { controller.openPrivacy() }
             Text("已收录 \(ShortcutCatalog.count) 个组合。每天的快捷键次数仅保存在本机。")
                 .font(.caption).foregroundStyle(.secondary)
             Picker(L10n.t("标签工种主题", "Tag Role Theme"), selection: $activity.tagTheme) {
@@ -2182,7 +2294,7 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(backupNoticeIsError ? .orange : .green)
             }
-            Button("清除本机历史…", role: .destructive) { clearHistory = true }
+            Button("清除本机历史…", role: .destructive) { controller.openPrivacy("local") }
             if let warning = activity.storageWarning {
                 Text(warning).font(.caption).foregroundStyle(.orange)
             }
@@ -2330,7 +2442,7 @@ struct SettingsView: View {
                         HStack {
                             Text(session.membership.title)
                                 .font(.callout.weight(.semibold))
-                            if session.membership.owner {
+                            if session.privacy.identityVerified, session.privacy.remote?.owner == true, !session.privacy.staleLeave {
                                 Text("群主")
                                     .font(.caption2.weight(.medium))
                                     .padding(.horizontal, 6)
@@ -2345,32 +2457,7 @@ struct SettingsView: View {
                         Text("昵称：\(session.membership.nickname)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Toggle("共享每日总量", isOn: Binding(
-                            get: { session.sharing },
-                            set: { value in Task { await friends.changeSharing(value, for: session.id) } }
-                        ))
-                        .disabled(friends.busy || session.pending != nil)
-                        Toggle("在好友榜展示设备平台（macOS）", isOn: Binding(
-                            get: { session.sharing && session.sharePlatform == true },
-                            set: { value in Task { await friends.setSharePlatform(value, for: session.id) } }
-                        ))
-                        .disabled(!session.sharing || friends.busy || session.pending != nil)
-                        if session.pending != nil {
-                            Text("待同步移除。联网后会自动重试。").font(.caption).foregroundStyle(.orange)
-                        }
-                        HStack {
-                            Button(session.membership.owner ? "解散 / 退出…" : "退出小组…", role: .destructive) {
-                                leavingSession = session
-                            }
-                            .disabled(friends.busy || session.pending == .leave)
-                            if session.pending == .leave || friends.offlineByGroup[session.id] == true {
-                                Button("仅从本机移除…", role: .destructive) {
-                                    forceRemovingSession = session
-                                }
-                                .disabled(friends.busy)
-                            }
-                            Spacer()
-                        }
+                        Button(L10n.t("管理共享与撤回…", "Sharing and withdrawal…")) { controller.openPrivacy("sharing") }
                     }
                     .padding(10)
                     .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
@@ -2386,6 +2473,8 @@ struct SettingsView: View {
             if !FriendsServiceConfig.hasOfficialEndpoint || friends.serviceMode == .custom {
                 HStack(spacing: 8) {
                     TextField("服务地址", text: $friends.endpoint)
+                        .onAppear { activity.beginSensitive() }
+                        .onDisappear { activity.endSensitive() }
                         .textFieldStyle(.roundedBorder)
                     Button(testingConnection ? "测试中…" : "测试连接") {
                         testingConnection = true
@@ -2431,7 +2520,7 @@ struct SettingsView: View {
     private var privacyNoticeCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("隐私与数据口径", systemImage: "lock.shield.fill").font(.headline)
-            Text("• 跨应用输入事件仅在内存即时计数，永不落盘或上传原始按键内容、逐次时间、前台应用或坐标轨迹。")
+            Text("• 应用统计默认关闭。主动开启后，仅在本机加密保存最少的软件身份、授权配置与每日汇总。逐键、快捷键和时长须另行授权。单独设置完全排除也会保存最少匹配规则。历史保留至手动清理，应用数据不上传、不进入个人导出。禁止保存或上传原始按键序列、逐次时间和坐标轨迹。")
             Text("• 统计日期统一按北京时间零点切分，仅计入应用运行且已授予系统「输入监控」权限的时段。")
             Text("• 关闭好友榜共享或挑战共享时，将立即撤回服务端对应个人统计记录。")
         }

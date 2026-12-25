@@ -101,14 +101,27 @@ struct FriendsView: View {
     private enum Detail { case management, awards }
     @State private var detail: Detail?
     @State private var sheet: Sheet?
-    @State private var confirmingParticipation = false
+    @State private var confirmingParticipation: String?
+    @State private var withdrawingChallenge: String?
     @State private var confirmingRotation = false
     @State private var removing: FriendRow?
-    @State private var transferring: FriendRow?
+    private struct TransferReview {
+        let member: FriendRow
+        let group: String
+        let title: String
+        let role: FriendsStore.RemotePrivacy
+    }
+    @State private var transferring: TransferReview?
     @State private var inviteFeedback = ""
     @State private var editingNickname = ""
     @State private var generatedRecovery: RecoveryCodeReply?
     @State private var recoveryFeedback = ""
+
+    private var canManageGroup: Bool {
+        guard let group = friends.activeSession else { return false }
+        return group.privacy.identityVerified && group.privacy.remote?.owner == true && !group.privacy.staleLeave &&
+            !group.privacy.pending.contains { $0.kind == "leave" }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -117,7 +130,9 @@ struct FriendsView: View {
                     Label(L10n.t("返回好友榜", "Back to friends"), systemImage: "chevron.backward")
                 }.keyboardShortcut(.cancelAction)
                 switch detail {
-                case .management: management
+                case .management:
+                    if canManageGroup { management }
+                    else { Text(L10n.t("请先核对小组身份", "Verify membership first")) }
                 case .awards:
                     GroupAwardsView(title: friends.membership?.title ?? "", awards: friends.challenge?.awards ?? [],
                                     personalAwards: friends.challengeSharing ? friends.challenge?.personalAwards ?? [] : [],
@@ -125,10 +140,15 @@ struct FriendsView: View {
                 }
             } else if let session = friends.activeSession, !addingGroup {
                 board(session)
-            } else if confirm {
-                consent
             } else {
-                joinForm
+                Group {
+                    if confirm { consent } else { joinForm }
+                }
+                .onAppear { activity.beginSensitive() }
+                .onDisappear {
+                    recoveryInput = ""
+                    activity.endSensitive()
+                }
             }
             if let notice = friends.notice, !friends.offline || friends.membership == nil || addingGroup {
                 Text(notice).font(.callout).foregroundStyle(.orange)
@@ -187,12 +207,30 @@ struct FriendsView: View {
             }
             .tint(theme.primary)
             .preferredColorScheme(appearance.colorScheme)
+            .onAppear { activity.beginSensitive() }
+            .onDisappear {
+                generatedRecovery = nil
+                editingNickname = ""
+                activity.endSensitive()
+            }
         }
-        .alert("参加小组挑战？", isPresented: $confirmingParticipation) {
+        .alert("停止本组挑战共享？", isPresented: Binding(
+            get: { withdrawingChallenge != nil },
+            set: { if !$0 { withdrawingChallenge = nil } }
+        ), presenting: withdrawingChallenge) { id in
             Button("取消", role: .cancel) {}
-            Button("同意并参加") { Task { await friends.changeChallengeSharing(true) } }
-        } message: {
-            Text("开启后，组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、滚轮米数与格数、有效按键总数及备选常用键和次数（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。")
+            Button("停止并请求撤回", role: .destructive) { Task { await friends.changeChallengeSharing(false, for: id) } }
+        } message: { id in
+            Text("将从「\(friends.session(for: id)?.membership.title ?? "")」撤回挑战成绩、自定义挑战参与、个人里程碑和阶段章，并清理关联双人赛，可能影响对方。基础成绩、平台、点赞和小组奖章保留。离线时先停发，等待服务确认。")
+        }
+        .alert("参加小组挑战？", isPresented: Binding(
+            get: { confirmingParticipation != nil },
+            set: { if !$0 { confirmingParticipation = nil } }
+        ), presenting: confirmingParticipation) { id in
+            Button("取消", role: .cancel) {}
+            Button("同意并参加") { Task { await friends.changeChallengeSharing(true, for: id) } }
+        } message: { id in
+            Text("从同意后开始累计。开启后，「\(friends.session(for: id)?.membership.title ?? "")」的组员可查看你每天的最常用键及次数、左右键点击总数。每日光标米数、滚轮米数与格数、有效按键总数及备选常用键和次数（除退格/空格）用于结算挑战与本周趣榜。停止共享会撤回个人统计与阶段章，已颁发的小组奖章会保留。")
         }
     }
 
@@ -255,7 +293,7 @@ struct FriendsView: View {
                             Text(joinMode == .create ? "创建好友小组" : joinMode == .recover ? "恢复小组身份" : "加入好友小组")
                                 .font(.title2.bold())
                             Text(joinMode == .recover
-                                 ? "在新 Mac 上凭恢复口令找回原有成员或群主身份，原设备凭证将自动失效。"
+                                 ? "恢复后旧凭证失效。仅恢复身份，本机保持停发。其他设备的离线撤回意图未知。"
                                  : "与同事或好友组队，每日轻松比拼键鼠活跃度。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -287,7 +325,7 @@ struct FriendsView: View {
                             TextField("小组名称", text: $title)
                             TextField("组内昵称", text: $nickname)
                         case .recover:
-                            TextField("恢复口令（例如 KMR-REC-XXXX-XXXX-XXXX-XXXX）", text: $recoveryInput)
+                            SecureField("恢复口令", text: $recoveryInput)
                                 .monospaced()
                         }
 
@@ -484,7 +522,7 @@ struct FriendsView: View {
                      detail: "无需注册手机号或邮箱，可同时加入多个小组并随时通过恢复口令换机迁移。")
             guideRow(icon: "lock.shield.fill", color: .green,
                      title: "隐私可控，随时撤回",
-                     detail: "逐键明细、快捷键与输入内容永不上传；关闭共享立即撤回服务端个人记录。")
+                     detail: "应用统计、快捷键与输入内容不上传。关闭共享立即停发，服务端撤回须等回执。")
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -629,7 +667,7 @@ struct FriendsView: View {
                 }
                 .disabled(friends.busy || friends.pending == .leave)
 
-                if membership.owner {
+                if canManageGroup {
                     Button("管理") { detail = .management }.disabled(friends.pending == .leave)
                 }
             }
@@ -674,7 +712,7 @@ struct FriendsView: View {
     @ViewBuilder
     private func boardStatus(_ session: FriendsStore.GroupSession) -> some View {
         let membership = session.membership
-        if session.sharing && session.pending == nil {
+        if session.canShare && activity.canSendScores {
             let latest = friends.board(activity.today)
             let row = latest?.members.first { $0.id == membership.id }
             let status = friends.offline ? L10n.t("等待重试", "Waiting to retry")
@@ -687,16 +725,21 @@ struct FriendsView: View {
             manualStatusBar
         }
         if friends.challengeSharing { challengeSyncStatus(memberID: membership.id) }
-        if friends.pending != nil || friends.offline || !friends.sharing {
+        if !session.privacy.pending.isEmpty || friends.offline || !session.canShare || !activity.canSendScores {
             let bannerText: String = {
-                if friends.pending != nil { return "待同步移除 · 恢复连接后会自动重试" }
+                if !session.privacy.identityVerified { return "身份或服务待核对，本机停发。服务端删除未确认。" }
+                if session.privacy.staleLeave { return "成员角色已改变，旧退出失效。请前往隐私中心核对。" }
+                if session.privacy.unsaved { return "本机未保存，未提交，请重新确认。" }
+                if !session.privacy.pending.isEmpty { return "本组有 \(session.privacy.pending.count) 项撤回待确认，详见隐私中心。" }
+                if session.privacy.blocked || !activity.canSendScores { return "成绩已停发，接续结果请在隐私中心核对。" }
+                if session.privacy.recovered && !session.sharing { return "已恢复身份，本机停发。请核对授权和其他设备未知的待办。" }
                 if friends.offline {
                     if friends.isLoopback(session.url) && FriendsServiceConfig.hasOfficialEndpoint {
                         return "当前小组连接本机联调地址（未启动）· 可点击右上角「+」加入官方托管小组，或在「设置 → 好友榜」移除本机旧组"
                     }
                     return "当前离线 · 恢复连接后自动补传"
                 }
-                return "你已关闭榜单共享"
+                return session.privacy.withdrawn ? "本组共享已撤回" : "本机已停发，服务端授权请在隐私中心核对。"
             }()
             Text(bannerText)
                 .font(.caption)
@@ -731,12 +774,12 @@ struct FriendsView: View {
                 Spacer()
                 Button(friends.challengeSharing ? "停止挑战共享" : "参加挑战") {
                     if friends.challengeSharing {
-                        Task { await friends.changeChallengeSharing(false) }
+                        withdrawingChallenge = friends.activeGroupID
                     } else {
-                        confirmingParticipation = true
+                        confirmingParticipation = friends.activeGroupID
                     }
                 }
-                .disabled(!friends.sharing || friends.pending != nil || friends.busy)
+                .disabled(!friends.challengeSharing && (!friends.sharing || friends.busy || friends.activeSession?.privacy.pending.isEmpty != true))
             }
             if challenge.snapshotDay == activity.today {
                 HStack(spacing: 8) {
@@ -754,8 +797,8 @@ struct FriendsView: View {
 
         if friends.challenge == nil && friends.challengeSharing {
             Button(L10n.t("停止挑战共享", "Stop challenge sharing")) {
-                Task { await friends.changeChallengeSharing(false) }
-            }.disabled(friends.busy || friends.pending != nil)
+                withdrawingChallenge = friends.activeGroupID
+            }
         }
         PairGameView(friends: friends).id(membership.id)
         CustomEventView(friends: friends).id(membership.id)
@@ -1136,15 +1179,19 @@ struct FriendsView: View {
                             HStack(spacing: 8) {
                                 Text(member.nickname)
                                 Spacer()
-                                Button("设为群主…") { transferring = member }
-                                    .disabled(friends.busy || friends.pending != nil)
+                                Button("设为群主…") {
+                                    if let group = friends.activeSession, let role = group.privacy.remote {
+                                        transferring = TransferReview(member: member, group: group.id, title: group.membership.title, role: role)
+                                    }
+                                }
+                                .disabled(friends.busy || friends.pending != nil || friends.offline || friends.activeSession?.privacy.identityVerified != true)
                                 Button("移除…", role: .destructive) { removing = member }
                                     .disabled(friends.busy || friends.pending != nil)
                             }.padding(.vertical, 4)
                         }
                     }.frame(maxHeight: 140)
                 }
-                Text("如需退出小组且仍有其他成员，建议先转让群主再退出。")
+                Text("群主退出前须先转让。转让成功后你仍是普通成员，退出需另行确认。")
                     .font(.caption2).foregroundStyle(.secondary)
             }
             if let notice = friends.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
@@ -1174,18 +1221,20 @@ struct FriendsView: View {
         }
         .alert("转让群主身份？", isPresented: Binding(
             get: { transferring != nil }, set: { if !$0 { transferring = nil } }
-        ), presenting: transferring) { member in
+        ), presenting: transferring) { review in
             Button("取消", role: .cancel) { transferring = nil }
             Button("确认转让", role: .destructive) {
                 transferring = nil
                 Task {
-                    if await friends.transferOwner(to: member.id) {
+                    if friends.activeSession?.id == review.group,
+                       friends.activeSession?.privacy.remote == review.role,
+                       await friends.transferOwner(to: review.member.id, for: review.group) {
                         detail = nil
                     }
                 }
             }
-        } message: { member in
-            Text("转让后，\(member.nickname) 将成为新群主并接管邀请码与成员管理；你将变为普通成员。")
+        } message: { review in
+            Text("转让后，\(review.member.nickname) 将成为「\(review.title)」的新群主并接管邀请码与成员管理。你仍是普通成员，退出需另行确认。")
         }
     }
 
@@ -1218,7 +1267,7 @@ struct FriendsView: View {
     private var recoverySheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("小组身份恢复口令").font(.title3.bold())
-            Text("无需注册账号。若需更换 Mac 或重装系统，可生成一枚 7 天有效的一次性口令，在新设备找回当前小组身份与历史进度；恢复后旧设备凭证将立即失效。")
+            Text("一次性口令 7 天有效。恢复后旧凭证失效，新设备仅恢复小组身份，不恢复发送。旧设备的离线待办无法随口令迁移，请核对服务端状态。")
                 .font(.caption).foregroundStyle(.secondary)
 
             if let reply = generatedRecovery {
