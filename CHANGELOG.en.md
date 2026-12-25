@@ -2,7 +2,41 @@
 
 # Changelog
 
-This changelog documents notable releases of KeyMouseRank. Client bundles follow semantic version `1.5.2` targeting leaderboard server protocol `v1.5`.
+The current public release is [v1.5.2](#v152), which uses leaderboard protocol v1.5. The v1.7 entries below describe local previews. These builds are not available for public download.
+
+---
+
+## [v1.7.2]
+
+**Local preview · Unreleased** · macOS build 178 · Windows x64
+
+- **Key charts** open from the sidebar or the most-used keys in Today. Explore the top keys, risers, newcomers and winning streaks. Select a key to see its usage over 7, 30 or 90 days.
+- The **App changes** view compares two weeks of keystrokes, clicks, cursor distance, wheel steps, continuous scrolling, active time and foreground time. Open an app to inspect daily values. The view uses only existing, authorized data.
+- **Local weekly report** in Reports defaults to the last completed week in Beijing time. It shows a featured key, the busiest day, daily totals and a keyboard heatmap.
+- **Weekly sharing** starts with only total keystrokes selected. Optionally include clicks, cursor distance and wheel steps before copying the image or saving a PNG. The image excludes individual keys, apps and task details.
+
+---
+
+## [v1.7.1]
+
+**Local preview · Unreleased** · macOS build 177 · Windows x64
+
+- **App comparison** shows trends for up to four apps and distinguishes measured zeros from missing or partial days.
+- **Stopwatch** times tasks and creates receipts even with app statistics off. Elapsed time excludes pauses. A task can span midnight. After an interruption, resume the timer manually. Task records stay on this device.
+- **Leaderboard sharing** can be paused per group. Consent and previously uploaded scores remain in place. Requests already in flight may still arrive. Resuming requires an online check and counts only new activity from that point forward.
+- **Withdrawing consent** stops new sends on this device immediately. A matching server receipt confirms deletion. Verifying your identity leaves sharing off until you explicitly authorize it again.
+- **Navigation, menus and dialogs** in Today, Stopwatch, Privacy Center and App statistics now follow each platform’s conventions.
+
+---
+
+## [v1.7.0]
+
+**Local preview · Unreleased** · macOS build 173 · Windows x64
+
+- **Privacy and security** in Today shows tracking and sharing status. Open Privacy Center to change permissions, exclude apps or preview a cleanup. Today hides app names in rankings by default.
+- **App statistics** are off by default. Once enabled, they summarize keystrokes, clicks, cursor movement and scrolling by app and Beijing calendar day. Per-key counts require consent for each app. Shortcuts and time tracking have separate controls.
+- **Local storage** keeps minimal app identifiers, permissions and summaries encrypted on this device. History stays until you clear it. App data is never uploaded or included in leaderboards, personal sync, exports or share cards.
+- **Performance and app identification** improvements reduce redundant refreshes and background writes while tracking. Windows verifies publisher signatures locally to help identify apps.
 
 ---
 
