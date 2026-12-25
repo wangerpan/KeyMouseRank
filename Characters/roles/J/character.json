@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "J",
+  "key": "J",
+  "legend": "J",
+  "group": "letters",
+  "zh": "糖杖鹿",
+  "en": "Jolly",
+  "line": ["长长的糖杖在脚下弯成 J，挂得住一颗星。", "A candy cane bends into the hook of J."],
+  "hello": ["甜不甜呀？", "Candy for you!"],
+  "persona": {
+    "title": "摘星的甜心小鹿",
+    "quote": "我弯起糖杖勾住星星，甜不甜呀？",
+    "accent": "#b8293d"
+  },
+  "colors": ["#ffe3eb", "#ff8492", "#dc4560", "#7c284d"],
+  "look": {
+    "hat": "wool",
+    "eyes": "none",
+    "neck": "bell",
+    "tone": 2
+  },
+  "draw": "cap_J"
+}

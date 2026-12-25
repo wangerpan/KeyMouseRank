@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Backspace",
+  "key": "退格",
+  "legend": "⌫",
+  "group": "system",
+  "zh": "橡皮鳄",
+  "en": "Nibble",
+  "line": ["嘴朝左张开，尾巴擦掉身后的笔迹。", "A left-facing eraser croc sweeps the last mark away."],
+  "hello": ["这笔我擦掉啦。", "One mark gone!"],
+  "persona": {
+    "title": "贪吃的乐天派",
+    "quote": "擦掉烦恼，也爱偷吃橡皮屑。",
+    "accent": "#147851"
+  },
+  "colors": ["#c9ffee", "#42e3ae", "#219887", "#105659"],
+  "look": {
+    "hat": "cap",
+    "eyes": "none",
+    "neck": "longtie",
+    "tone": 3
+  },
+  "draw": "cap_Backspace"
+}

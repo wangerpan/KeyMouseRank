@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "BracketL",
+  "key": "[",
+  "legend": "【 { [",
+  "group": "marks",
+  "zh": "翻页书龙",
+  "en": "Folio",
+  "line": ["方括号撑起书脊，花括号卷成两片书页。", "A square spine opens into curly pages."],
+  "hello": ["从这页读起吧。", "Let's start here."],
+  "persona": {
+    "title": "爱藏书签的龙",
+    "quote": "我用方括号当书脊，花括号作翅膀，带你从这页读起。",
+    "accent": "#264b73"
+  },
+  "colors": ["#efdfff", "#bc9aff", "#8059d6", "#4a287c"],
+  "look": {
+    "hat": "wizard",
+    "eyes": "monocle",
+    "neck": "none",
+    "tone": 1
+  },
+  "draw": "cap_BracketL"
+}

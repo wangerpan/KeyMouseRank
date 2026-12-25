@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num1",
+  "key": "小键盘 1",
+  "legend": "Num 1",
+  "group": "pad",
+  "zh": "领航灯塔",
+  "en": "Beacon",
+  "line": ["灯塔顶端伸出一盏小灯，在雾里照出 1 的斜角。", "A lantern at the top of the tower makes the angled tip of a 1."],
+  "hello": ["跟着光走！", "Fog is clear—follow the beam!"],
+  "persona": {
+    "title": "破雾的守夜人",
+    "quote": "塔尖亮着 1 号灯，浓雾再厚也照得见你。",
+    "accent": "#1a435c"
+  },
+  "colors": ["#fffef4", "#d9ecf7", "#88b5d6", "#425f8a"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "sailor",
+    "tone": 0
+  },
+  "draw": "cap_Num1"
+}

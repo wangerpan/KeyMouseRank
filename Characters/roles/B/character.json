@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "B",
+  "key": "B",
+  "legend": "B",
+  "group": "letters",
+  "zh": "胖胖蜂",
+  "en": "Bumble",
+  "line": ["嗡嗡扇动一大一小两片翅膀，刚好拼成 B。", "Two buzzing wings form the loops of a B."],
+  "hello": ["分你一勺蜂蜜！", "A spoonful of honey!"],
+  "persona": {
+    "title": "爱分甜的胖胖蜂",
+    "quote": "我扇着一大一小两片翅膀，随时分你一勺蜂蜜！",
+    "accent": "#9c5700"
+  },
+  "colors": ["#fff6aa", "#ffce38", "#f68a19", "#a65126"],
+  "look": {
+    "hat": "cap",
+    "eyes": "sun",
+    "neck": "none",
+    "tone": 0
+  },
+  "draw": "bumble"
+}

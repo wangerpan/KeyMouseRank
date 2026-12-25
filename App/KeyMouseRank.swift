@@ -195,7 +195,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             }
         }
         _ = floating
-        activity.conceal = { [weak self] in self?.emergencyHide() }
+        activity.onHideShortcut = { [weak self] in self?.emergencyHide() }
+        activity.onSessionUnavailable = { [weak self] in self?.dismissSensitiveContent() }
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if self?.isHideShortcut(event) == true { self?.emergencyHide(); return nil }
             return event
@@ -317,6 +318,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             hide.target = self
             let center = menu.addItem(withTitle: L10n.t("隐私中心","Privacy center"), action: #selector(privacyFromMenu), keyEquivalent: "")
             center.target = self
+            menu.addItem(stopwatchMenu())
             menu.addItem(withTitle:L10n.t("个人周报","Weekly report"), action:#selector(weekFromMenu), keyEquivalent:"").target = self
         }
         if activity.presentation || activity.sessionHidden {
@@ -404,14 +406,55 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationWillTerminate(_ notification: Notification) { activity.shutdown(clean: friends.canFinishPrivately) }
 
-    func openPrivacy(_ page: String = "center", id: String? = nil, metric: String? = nil, source: String? = nil, homeFocus: String? = nil) {
+    func openPrivacy(_ page: String = "center", id: String? = nil, metric: String? = nil, source: String? = nil, homeFocus: String? = nil, completionDay: String? = nil) {
         guard !activity.presentation && !activity.sessionHidden else { return }
         popover.performClose(nil)
         if workspace.insight != nil { workspace.insight = nil }
         workspace.returnControl = source
         workspace.privacyFocus = homeFocus
-        workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric, navigationID:UUID())
+        workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric, completionDay:completionDay, navigationID:UUID())
         showMainWindow()
+    }
+    private func stopwatchMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title:L10n.t("键鼠秒表","Stopwatch"),action:nil,keyEquivalent:"")
+        let menu=NSMenu()
+        menu.autoenablesItems=false
+        parent.submenu=menu
+        let p=activity.privacy, revision=p.revision
+        func action(_ title:String, _ op:String, _ kind:Int? = nil) {
+            let button=menu.addItem(withTitle:title,action:#selector(stopwatchAction(_:)),keyEquivalent:"")
+            button.target=self
+            var command:[String:Any]=["page":"tasks","action":"task","op":op,"confirmed":true,
+                                      "revision":revision,"timerOnly":true]
+            command["id"]=p.state.taskDraft?.id
+            command["kind"]=kind
+            button.representedObject=command
+        }
+        if !p.permitted || !activity.canControlTask {
+            menu.addItem(withTitle:L10n.t("已暂停或监听不可用","Paused or unavailable"),action:nil,keyEquivalent:"").isEnabled=false
+        } else if p.state.taskDraft == nil {
+            parent.title=L10n.t("开始任务…","Start task…")
+            let kinds=[("专注","Focus"),("编程","Coding"),("写作","Writing"),("设计","Design"),
+                       ("学习","Study"),("会议","Meeting"),("游戏","Gaming"),("其他","Other")]
+            for (index,pair) in kinds.enumerated() { action(L10n.t(pair.0,pair.1),"start",index) }
+        } else {
+            if p.timingTask { action(L10n.t("暂停计时","Pause timer"),"pause") }
+            else { action(L10n.t("继续计时","Resume timer"),"resume") }
+            action(L10n.t("结束并结算","Finish task"),"finish")
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle:L10n.t("打开键鼠秒表","Open stopwatch"),action:#selector(openStopwatch),keyEquivalent:"").target=self
+        return parent
+    }
+    @objc private func openStopwatch() { openPrivacy("tasks") }
+    @objc private func stopwatchAction(_ sender:NSMenuItem) {
+        guard let request=sender.representedObject as? [String:Any] else {return}
+        Task { @MainActor in
+            do {
+                _ = try await activity.privacyRequest(request,friends:friends)
+                if request["op"] as? String == "finish" { openPrivacy("tasks",id:request["id"] as? String) }
+            } catch { openStopwatch() }
+        }
     }
     @objc private func weekFromMenu() { openPrivacy("weekly") }
     @objc private func privacyFromMenu() { openPrivacy() }
@@ -420,7 +463,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             event.modifierFlags.intersection([.control,.command,.shift,.option]) == [.shift,.option]
     }
     @objc func emergencyHide() {
-        guard !activity.presentation || activity.sessionHidden else { return }
+        guard !activity.presentation, !activity.sessionHidden else { return }
+        dismissSensitiveContent()
+        activity.presentPrivately(true)
+        updateStatusItem()
+        if !activity.sessionHidden { showMainWindow() }
+    }
+    private func dismissSensitiveContent() {
         popover.performClose(nil)
         popoverContent = nil
         popover.contentViewController = nil
@@ -432,9 +481,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         ShareWindow.closeWeekly()
         ShareWindow.closeEditor()
         workspace.selectedTab = .today
-        activity.presentPrivately(true, pause: activity.presentationPaused)
-        updateStatusItem()
-        if !activity.sessionHidden { showMainWindow() }
+        workspace.toolBack = nil
+        workspace.homeID = UUID()
     }
     func choosePause() {
         if activity.status == .unauthorized || activity.status == .unavailable || activity.privacy.blocked {

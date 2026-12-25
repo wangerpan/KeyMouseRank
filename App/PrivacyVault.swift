@@ -222,7 +222,38 @@ final class PrivacyVault {
         try initialize(state, replacing: false)
         return state
     }
-    func initialize(_ state: AppPolicy, replacing: Bool) throws {
+    // Stored separately so the receipt format remains readable by v1.7.2.
+    private struct Favorites: Codable, Equatable {
+        let version: Int
+        let revision: UUID
+        let mask: UInt8
+    }
+    private var favoritesFile: URL { directory.appendingPathComponent("task-favorites-v1.sealed") }
+    private let favoritesContext = Data("KeyMouseRank.task-favorites-v1".utf8)
+    private func readFavorites(_ secret: Data) throws -> Favorites {
+        try Self.secure(favoritesFile, directory:false)
+        let box = try AES.GCM.SealedBox(combined:Data(contentsOf:favoritesFile))
+        let bytes = try AES.GCM.open(box, using:SymmetricKey(data:secret), authenticating:favoritesContext)
+        let data = try JSONDecoder().decode(Favorites.self,from:bytes)
+        guard data.version == 1 else { throw PrivacyFailure.unavailable }
+        return data
+    }
+    func favorites() -> UInt8 {
+        guard let item=anchor, item.running else { return 0 }
+        return (try? readFavorites(item.secret).mask) ?? 0
+    }
+    private func replaceFavorites(_ mask: UInt8, secret: Data) throws {
+        let data=Favorites(version:1,revision:UUID(),mask:mask)
+        let box=try AES.GCM.seal(JSONEncoder().encode(data),using:SymmetricKey(data:secret),authenticating:favoritesContext)
+        guard let bytes=box.combined else { throw PrivacyFailure.unavailable }
+        try atomic(bytes,to:favoritesFile)
+        guard try readFavorites(secret) == data else { throw PrivacyFailure.unavailable }
+    }
+    func saveFavorites(_ mask: UInt8) throws {
+        guard let item=anchor, item.running, try credentials() == item else { throw PrivacyFailure.unavailable }
+        try replaceFavorites(mask,secret:item.secret)
+    }
+    func initialize(_ state: AppPolicy, replacing: Bool, favorites: UInt8 = 0) throws {
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let previous = try credentials()
         let add = previous == nil
@@ -242,7 +273,10 @@ final class PrivacyVault {
         if synthetic, rejectTestReplacement { throw PrivacyFailure.unavailable }
         #endif
         try replace(state, key: secret)
-        if replacing { try publish(item) }
+        if replacing {
+            try replaceFavorites(favorites,secret:secret)
+            try publish(item)
+        }
         try collect(state)
         if !synthetic { UserDefaults.standard.set(true, forKey: "kmr.privacy.initialized") }
     }

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Period",
+  "key": ".",
+  "legend": "》 > .",
+  "group": "marks",
+  "zh": "珍珠贝贝",
+  "en": "Pearlie",
+  "line": ["圆点变成珍珠，「>」是贝壳，「》」是双层壳边。", "A tiny dot nestled inside the > and 》 shell."],
+  "hello": ["今天也闪闪发光！", "Shine on!"],
+  "persona": {
+    "title": "慢热的收藏家",
+    "quote": "悄悄珍藏每一个圆满的句号。",
+    "accent": "#b23c74"
+  },
+  "colors": ["#ffe5ee", "#ff9ac3", "#e9639c", "#872b65"],
+  "look": {
+    "hat": "bow",
+    "eyes": "none",
+    "neck": "leaf",
+    "tone": 3
+  },
+  "draw": "pearlie"
+}

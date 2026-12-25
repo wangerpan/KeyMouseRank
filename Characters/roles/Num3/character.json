@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num3",
+  "key": "小键盘 3",
+  "legend": "Num 3",
+  "group": "pad",
+  "zh": "三叶气垫车",
+  "en": "Tri-Hover",
+  "line": ["两层气囊鼓出 3 的弧线，车把正好嵌在腰间。", "Two air cushions curl into a 3 around a little handlebar."],
+  "hello": ["气垫充好啦！", "Cushions inflated—hovering off!"],
+  "persona": {
+    "title": "弹跳十足的飞车手",
+    "quote": "双层气囊鼓成 3，三叶扇一转就能贴地飞！",
+    "accent": "#b84318"
+  },
+  "colors": ["#ebffda", "#7ef0a6", "#1ec28b", "#146e68"],
+  "look": {
+    "hat": "cap",
+    "eyes": "none",
+    "neck": "tie",
+    "tone": 4
+  },
+  "draw": "cap_Num3"
+}

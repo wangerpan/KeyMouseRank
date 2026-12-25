@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F4",
+  "key": "F4",
+  "legend": "F4",
+  "group": "function",
+  "zh": "星光门",
+  "en": "Fold Door",
+  "line": ["小门一折，门后露出一片星空。", "A folded door opens onto a sky full of stars."],
+  "hello": ["谢幕啦，穿过这扇门吧！", "Curtain call—step right through!"],
+  "persona": {
+    "title": "通往星夜的折叠门",
+    "quote": "吱呀一折，门后整片星空都为你亮起！",
+    "accent": "#283b82"
+  },
+  "colors": ["#cfe6ff", "#5c9cff", "#2e5cc4", "#1b2e70"],
+  "look": {
+    "hat": "wizard",
+    "eyes": "monocle",
+    "neck": "tie",
+    "tone": 2
+  },
+  "draw": "cap_F4"
+}

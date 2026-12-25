@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "N",
+  "key": "N",
+  "legend": "N",
+  "group": "letters",
+  "zh": "山谷龙",
+  "en": "Nori",
+  "line": ["两段竖起的身体连着一条斜背，像走过山谷的 N。", "A long diagonal back joins the uprights of N."],
+  "hello": ["山那头见。", "Over the ridge!"],
+  "persona": {
+    "title": "穿行云岭的龙君",
+    "quote": "我用龙脊跨过山谷成N，山那头见。",
+    "accent": "#0f6b6e"
+  },
+  "colors": ["#afffff", "#42dded", "#188dd0", "#243286"],
+  "look": {
+    "hat": "bucket",
+    "eyes": "pilot",
+    "neck": "none",
+    "tone": 4
+  },
+  "draw": "cap_N"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num8",
+  "key": "小键盘 8",
+  "legend": "Num 8",
+  "group": "pad",
+  "zh": "双舱漫游车",
+  "en": "Twin Rover",
+  "line": ["两层太空舱叠成 8，小履带准备爬上月球。", "Two stacked pods form an 8 on a pair of lunar tracks."],
+  "hello": ["准备登月！", "Both pods pressurized—ready to rove!"],
+  "persona": {
+    "title": "梦想登月的双层漫游车",
+    "quote": "我把两层太空舱叠成8字，踩着小履带去月球散步！",
+    "accent": "#2b4c7e"
+  },
+  "colors": ["#eef0ff", "#a9b4ff", "#636ae8", "#2d327d"],
+  "look": {
+    "hat": "none",
+    "eyes": "pilot",
+    "neck": "phones",
+    "tone": 0
+  },
+  "draw": "cap_Num8"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num2",
+  "key": "小键盘 2",
+  "legend": "Num 2",
+  "group": "pad",
+  "zh": "天鹅脚踏艇",
+  "en": "Swan Boat",
+  "line": ["天鹅的长脖子弯成 2，脚下是滑过湖面的船身。", "A swan neck curves into a 2 above a flat pedal-boat hull."],
+  "hello": ["一起踩水花！", "Pedal up some spray—let's cruise!"],
+  "persona": {
+    "title": "爱划水的优雅派",
+    "quote": "脖子弯成漂亮的 2，脚踏板越踩越来劲！",
+    "accent": "#1d5e7a"
+  },
+  "colors": ["#fff9dc", "#ffdf85", "#ff9a52", "#c24e44"],
+  "look": {
+    "hat": "none",
+    "eyes": "heart",
+    "neck": "wreath",
+    "tone": 0
+  },
+  "draw": "cap_Num2"
+}

@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit5",
+  "key": "5",
+  "legend": "% 5",
+  "group": "digits",
+  "zh": "滑板壁虎",
+  "en": "Kickflip",
+  "line": [
+    "小壁虎卷成 5，斜板与两只车轮拼出百分号。",
+    "A gecko curls into a 5. The slanted board and wheels make a percent sign."
+  ],
+  "hello": ["一起去滑板场！", "Watch this kickflip!"],
+  "persona": {
+    "title": "爱炫技的滑板壁虎",
+    "quote": "我把身子卷成5，斜板配双轮正好是个%！",
+    "accent": "#1a7a4c"
+  },
+  "colors": ["#f7ffbf", "#a6ec52", "#40b649", "#1d6b47"],
+  "look": {
+    "hat": "none",
+    "eyes": "sun",
+    "neck": "phones",
+    "tone": 0
+  },
+  "draw": "cap_Digit5"
+}

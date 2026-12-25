@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Quote",
+  "key": "'",
+  "legend": "\" '",
+  "group": "marks",
+  "zh": "引语精灵",
+  "en": "Echo",
+  "line": ["一对引号化成耳朵，单引号是它飘起的小尾巴。", "Quote marks perk up as ears and a little tail."],
+  "hello": ["想说就说吧。", "Tell me a story."],
+  "persona": {
+    "title": "爱记悄悄话的精灵",
+    "quote": "一对引号是我的大耳朵，单引号尾巴轻飘，想说就说吧。",
+    "accent": "#5d3f7a"
+  },
+  "colors": ["#fceaff", "#e5beff", "#9179e9", "#593699"],
+  "look": {
+    "hat": "none",
+    "eyes": "heart",
+    "neck": "longtie",
+    "tone": 0
+  },
+  "draw": "cap_Quote"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Delete",
+  "key": "向前删除",
+  "legend": "Del",
+  "group": "system",
+  "zh": "向前鲨",
+  "en": "Chomp",
+  "line": ["朝右的大嘴咬住前进箭头，背鳍跟着摇摆。", "A right-facing shark chomps the next arrow."],
+  "hello": ["前面我来清理！", "Path cleared!"],
+  "persona": {
+    "title": "勇往直前的清道夫",
+    "quote": "我是Del向前鲨，前面挡路的统统咬掉！",
+    "accent": "#125e6e"
+  },
+  "colors": ["#cefaff", "#68b9ff", "#3677d4", "#304884"],
+  "look": {
+    "hat": "none",
+    "eyes": "pixel",
+    "neck": "phones",
+    "tone": 4
+  },
+  "draw": "cap_Delete"
+}

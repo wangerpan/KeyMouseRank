@@ -77,17 +77,25 @@ pub mod platform {
         }
     }
 
-    fn hide_suspended_panel(state: &HookState) {
+    fn session_notification(wparam: usize, apply: fn(&Arc<Mutex<ActivityEngine>>, usize)) {
+        let Some(lock) = HOOK_STATE.get() else { return };
+        let Ok(mut state) = lock.lock() else { return };
+        let unavailable = || state.engine.lock().ok().map(|e| {
+            e.session_locked || e.session_disconnected || e.is_suspended
+        });
+        let before = unavailable();
+        apply(&state.engine, wparam);
+        let after = unavailable();
+        // Ignore unrelated power broadcasts and partial resumes (e.g. awake but still locked).
+        if after.is_some() && before == after { return; }
+        state.discard();
+        let app = state.app_handle.clone();
+        drop(state);
         crate::win_identity::invalidate();
-        if state
-            .engine
-            .lock()
-            .is_ok_and(|e| e.session_locked || e.session_disconnected || e.is_suspended)
-        {
-            if let Some(app) = state.app_handle.as_ref() {
-                crate::conceal_windows(app);
-            }
-        } else if let Some(app) = state.app_handle.as_ref() {
+        let Some(app) = app else { return };
+        if after.unwrap_or(true) {
+            crate::privacy_api::session_unavailable(&app);
+        } else {
             let _ = app.emit_to("main", "privacy-changed", ());
         }
     }
@@ -268,23 +276,11 @@ pub mod platform {
                 0
             }
             WM_POWERBROADCAST => {
-                if let Some(lock) = HOOK_STATE.get() {
-                    if let Ok(mut state) = lock.lock() {
-                        state.discard();
-                        win_session::handle_power_event(&state.engine, wparam);
-                        hide_suspended_panel(&state);
-                    }
-                }
+                session_notification(wparam, win_session::handle_power_event);
                 1
             }
             WM_WTSSESSION_CHANGE => {
-                if let Some(lock) = HOOK_STATE.get() {
-                    if let Ok(mut state) = lock.lock() {
-                        state.discard();
-                        win_session::handle_wts_session_event(&state.engine, wparam);
-                        hide_suspended_panel(&state);
-                    }
-                }
+                session_notification(wparam, win_session::handle_wts_session_event);
                 0
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),

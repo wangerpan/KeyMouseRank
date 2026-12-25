@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1100" viewBox="0 0 1200 1100" role="img" aria-labelledby="t d"><title id="t">隐私状态转换图</title><desc id="d">采集、展示与发送各有独立条件。每次解除限制，都要重新检查其他原因。</desc><defs>
+<marker id="m026A5B" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#026A5B"/></marker>
+<marker id="m215AD3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#215AD3"/></marker>
+<marker id="mB33441" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#B33441"/></marker>
+<marker id="m965106" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#965106"/></marker>
+<marker id="m536885" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#536885"/></marker>
+</defs><g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="1200" height="1100" fill="white" stroke="none" stroke-width="1.4" rx="0"/>
+<rect x="40" y="38" width="7" height="56" fill="#215AD3" stroke="none" stroke-width="1.4" rx="3"/>
+<text x="64" y="62" fill="#142947" text-anchor="start" font-size="28" font-weight="700">隐私状态转换图</text>
+<text x="64" y="92" fill="#536885" text-anchor="start" font-size="16" font-weight="450">采集、展示与发送各有独立条件。每次解除限制，都要重新检查其他原因。</text>
+<text x="1158" y="58" fill="#536885" text-anchor="end" font-size="16" font-weight="550">键鼠趣味榜    /    V1.7.0    ·    R4.1</text>
+<text x="1158" y="90" fill="#215AD3" text-anchor="end" font-size="16" font-weight="650">隐私设计      01 / 02</text>
+<path d="M40 116 H1160" fill="none" stroke="#DCE5F1" stroke-width="2.3" stroke-linejoin="round"/>
+<text x="40" y="153" fill="#215AD3" text-anchor="start" font-size="18" font-weight="700">01</text>
+<text x="80" y="153" fill="#142947" text-anchor="start" font-size="19" font-weight="700">启动时先暂停</text>
+<text x="1159" y="153" fill="#536885" text-anchor="end" font-size="15" font-weight="500">首次安装默认关闭应用统计、逐键、组合与时长</text>
+<rect x="40" y="175" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="59" y="208" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">核对上次状态</text>
+<text x="59" y="239" fill="#142947" text-anchor="start" font-size="16" font-weight="450">会话、来源、密钥和库代次</text>
+<text x="59" y="264" fill="#142947" text-anchor="start" font-size="16" font-weight="450">检查清理进度与未完成意图</text>
+<rect x="440" y="175" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="459" y="208" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">先写运行标记</text>
+<text x="459" y="239" fill="#142947" text-anchor="start" font-size="16" font-weight="450">独立保存并验证本轮运行状态</text>
+<text x="459" y="264" fill="#142947" text-anchor="start" font-size="16" font-weight="450">不含应用名、组名或输入信息</text>
+<rect x="840" y="175" width="320" height="110" fill="#E5F7F1" stroke="#9DD8C8" stroke-width="1.4" rx="14"/>
+<text x="859" y="208" fill="#026A5B" text-anchor="start" font-size="21" font-weight="680">允许已核实的范围</text>
+<text x="859" y="239" fill="#142947" text-anchor="start" font-size="16" font-weight="450">无异常且标记已可靠保存</text>
+<text x="859" y="264" fill="#142947" text-anchor="start" font-size="16" font-weight="450">全局、应用、各组分别判定</text>
+<path d="M360 230 h76" fill="none" stroke="#215AD3" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m215AD3)"/>
+<path d="M760 230 h76" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<text x="400" y="215" fill="#215AD3" text-anchor="middle" font-size="15" font-weight="600">正常</text>
+<text x="800" y="215" fill="#026A5B" text-anchor="middle" font-size="15" font-weight="600">通过</text>
+<path d="M200 285 V342" fill="none" stroke="#B33441" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#mB33441)"/>
+<text x="200" y="319" fill="#B33441" text-anchor="middle" font-size="15" font-weight="600">异常退出或状态缺失</text>
+<path d="M600 285 V313 H335 V342" fill="none" stroke="#B33441" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#mB33441)"/>
+<text x="471" y="304" fill="#B33441" text-anchor="middle" font-size="15" font-weight="600">写入失败</text>
+<rect x="40" y="345" width="320" height="110" fill="#FFF0F1" stroke="#F2B6BC" stroke-width="1.4" rx="14"/>
+<text x="59" y="378" fill="#B33441" text-anchor="start" font-size="21" font-weight="680">保护性暂停</text>
+<text x="59" y="409" fill="#142947" text-anchor="start" font-size="16" font-weight="450">不新增、不发成绩、不恢复旧权限</text>
+<text x="59" y="434" fill="#142947" text-anchor="start" font-size="16" font-weight="450">保留可信排除与已确认待办</text>
+<rect x="440" y="345" width="320" height="110" fill="#FFF6E5" stroke="#EBCB93" stroke-width="1.4" rx="14"/>
+<text x="459" y="378" fill="#965106" text-anchor="start" font-size="21" font-weight="680">修复并核对</text>
+<text x="459" y="409" fill="#142947" text-anchor="start" font-size="16" font-weight="450">续办未完成清理，重选缺失规则</text>
+<text x="459" y="434" fill="#142947" text-anchor="start" font-size="16" font-weight="450">重置后须另行确认恢复</text>
+<rect x="840" y="345" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="859" y="378" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">重新检查全部条件</text>
+<text x="859" y="409" fill="#142947" text-anchor="start" font-size="16" font-weight="450">重新验证标记、版本及暂停原因</text>
+<text x="859" y="434" fill="#142947" text-anchor="start" font-size="16" font-weight="450">仍有疑问继续暂停，绝不补算</text>
+<path d="M360 400 h76" fill="none" stroke="#965106" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m965106)"/>
+<path d="M760 400 h76" fill="none" stroke="#215AD3" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m215AD3)"/>
+<path d="M1000 345 V289" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<text x="1069" y="319" fill="#026A5B" text-anchor="middle" font-size="15" font-weight="600">核对通过</text>
+<text x="40" y="506" fill="#215AD3" text-anchor="start" font-size="18" font-weight="700">02</text>
+<text x="80" y="506" fill="#142947" text-anchor="start" font-size="19" font-weight="700">运行中改变权限</text>
+<text x="1159" y="506" fill="#536885" text-anchor="end" font-size="15" font-weight="500">正常退出最后写入完成状态。强退或保存失败，下次先核对</text>
+<rect x="40" y="528" width="320" height="110" fill="#FFF0F1" stroke="#F2B6BC" stroke-width="1.4" rx="14"/>
+<text x="59" y="561" fill="#B33441" text-anchor="start" font-size="21" font-weight="680">收紧、停发或排除</text>
+<text x="59" y="592" fill="#142947" text-anchor="start" font-size="16" font-weight="450">先在本机阻断，隔离旧队列</text>
+<text x="59" y="617" fill="#142947" text-anchor="start" font-size="16" font-weight="450">再保存新版本，失败仍限制</text>
+<rect x="440" y="528" width="320" height="110" fill="#E5F7F1" stroke="#9DD8C8" stroke-width="1.4" rx="14"/>
+<text x="459" y="561" fill="#026A5B" text-anchor="start" font-size="21" font-weight="680">按当前有效范围处理</text>
+<text x="459" y="592" fill="#142947" text-anchor="start" font-size="16" font-weight="450">全局暂停同时阻断应用和时长</text>
+<text x="459" y="617" fill="#142947" text-anchor="start" font-size="16" font-weight="450">只停应用时完全排除仍有效</text>
+<rect x="840" y="528" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="859" y="561" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">开启或扩大范围</text>
+<text x="859" y="592" fill="#142947" text-anchor="start" font-size="16" font-weight="450">重算八项影响，单独取得同意</text>
+<text x="859" y="617" fill="#142947" text-anchor="start" font-size="16" font-weight="450">先可靠保存新版本，再允许新增</text>
+<path d="M360 583 H436" fill="none" stroke="#B33441" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#mB33441)"/>
+<path d="M840 583 H764" fill="none" stroke="#215AD3" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m215AD3)"/>
+<text x="399" y="568" fill="#B33441" text-anchor="middle" font-size="15" font-weight="600">即时</text>
+<text x="801" y="568" fill="#215AD3" text-anchor="middle" font-size="15" font-weight="600">已保存</text>
+<path d="M600 638 V694" fill="none" stroke="#965106" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m965106)"/>
+<text x="463" y="671" fill="#965106" text-anchor="middle" font-size="15" font-weight="600">锁屏、失权、敏感流程或暂停</text>
+<rect x="40" y="697" width="320" height="110" fill="#FFF6E5" stroke="#EBCB93" stroke-width="1.4" rx="14"/>
+<text x="59" y="730" fill="#965106" text-anchor="start" font-size="21" font-weight="680">重置或重建</text>
+<text x="59" y="761" fill="#142947" text-anchor="start" font-size="16" font-weight="450">先在库外保存恢复限制</text>
+<text x="59" y="786" fill="#142947" text-anchor="start" font-size="16" font-weight="450">保护丢失，须重新核对</text>
+<rect x="440" y="697" width="320" height="110" fill="#FFF6E5" stroke="#EBCB93" stroke-width="1.4" rx="14"/>
+<text x="459" y="730" fill="#965106" text-anchor="start" font-size="21" font-weight="680">暂停原因可以叠加</text>
+<text x="459" y="761" fill="#142947" text-anchor="start" font-size="16" font-weight="450">清空待决输入，定时到期</text>
+<text x="459" y="786" fill="#142947" text-anchor="start" font-size="16" font-weight="450">只解除相应的一个原因</text>
+<rect x="840" y="697" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="859" y="730" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">重新判断是否恢复</text>
+<text x="859" y="761" fill="#142947" text-anchor="start" font-size="16" font-weight="450">会话和权限均有效才恢复</text>
+<text x="859" y="786" fill="#142947" text-anchor="start" font-size="16" font-weight="450">局部暂停只限制对应范围</text>
+<path d="M360 752 h76" fill="none" stroke="#965106" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m965106)"/>
+<path d="M760 752 h76" fill="none" stroke="#215AD3" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m215AD3)"/>
+<path d="M1000 697 V668 H742 V641" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<text x="923" y="658" fill="#026A5B" text-anchor="middle" font-size="15" font-weight="600">条件满足</text>
+<text x="40" y="856" fill="#215AD3" text-anchor="start" font-size="18" font-weight="700">03</text>
+<text x="80" y="856" fill="#142947" text-anchor="start" font-size="19" font-weight="700">展示与共享分别处理</text>
+<text x="1159" y="856" fill="#536885" text-anchor="end" font-size="15" font-weight="500">演示保护可选择额外暂停。撤回需要对应范围的有效回执</text>
+<rect x="40" y="878" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="59" y="911" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">紧急隐藏</text>
+<text x="59" y="942" fill="#142947" text-anchor="start" font-size="16" font-weight="450">立即遮挡并清除旧视图与草稿</text>
+<text x="59" y="967" fill="#142947" text-anchor="start" font-size="16" font-weight="450">冻结数字时匿名风险仍更新</text>
+<rect x="440" y="878" width="320" height="110" fill="#FFF6E5" stroke="#EBCB93" stroke-width="1.4" rx="14"/>
+<text x="459" y="911" fill="#965106" text-anchor="start" font-size="21" font-weight="680">按组、按项目停发</text>
+<text x="459" y="942" fill="#142947" text-anchor="start" font-size="16" font-weight="450">本机先停，服务状态单独核对</text>
+<text x="459" y="967" fill="#142947" text-anchor="start" font-size="16" font-weight="450">恢复身份时保留原撤回意图</text>
+<rect x="840" y="878" width="320" height="110" fill="#E5F7F1" stroke="#9DD8C8" stroke-width="1.4" rx="14"/>
+<text x="859" y="911" fill="#026A5B" text-anchor="start" font-size="21" font-weight="680">核对撤回结果</text>
+<text x="859" y="942" fill="#142947" text-anchor="start" font-size="16" font-weight="450">匹配时仅完成对应项目</text>
+<text x="859" y="967" fill="#142947" text-anchor="start" font-size="16" font-weight="450">超时、凭证失效或缺字段仍待核对</text>
+<path d="M760 933 H836" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<text x="800" y="918" fill="#026A5B" text-anchor="middle" font-size="15" font-weight="600">回执</text>
+<rect x="40" y="1016" width="1120" height="54" fill="#F2F6FC" stroke="none" stroke-width="1.4" rx="10"/>
+<text x="60" y="1050" fill="#142947" text-anchor="start" font-size="18" font-weight="680">恢复的底线</text>
+<text x="202" y="1050" fill="#142947" text-anchor="start" font-size="17" font-weight="450">解锁、联网、找回身份和时间到期均不能代替重新同意，也不能证明服务端已删除。</text>
+</g></svg>

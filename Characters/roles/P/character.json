@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "P",
+  "key": "P",
+  "legend": "P",
+  "group": "letters",
+  "zh": "泡泡企鹅",
+  "en": "Pip",
+  "line": ["长柄上的企鹅吹出一颗圆泡泡，正好撑起 P。", "A penguin on a pole puffs up the loop of P."],
+  "hello": ["噗，别戳破哦！", "Don't pop it!"],
+  "persona": {
+    "title": "爱吹泡泡的企鹅",
+    "quote": "我站稳长柄深吸气，吹出圆泡泡撑起 P。",
+    "accent": "#1b5c94"
+  },
+  "colors": ["#cefaff", "#68b9ff", "#3677d4", "#304884"],
+  "look": {
+    "hat": "beret",
+    "eyes": "none",
+    "neck": "phones",
+    "tone": 4
+  },
+  "draw": "cap_P"
+}

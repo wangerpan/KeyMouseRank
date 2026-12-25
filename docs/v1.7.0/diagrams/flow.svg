@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1100" viewBox="0 0 1200 1100" role="img" aria-labelledby="t d"><title id="t">数据流向图</title><desc id="d">只为获准目的作即时判断。应用数据与不含软件身份的全局及好友累计分开处理。</desc><defs>
+<marker id="m026A5B" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#026A5B"/></marker>
+<marker id="m215AD3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#215AD3"/></marker>
+<marker id="mB33441" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#B33441"/></marker>
+<marker id="m965106" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#965106"/></marker>
+<marker id="m536885" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#536885"/></marker>
+</defs><g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="1200" height="1100" fill="white" stroke="none" stroke-width="1.4" rx="0"/>
+<rect x="40" y="38" width="7" height="56" fill="#215AD3" stroke="none" stroke-width="1.4" rx="3"/>
+<text x="64" y="62" fill="#142947" text-anchor="start" font-size="28" font-weight="700">数据流向图</text>
+<text x="64" y="92" fill="#536885" text-anchor="start" font-size="16" font-weight="450">只为获准目的作即时判断。应用数据与不含软件身份的全局及好友累计分开处理。</text>
+<text x="1158" y="58" fill="#536885" text-anchor="end" font-size="16" font-weight="550">键鼠趣味榜    /    V1.7.0    ·    R4.1</text>
+<text x="1158" y="90" fill="#215AD3" text-anchor="end" font-size="16" font-weight="650">隐私设计      02 / 02</text>
+<path d="M40 116 H1160" fill="none" stroke="#DCE5F1" stroke-width="2.3" stroke-linejoin="round"/>
+<text x="40" y="153" fill="#215AD3" text-anchor="start" font-size="18" font-weight="700">01</text>
+<text x="80" y="153" fill="#142947" text-anchor="start" font-size="19" font-weight="700">先过滤，再计数</text>
+<text x="1159" y="153" fill="#536885" text-anchor="end" font-size="15" font-weight="500">不保存输入原文、逐次时刻、窗口标题、网址、坐标轨迹或设备指纹</text>
+<rect x="40" y="175" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="59" y="208" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">即时信号</text>
+<text x="59" y="239" fill="#142947" text-anchor="start" font-size="16" font-weight="450">有效键鼠操作与前台变化</text>
+<text x="59" y="264" fill="#142947" text-anchor="start" font-size="16" font-weight="450">未授权不枚举软件，按需识别</text>
+<rect x="440" y="175" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="459" y="208" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">会话与保护检查</text>
+<text x="459" y="239" fill="#142947" text-anchor="start" font-size="16" font-weight="450">运行状态、监听、暂停、安全输入</text>
+<text x="459" y="264" fill="#142947" text-anchor="start" font-size="16" font-weight="450">本产品的敏感流程也先阻断</text>
+<rect x="840" y="175" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="859" y="208" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">按需核对前台与接收方</text>
+<text x="859" y="239" fill="#142947" text-anchor="start" font-size="16" font-weight="450">键盘看前台，点击和滚动看接收方</text>
+<text x="859" y="264" fill="#142947" text-anchor="start" font-size="16" font-weight="450">位移按前台分段，先判两端排除</text>
+<path d="M360 230 h76" fill="none" stroke="#215AD3" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m215AD3)"/>
+<path d="M760 230 h76" fill="none" stroke="#215AD3" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m215AD3)"/>
+<path d="M600 285 V316 H200 V345" fill="none" stroke="#B33441" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#mB33441)"/>
+<text x="390" y="306" fill="#B33441" text-anchor="middle" font-size="15" font-weight="600">受保护或未就绪</text>
+<path d="M1000 285 V316 H600 V345" fill="none" stroke="#965106" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m965106)"/>
+<text x="795" y="306" fill="#965106" text-anchor="middle" font-size="15" font-weight="600">排除或接收目标不明</text>
+<path d="M1000 285 V345" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<text x="1073" y="320" fill="#026A5B" text-anchor="middle" font-size="15" font-weight="600">符合条件</text>
+<rect x="40" y="348" width="320" height="110" fill="#FFF0F1" stroke="#F2B6BC" stroke-width="1.4" rx="14"/>
+<text x="59" y="381" fill="#B33441" text-anchor="start" font-size="21" font-weight="680">全停或截断</text>
+<text x="59" y="412" fill="#142947" text-anchor="start" font-size="16" font-weight="450">保护配置不可信时全部暂停</text>
+<text x="59" y="437" fill="#142947" text-anchor="start" font-size="16" font-weight="450">切换、暂停、跨日清空相关缓冲</text>
+<rect x="440" y="348" width="320" height="110" fill="#FFF6E5" stroke="#EBCB93" stroke-width="1.4" rx="14"/>
+<text x="459" y="381" fill="#965106" text-anchor="start" font-size="21" font-weight="680">保护优先</text>
+<text x="459" y="412" fill="#142947" text-anchor="start" font-size="16" font-weight="450">任一方排除，或有排除且目标未知</text>
+<text x="459" y="437" fill="#142947" text-anchor="start" font-size="16" font-weight="450">丢弃操作。无排除时未知仅入全局</text>
+<rect x="840" y="348" width="320" height="110" fill="#E5F7F1" stroke="#9DD8C8" stroke-width="1.4" rx="14"/>
+<text x="859" y="381" fill="#026A5B" text-anchor="start" font-size="21" font-weight="680">按有效权限分流</text>
+<text x="859" y="412" fill="#142947" text-anchor="start" font-size="16" font-weight="450">无应用授权或仅全局只走左路</text>
+<text x="859" y="437" fill="#142947" text-anchor="start" font-size="16" font-weight="450">可信身份且获准才进入应用区</text>
+<path d="M1000 458 V478 H22 V630 H37" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<path d="M1000 478 H1186 V630 H1163" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<text x="40" y="539" fill="#215AD3" text-anchor="start" font-size="18" font-weight="700">02</text>
+<text x="80" y="539" fill="#142947" text-anchor="start" font-size="19" font-weight="700">分别累计，不补算历史</text>
+<text x="1159" y="539" fill="#536885" text-anchor="end" font-size="15" font-weight="500">未知目标不沿用上一款。后台滚动不增加任何软件的前台活跃</text>
+<rect x="40" y="562" width="520" height="110" fill="#E5F7F1" stroke="#9DD8C8" stroke-width="1.4" rx="14"/>
+<text x="59" y="595" fill="#026A5B" text-anchor="start" font-size="21" font-weight="680">全局与已授权组内累计</text>
+<text x="59" y="626" fill="#142947" text-anchor="start" font-size="16" font-weight="450">不带应用身份。全局计数、热力图、成长沿用原规则</text>
+<text x="59" y="651" fill="#142947" text-anchor="start" font-size="16" font-weight="450">按组按日，挑战本机可留有效键频，整表不上传</text>
+<rect x="640" y="562" width="520" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="659" y="595" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">本机应用保护区</text>
+<text x="659" y="626" fill="#142947" text-anchor="start" font-size="16" font-weight="450">按北京日期和软件汇总键鼠。逐键及组合按单款授权</text>
+<text x="659" y="651" fill="#142947" text-anchor="start" font-size="16" font-weight="450">时长单独授权，静读也可记录停留。有效前台输入决定活跃</text>
+<path d="M300 672 V725" fill="none" stroke="#026A5B" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m026A5B)"/>
+<text x="391" y="705" fill="#026A5B" text-anchor="middle" font-size="15" font-weight="600">逐组核对</text>
+<path d="M900 672 V725" fill="none" stroke="#215AD3" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m215AD3)"/>
+<text x="991" y="705" fill="#215AD3" text-anchor="middle" font-size="15" font-weight="600">最少字段</text>
+<rect x="40" y="728" width="520" height="110" fill="#E5F7F1" stroke="#9DD8C8" stroke-width="1.4" rx="14"/>
+<text x="59" y="761" fill="#026A5B" text-anchor="start" font-size="21" font-weight="680">仅通过原有授权出口</text>
+<text x="59" y="792" fill="#142947" text-anchor="start" font-size="16" font-weight="450">好友只发本组获准字段。个人同步、分享各自核对</text>
+<text x="59" y="817" fill="#142947" text-anchor="start" font-size="16" font-weight="450">发送前再验身份、授权和批次，待撤项目禁止重放</text>
+<rect x="640" y="728" width="520" height="110" fill="#FFF0F1" stroke="#F2B6BC" stroke-width="1.4" rx="14"/>
+<text x="659" y="761" fill="#B33441" text-anchor="start" font-size="21" font-weight="680">仅供本机查看和清理</text>
+<text x="659" y="792" fill="#142947" text-anchor="start" font-size="16" font-weight="450">不进入好友、同步、导出、分享、组件、日志或诊断</text>
+<text x="659" y="817" fill="#142947" text-anchor="start" font-size="16" font-weight="450">应用标识、映射、时长、排名和授权信息同样受限</text>
+<text x="40" y="887" fill="#215AD3" text-anchor="start" font-size="18" font-weight="700">03</text>
+<text x="80" y="887" fill="#142947" text-anchor="start" font-size="19" font-weight="700">清除后仍需分别核对</text>
+<text x="1159" y="887" fill="#536885" text-anchor="end" font-size="15" font-weight="500">两种本机清除都保留保护规则和好友撤回待办。系统与人工副本另行披露</text>
+<rect x="40" y="908" width="320" height="110" fill="#EDF3FF" stroke="#B7CEF8" stroke-width="1.4" rx="14"/>
+<text x="59" y="941" fill="#215AD3" text-anchor="start" font-size="21" font-weight="680">普通清除</text>
+<text x="59" y="972" fill="#142947" text-anchor="start" font-size="16" font-weight="450">清个人与应用历史、撤销明细及时长</text>
+<text x="59" y="997" fill="#142947" text-anchor="start" font-size="16" font-weight="450">保留按组累计与本机挑战键频</text>
+<rect x="440" y="908" width="320" height="110" fill="#FFF6E5" stroke="#EBCB93" stroke-width="1.4" rx="14"/>
+<text x="459" y="941" fill="#965106" text-anchor="start" font-size="21" font-weight="680">明确扩大本机清除范围</text>
+<text x="459" y="972" fill="#142947" text-anchor="start" font-size="16" font-weight="450">另清组内累计、键频及旧待发成绩</text>
+<text x="459" y="997" fill="#142947" text-anchor="start" font-size="16" font-weight="450">在途另核，接续不明则停发</text>
+<rect x="840" y="908" width="320" height="110" fill="#E5F7F1" stroke="#9DD8C8" stroke-width="1.4" rx="14"/>
+<text x="859" y="941" fill="#026A5B" text-anchor="start" font-size="21" font-weight="680">远端另行撤回</text>
+<text x="859" y="972" fill="#142947" text-anchor="start" font-size="16" font-weight="450">本机清除不删除远端成绩</text>
+<text x="859" y="997" fill="#142947" text-anchor="start" font-size="16" font-weight="450">逐项确认，不能用联网代替回执</text>
+<path d="M360 963 H436" fill="none" stroke="#965106" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#m965106)"/>
+<text x="400" y="948" fill="#965106" text-anchor="middle" font-size="15" font-weight="600">另选</text>
+<text x="40" y="1065" fill="#536885" text-anchor="start" font-size="17" font-weight="550">应用汇总默认关闭。授权后仅存本机，长期保留至手动清理。普通导入不得恢复已删应用记录。</text>
+</g></svg>

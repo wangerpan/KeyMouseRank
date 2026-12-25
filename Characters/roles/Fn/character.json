@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Fn",
+  "key": "Fn",
+  "legend": "Fn",
+  "group": "system",
+  "zh": "小小行星",
+  "en": "Atlas",
+  "line": ["地球键的经纬线变成一圈环绕小行星的轨道。", "Globe lines orbit a planet full of hidden functions."],
+  "hello": ["换条轨道看看。", "Try another orbit."],
+  "persona": {
+    "title": "爱逛星系的漫游者",
+    "quote": "我是Fn，顺着经纬线去捉一颗流星！",
+    "accent": "#2d3a7a"
+  },
+  "colors": ["#cefaff", "#68b9ff", "#3677d4", "#304884"],
+  "look": {
+    "hat": "aviator",
+    "eyes": "none",
+    "neck": "phones",
+    "tone": 2
+  },
+  "draw": "cap_Fn"
+}

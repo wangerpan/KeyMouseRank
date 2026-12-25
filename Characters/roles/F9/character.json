@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F9",
+  "key": "F9",
+  "legend": "F9",
+  "group": "function",
+  "zh": "幕布精灵",
+  "en": "Curtain",
+  "line": [
+    "拉开红丝绒幕布，小小的舞台就亮了。",
+    "A velvet theater curtain sprite that parts to reveal a tiny glowing stage."
+  ],
+  "hello": ["就要开场啦！", "Curtain up, take your seat!"],
+  "persona": {
+    "title": "爱拉大幕的剧场灵",
+    "quote": "只要拉动我的丝绒拉绳，小小舞台立刻亮灯开场！",
+    "accent": "#8f1d30"
+  },
+  "colors": ["#ffd8e5", "#f25c86", "#b82557", "#5c1638"],
+  "look": {
+    "hat": "beret",
+    "eyes": "none",
+    "neck": "tie",
+    "tone": 4
+  },
+  "draw": "cap_F9"
+}

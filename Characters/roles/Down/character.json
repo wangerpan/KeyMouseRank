@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Down",
+  "key": "↓ 下",
+  "legend": "↓",
+  "group": "nav",
+  "zh": "枫叶伞兵",
+  "en": "Samara",
+  "line": ["枫树种子撑开小伞，两只靴子合成向下的箭头。", "A maple seed parachuter drifts down on chunky arrowhead boots."],
+  "hello": ["快着陆啦！", "Drifting down!"],
+  "persona": {
+    "title": "旋转降落的枫叶兵",
+    "quote": "撑开枫树翅果小伞，踩着小靴子稳稳向下落。",
+    "accent": "#9e3b1e"
+  },
+  "colors": ["#ffe8ec", "#ff8598", "#db3556", "#6f1a3b"],
+  "look": {
+    "hat": "none",
+    "eyes": "pilot",
+    "neck": "leaf",
+    "tone": 0
+  },
+  "draw": "cap_Down"
+}

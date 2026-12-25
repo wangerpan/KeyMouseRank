@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit8",
+  "key": "8",
+  "legend": "* 8",
+  "group": "digits",
+  "zh": "星芒小章鱼",
+  "en": "Star Arms",
+  "line": ["两团圆滚滚的身体叠成 8，触手向外展开成星号。", "Two round lobes form an 8. Little arms stretch into an asterisk."],
+  "hello": ["击个掌吧！", "High five!"],
+  "persona": {
+    "title": "爱击掌的深海小星",
+    "quote": "八条腕足摆成星号，随时准备跟你击个掌！",
+    "accent": "#4b3d8f"
+  },
+  "colors": ["#e2fbff", "#65d8ff", "#2587e8", "#224391"],
+  "look": {
+    "hat": "beret",
+    "eyes": "none",
+    "neck": "bell",
+    "tone": 4
+  },
+  "draw": "cap_Digit8"
+}

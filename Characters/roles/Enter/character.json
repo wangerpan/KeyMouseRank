@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Enter",
+  "key": "回车",
+  "legend": "↵",
+  "group": "system",
+  "zh": "回弯信使",
+  "en": "Return",
+  "line": ["信使的长尾巴沿着回车箭头拐了一个直角。", "The courier turns its tail into a return arrow."],
+  "hello": ["心愿已送达。", "Wish delivered!"],
+  "persona": {
+    "title": "认真的小邮差",
+    "quote": "每一次转弯，都有信送到。",
+    "accent": "#315cba"
+  },
+  "colors": ["#effcff", "#8de5ff", "#5695ee", "#4751b1"],
+  "look": {
+    "hat": "beret",
+    "eyes": "none",
+    "neck": "camera",
+    "tone": 0
+  },
+  "draw": "cap_Enter"
+}

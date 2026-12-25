@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "C",
+  "key": "C",
+  "legend": "C",
+  "group": "letters",
+  "zh": "月牙猫",
+  "en": "Crescent",
+  "line": ["尾巴一卷，整只猫就弯成了 C。", "A striped tail curls into a C for a nap."],
+  "hello": ["喵，星星给你。", "A star for you!"],
+  "persona": {
+    "title": "傲娇的黏人精",
+    "quote": "嘴上说走，尾巴却勾住了你。",
+    "accent": "#a75a16"
+  },
+  "colors": ["#fff1ab", "#ffb348", "#f27a2a", "#a5462c"],
+  "look": {
+    "hat": "beret",
+    "eyes": "round",
+    "neck": "knit",
+    "tone": 0
+  },
+  "draw": "crescent"
+}

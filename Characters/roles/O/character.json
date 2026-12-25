@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "O",
+  "key": "O",
+  "legend": "O",
+  "group": "letters",
+  "zh": "甜甜圈",
+  "en": "Orbit",
+  "line": ["糖霜绕着圆心流淌，留下一个空心的 O。", "Frosting circles the open middle of O."],
+  "hello": ["撒点彩糖！", "More sprinkles!"],
+  "persona": {
+    "title": "爱撒彩糖的甜心",
+    "quote": "我把糖霜绕着圆心涂满，空心 O 里装满甜。",
+    "accent": "#b0385e"
+  },
+  "colors": ["#fff7df", "#ffaace", "#e566a2", "#9e3869"],
+  "look": {
+    "hat": "chef",
+    "eyes": "heart",
+    "neck": "none",
+    "tone": 0
+  },
+  "draw": "cap_O"
+}

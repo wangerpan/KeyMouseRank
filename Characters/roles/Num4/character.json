@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num4",
+  "key": "小键盘 4",
+  "legend": "Num 4",
+  "group": "pad",
+  "zh": "折纸四足虫",
+  "en": "Fold Walker",
+  "line": ["纸角一折，斜背和横梁就立成了 4。", "Angled paper folds and four walker legs form a crisp 4."],
+  "hello": ["一二，一二，开步走！", "Fold and march!"],
+  "persona": {
+    "title": "讲究方正的折纸兵",
+    "quote": "折痕一压，斜背横梁立成 4，四条纸腿超整齐！",
+    "accent": "#2a6144"
+  },
+  "colors": ["#ffe6f4", "#ff8cc8", "#d94695", "#6e2663"],
+  "look": {
+    "hat": "none",
+    "eyes": "pixel",
+    "neck": "watch",
+    "tone": 1
+  },
+  "draw": "cap_Num4"
+}

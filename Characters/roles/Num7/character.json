@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num7",
+  "key": "小键盘 7",
+  "legend": "Num 7",
+  "group": "pad",
+  "zh": "攀爬小吊车",
+  "en": "Climb Crane",
+  "line": ["横臂搭在斜塔上，小吊车立成了 7。", "A flat crane jib meets a slanted mast to build a bold 7."],
+  "hello": ["交给我来吊！", "Hook locked in—lifting it up!"],
+  "persona": {
+    "title": "干劲十足的工地小吊车",
+    "quote": "我架起横臂立成7字塔吊，什么重箱都能吊起来！",
+    "accent": "#c46210"
+  },
+  "colors": ["#ffe5d6", "#ff8459", "#e03e3e", "#7a2238"],
+  "look": {
+    "hat": "cowboy",
+    "eyes": "sun",
+    "neck": "none",
+    "tone": 1
+  },
+  "draw": "cap_Num7"
+}

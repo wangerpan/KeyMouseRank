@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Comma",
+  "key": ",",
+  "legend": "《 < ,",
+  "group": "marks",
+  "zh": "飞翼小鱼",
+  "en": "Skipper",
+  "line": ["逗号弯成鱼身，「<」是侧鳍，「《」展开成双翼。", "A curved comma, a < fin and a pair of 《 wings."],
+  "hello": ["接住这串泡泡！", "Catch a bubble!"],
+  "persona": {
+    "title": "停不下来的小话痨",
+    "quote": "尾巴是逗号，故事还没说完。",
+    "accent": "#087b99"
+  },
+  "colors": ["#a3fffc", "#31daf0", "#158ddd", "#2645a0"],
+  "look": {
+    "hat": "cap",
+    "eyes": "none",
+    "neck": "sailor",
+    "tone": 1
+  },
+  "draw": "skipper"
+}

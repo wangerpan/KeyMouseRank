@@ -40,6 +40,14 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: Windows/package-lock.json
+      - name: Check shared character bundles and single-character rollback
+        run: |
+          node Characters/build.mjs --check
+          node Characters/tests/build.mjs
+      - name: Verify the standalone game and desktop resources
+        run: |
+          node Games/worry-crusher/v6/build.mjs --check
+          node Games/worry-crusher/desktop/build.mjs --check
       - uses: dtolnay/rust-toolchain@stable
       - name: Install frontend dependencies & build
         working-directory: Windows

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "BracketR",
+  "key": "]",
+  "legend": "】 } ]",
+  "group": "marks",
+  "zh": "花茶壶",
+  "en": "Chai",
+  "line": ["右方括号做壶把，右花括号勾出茶壶的肚子。", "A square handle meets a curly teapot rim."],
+  "hello": ["茶刚刚好。", "Tea is ready!"],
+  "persona": {
+    "title": "慢火温茶的壶灵",
+    "quote": "右方括号是我的壶把，右花括号鼓着暖肚皮，茶刚刚好。",
+    "accent": "#8f3b4a"
+  },
+  "colors": ["#ffe8a4", "#ff9674", "#e35561", "#8c344b"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "wreath",
+    "tone": 0
+  },
+  "draw": "cap_BracketR"
+}

@@ -1,0 +1,23 @@
+<svg aria-hidden="true" class="wall" viewBox="0 0 1600 960" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2=".2" y2="1"><stop stop-color="#92bef9"/><stop offset=".51" stop-color="#c2e4ff"/><stop offset=".86" stop-color="#ffe1cd"/></linearGradient>
+    <linearGradient id="hill1" x1=".9" x2="0" y2=".6"><stop stop-color="#5fa8e3"/><stop offset="1" stop-color="#b5bfff"/></linearGradient>
+    <linearGradient id="hill2" x1=".1" x2=".9" y2=".5"><stop stop-color="#6593e8"/><stop offset=".58" stop-color="#7372d5"/><stop offset="1" stop-color="#505dae"/></linearGradient>
+    <linearGradient id="hill3" x1="0" x2=".9" y2=".4"><stop stop-color="#425cb9"/><stop offset="1" stop-color="#354097"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#fff8d7" stop-opacity=".83"/><stop offset="1" stop-color="#fff4d2" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1600" height="960" fill="url(#sky)"/>
+  <ellipse cx="1390" cy="320" rx="600" ry="420" fill="url(#glow)"/>
+  <circle cx="1394" cy="311" r="97" fill="#fffcdf" opacity=".93"/>
+  <g fill="#fff" opacity=".41">
+    <path d="M-30 209Q29 164 102 186Q150 125 214 186Q250 162 300 212Z"/>
+    <path d="M1285 362Q1300 342 1366 346Q1392 308 1440 328Q1510 244 1599 304L1650 365Z"/>
+    <path d="M988 122Q1024 102 1067 108Q1103 59 1150 107Q1188 106 1204 122Z"/>
+  </g>
+  <path d="M0 485Q165 270 464 487T1040 540Q1268 390 1410 475Q1501 544 1600 472V960H0" fill="url(#hill1)"/>
+  <path d="M0 562Q268 418 565 612T1015 648Q1150 539 1300 559T1600 420V960H0" fill="#73c5cd"/>
+  <path d="M0 652Q216 490 601 659T1057 695C1242 683 1415 482 1600 615V960H0" fill="#729bdb"/>
+  <path d="M0 536C190 585 229 771 568 733S977 646 1156 714S1457 677 1600 571V960H0" fill="url(#hill2)"/>
+  <path d="M0 695C194 935 466 678 724 798S1133 958 1600 692V960H0" fill="url(#hill3)"/>
+  <path d="M0 890Q274 778 606 886T1150 929T1600 790V960H0" fill="#303a86" opacity=".58"/>
+</svg>

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "NumDiv",
+  "key": "小键盘 /",
+  "legend": "Num /",
+  "group": "pad",
+  "zh": "滑浪小管",
+  "en": "Slashsurfer",
+  "line": ["沿着一根斜斜的水管冲浪，滑出除法键的斜线。", "A tube rides the wave at the angle of a division slash."],
+  "hello": ["顺着浪花走！", "Ride the wave!"],
+  "persona": {
+    "title": "踩浪的斜管冲浪手",
+    "quote": "顺着这根斜斜的水管滑下来，我就是键盘上最会冲浪的斜杠！",
+    "accent": "#0d6e7a"
+  },
+  "colors": ["#e8ffcb", "#74ee7d", "#17b874", "#145c54"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "wreath",
+    "tone": 3
+  },
+  "draw": "cap_NumDiv"
+}

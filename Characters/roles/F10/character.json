@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F10",
+  "key": "F10",
+  "legend": "F10",
+  "group": "function",
+  "zh": "静音号手",
+  "en": "Mute Horn",
+  "line": ["丝带在喇叭口交叉打结，铜号的声音也变轻了。", "Two crossed ribbons hush the brass horn."],
+  "hello": ["嘘，这一小节轻点吹。", "Shh, let us play this part softly."],
+  "persona": {
+    "title": "嘘声系的铜管乐手",
+    "quote": "我把丝带系在喇叭口，只吹刚刚好听见的音。",
+    "accent": "#274c6b"
+  },
+  "colors": ["#fff0ba", "#ffb43b", "#e66f22", "#7d2f24"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "phones",
+    "tone": 3
+  },
+  "draw": "cap_F10"
+}

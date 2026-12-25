@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Backslash",
+  "key": "反斜杠",
+  "legend": "| \\",
+  "group": "marks",
+  "zh": "竹节虫",
+  "en": "Bamboo",
+  "line": ["反斜杠撑起斜身，竖线是它笔直的手杖。", "A backslash leans on a straight pipe staff."],
+  "hello": ["慢慢走，别着急。", "Easy does it."],
+  "persona": {
+    "title": "拄杖散步的隐士",
+    "quote": "反斜杠是我的斜身子，竖线是笔直手杖，慢慢走，别着急。",
+    "accent": "#2e5e3e"
+  },
+  "colors": ["#c9ffee", "#42e3ae", "#219887", "#105659"],
+  "look": {
+    "hat": "cowboy",
+    "eyes": "none",
+    "neck": "phones",
+    "tone": 4
+  },
+  "draw": "cap_Backslash"
+}

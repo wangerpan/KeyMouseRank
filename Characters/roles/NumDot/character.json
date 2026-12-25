@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "NumDot",
+  "key": "小键盘 .",
+  "legend": "Num .",
+  "group": "pad",
+  "zh": "珍珠潜水员",
+  "en": "Pearldiver",
+  "line": ["小数点变成一颗潜水珠，吐着泡泡往下潜。", "The decimal point becomes a pearl-shaped diving bell."],
+  "hello": ["咕噜，海底见！", "See you under the sea!"],
+  "persona": {
+    "title": "爱吐泡的珍珠潜水员",
+    "quote": "我是变成潜水珠的小数点，咕噜咕噜带你潜入海底！",
+    "accent": "#0f5e82"
+  },
+  "colors": ["#fffaf0", "#8ce8df", "#249eb0", "#1c426e"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "watch",
+    "tone": 0
+  },
+  "draw": "cap_NumDot"
+}

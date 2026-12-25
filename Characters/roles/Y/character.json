@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Y",
+  "key": "Y",
+  "legend": "Y",
+  "group": "letters",
+  "zh": "树枝鹿",
+  "en": "Yarrow",
+  "line": ["两根长角分叉向上，细长的脖子托起 Y。", "Branching antlers grow from the stem of Y."],
+  "hello": ["听见树叶了吗？", "Hear the leaves?"],
+  "persona": {
+    "title": "爱听风声的林间小鹿",
+    "quote": "长角分叉举成Y，风一吹就抖落一肩绿意。",
+    "accent": "#236b3c"
+  },
+  "colors": ["#fff4b2", "#ffc743", "#df8a2c", "#7e3d28"],
+  "look": {
+    "hat": "none",
+    "eyes": "half",
+    "neck": "bell",
+    "tone": 2
+  },
+  "draw": "cap_Y"
+}

@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit1",
+  "key": "1",
+  "legend": "! 1",
+  "group": "digits",
+  "zh": "星火一号",
+  "en": "Flare One",
+  "line": [
+    "火箭立成 1，喷口下的火球给感叹号点了个点。",
+    "The rocket stands like a 1. Its flame makes the dot of an exclamation point."
+  ],
+  "hello": ["点火起飞啦！", "Ignition! Blast off!"],
+  "persona": {
+    "title": "热血倒计时的迷你火箭",
+    "quote": "立正站成1号箭体，喷口火球正好点亮感叹号！",
+    "accent": "#b83227"
+  },
+  "colors": ["#fff2c4", "#ff914d", "#e3424c", "#862041"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "longtie",
+    "tone": 1
+  },
+  "draw": "cap_Digit1"
+}

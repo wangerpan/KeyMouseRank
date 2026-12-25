@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "T",
+  "key": "T",
+  "legend": "T",
+  "group": "letters",
+  "zh": "蘑菇伞",
+  "en": "Toadstool",
+  "line": ["宽菌盖撑在短柄上，像一把 T 形小伞。", "A broad cap shelters the stem of T."],
+  "hello": ["进来躲躲雨。", "Stay dry under here."],
+  "persona": {
+    "title": "撑伞挡雨的小菌",
+    "quote": "我是T字蘑菇伞，下雨天快钻到我伞盖下。",
+    "accent": "#8c3b2b"
+  },
+  "colors": ["#fff0be", "#ff8663", "#f34c40", "#92233a"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "leaf",
+    "tone": 2
+  },
+  "draw": "cap_T"
+}

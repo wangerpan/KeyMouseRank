@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F15",
+  "key": "F15",
+  "legend": "F15",
+  "group": "function",
+  "zh": "沙漏獭",
+  "en": "Sand Otter",
+  "line": [
+    "小水獭抱着沙漏，等最后一粒沙落下就打个盹。",
+    "An otter cradles an hourglass, waiting for the last grain before a nap."
+  ],
+  "hello": ["一起打个盹吧。", "Sand drifts slow, time for a cozy nap."],
+  "persona": {
+    "title": "嗜睡的计时小水獭",
+    "quote": "怀里抱紧小沙漏，沙落尽就和你打个盹。",
+    "accent": "#1d5a68"
+  },
+  "colors": ["#ffe9c7", "#e89e64", "#b35e3c", "#5c2d2c"],
+  "look": {
+    "hat": "wool",
+    "eyes": "none",
+    "neck": "watch",
+    "tone": 3
+  },
+  "draw": "cap_F15"
+}

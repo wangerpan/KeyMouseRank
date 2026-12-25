@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Space",
+  "key": "空格",
+  "legend": "Space",
+  "group": "system",
+  "zh": "云朵鲸",
+  "en": "Cirrus",
+  "line": ["伸个懒腰，云朵鲸就和空格键一样长了。", "One long stretch, just like the space bar."],
+  "hello": ["一起去云上打盹吧。", "Nap on a cloud?"],
+  "persona": {
+    "title": "云上的慢性子",
+    "quote": "给忙碌的一天留一点空格。",
+    "accent": "#5e51c2"
+  },
+  "colors": ["#e1ecff", "#a1b9ff", "#7867eb", "#503eac"],
+  "look": {
+    "hat": "wool",
+    "eyes": "square",
+    "neck": "camera",
+    "tone": 4
+  },
+  "draw": "cirrus"
+}

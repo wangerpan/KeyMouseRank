@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "D",
+  "key": "D",
+  "legend": "D",
+  "group": "letters",
+  "zh": "帆船船长",
+  "en": "Dory",
+  "line": ["直立的桅杆和鼓起的风帆围出 D，船头迎风起伏。", "A mast and a billowing sail trace a D."],
+  "hello": ["顺风，出发！", "Full sail!"],
+  "persona": {
+    "title": "乘风的帆船船长",
+    "quote": "直立桅杆配鼓起风帆，我随时带你顺风出发！",
+    "accent": "#b8342c"
+  },
+  "colors": ["#afffff", "#42dded", "#188dd0", "#243286"],
+  "look": {
+    "hat": "cowboy",
+    "eyes": "none",
+    "neck": "sailor",
+    "tone": 0
+  },
+  "draw": "cap_D"
+}

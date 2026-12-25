@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Slash",
+  "key": "/",
+  "legend": "? /",
+  "group": "marks",
+  "zh": "好奇小恐龙",
+  "en": "Curio",
+  "line": ["问号勾出长脖子，斜杠撑起尾巴。", "A question-mark neck balances a slash-shaped tail."],
+  "hello": ["为什么呀？", "How come?"],
+  "persona": {
+    "title": "十万个为什么恐龙",
+    "quote": "我把脖子弯成问号，尾巴翘成斜杠，专打听新鲜事！",
+    "accent": "#2a7a4b"
+  },
+  "colors": ["#f3ffaf", "#abea4b", "#27b979", "#116255"],
+  "look": {
+    "hat": "bucket",
+    "eyes": "round",
+    "neck": "none",
+    "tone": 1
+  },
+  "draw": "cap_Slash"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F2",
+  "key": "F2",
+  "legend": "F2",
+  "group": "function",
+  "zh": "名签小裁缝",
+  "en": "Nib Tailor",
+  "line": ["拿笔尖当针，给新名字缝上小标签。", "A nib for a needle, stitching a new name on each tag."],
+  "hello": ["今天想换个名字吗？", "Ready for a freshly inked title?"],
+  "persona": {
+    "title": "巧手缝名的笔尖裁缝",
+    "quote": "笔尖作针彩线飞，今天想换个名字吗？",
+    "accent": "#7b389c"
+  },
+  "colors": ["#d9d2ff", "#7f6bf2", "#4737b0", "#251c63"],
+  "look": {
+    "hat": "beret",
+    "eyes": "half",
+    "neck": "none",
+    "tone": 2
+  },
+  "draw": "cap_F2"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "M",
+  "key": "M",
+  "legend": "M",
+  "group": "letters",
+  "zh": "月夜蝠",
+  "en": "Momo",
+  "line": ["尖耳连着展开的双翼，拼出 M 的两个山峰。", "Pointed ears and spread wings peak twice like M."],
+  "hello": ["要去看月亮吗？", "Moonlight flight?"],
+  "persona": {
+    "title": "向往月色的夜行侠",
+    "quote": "我展开双翼连成M，要去看月亮吗？",
+    "accent": "#4b2e83"
+  },
+  "colors": ["#efdfff", "#bc9aff", "#8059d6", "#4a287c"],
+  "look": {
+    "hat": "wizard",
+    "eyes": "none",
+    "neck": "tie",
+    "tone": 4
+  },
+  "draw": "cap_M"
+}

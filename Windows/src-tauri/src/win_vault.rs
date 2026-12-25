@@ -281,20 +281,28 @@ fn atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
         .share_mode(0)
         .open(&tmp)
         .map_err(|_| FAILED)?;
-    f.write_all(bytes)
+    let write_result = f
+        .write_all(bytes)
         .and_then(|_| f.sync_all())
-        .map_err(|_| FAILED)?;
+        .map_err(|_| FAILED.to_owned());
     drop(f);
-    verify_acl(&tmp, false)?;
-    require(
-        unsafe {
-            MoveFileExW(
-                wide(&tmp).as_ptr(),
-                wide(&path).as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+    if let Err(err) = write_result
+        .and_then(|()| verify_acl(&tmp, false))
+        .and_then(|()| {
+            require(
+                unsafe {
+                    MoveFileExW(
+                        wide(&tmp).as_ptr(),
+                        wide(&path).as_ptr(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                    )
+                } != 0,
             )
-        } != 0,
-    )?;
+        })
+    {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
     verify_acl(&path, false)?;
     require(fs::read(&path).map_err(|_| FAILED)? == bytes)
 }
@@ -358,6 +366,7 @@ impl Vault {
         // This record is non-sensitive and contains no identities or timeline.
         atomic(&store.dir, STATE, b"reset-incomplete-v1")?;
         rotate()?;
+        store.replace_favorites(0)?;
         store.save(&mut data.clone(), false, false)?;
         Ok(store)
     }
@@ -445,6 +454,23 @@ impl Vault {
         self.activate(&mut data)?;
         Ok(data)
     }
+    // A separate, authenticated preference. No additions to the v1 Ledger.
+    const FAVORITES: &'static str = "task-favorites-v1.bin";
+    pub(super) fn favorites(&self) -> u8 {
+        unseal::<(u8, String, u8)>(&self.dir, Self::FAVORITES, Self::FAVORITES)
+            .ok()
+            .filter(|(version, rev, _)| *version == 1 && uuid::Uuid::parse_str(rev).is_ok())
+            .map_or(0, |(_, _, mask)| mask)
+    }
+    pub(super) fn save_favorites(&mut self, mask: u8) -> Result<()> {
+        self.validate_control()?;
+        self.replace_favorites(mask)
+    }
+    fn replace_favorites(&self, mask: u8) -> Result<()> {
+        let value = (1u8, super::id(), mask);
+        atomic(&self.dir, Self::FAVORITES, &seal(&value, Self::FAVORITES)?)?;
+        require(unseal::<(u8, String, u8)>(&self.dir, Self::FAVORITES, Self::FAVORITES)? == value)
+    }
     pub(super) fn read_part(&self, month: &str, part: &HistoryPart) -> Result<Rows> {
         self.validate_control()?;
         let file = format!("part-{}.bin", part.id);
@@ -500,10 +526,12 @@ impl Vault {
             self.validate_control()?;
         }
         if reset {
+            let favorites = self.favorites();
             self.control.resetting = true;
             self.control.clean = false;
             atomic(&self.dir, STATE, &seal(&self.control, STATE)?)?;
             rotate()?;
+            self.replace_favorites(favorites)?;
         }
         let yesterday =
             crate::time_util::beijing_day_key(super::beijing_now() - chrono::Duration::days(1));

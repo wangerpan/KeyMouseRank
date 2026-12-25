@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "W",
+  "key": "W",
+  "legend": "W",
+  "group": "letters",
+  "zh": "浪花双生",
+  "en": "Waves",
+  "line": ["两朵浪花在中间碰头，连起 W 的两道波谷。", "Two curling waves meet in the middle of W."],
+  "hello": ["啪，击个掌！", "Splash five!"],
+  "persona": {
+    "title": "爱击掌的浪花双生",
+    "quote": "我们是W浪花双生，两道波谷一碰就击掌！",
+    "accent": "#1a659e"
+  },
+  "colors": ["#afffff", "#42dded", "#188dd0", "#243286"],
+  "look": {
+    "hat": "bow",
+    "eyes": "none",
+    "neck": "sailor",
+    "tone": 0
+  },
+  "draw": "cap_W"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Win",
+  "key": "Win",
+  "legend": "Win",
+  "group": "system",
+  "zh": "窗台风车",
+  "en": "Breezy",
+  "line": ["四扇弧形窗叶围着窗台上的小精灵转动。", "Four curved window vanes spin around a sprite."],
+  "hello": ["窗外起风啦。", "A windy day!"],
+  "persona": {
+    "title": "等风来信的窗精灵",
+    "quote": "推开Win窗格，四片风叶陪你吹吹风！",
+    "accent": "#1d6f8a"
+  },
+  "colors": ["#cefaff", "#68b9ff", "#3677d4", "#304884"],
+  "look": {
+    "hat": "bow",
+    "eyes": "none",
+    "neck": "bell",
+    "tone": 4
+  },
+  "draw": "cap_Win"
+}

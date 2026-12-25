@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F13",
+  "key": "F13",
+  "legend": "F13",
+  "group": "function",
+  "zh": "快门小匠",
+  "en": "Shutterbug",
+  "line": ["老相机展开折叠风箱，闪光灯照亮圆圆的镜头。", "An old camera unfolds its bellows as the flash lights up the lens."],
+  "hello": ["看这里，咔嚓！", "Hold still, click for a keepsake!"],
+  "persona": {
+    "title": "爱抓瞬间的复古相机",
+    "quote": "我展开风箱对好焦，用闪光灯留住你笑的那一秒。",
+    "accent": "#333a45"
+  },
+  "colors": ["#d6ffea", "#52d9a8", "#1b9980", "#134a54"],
+  "look": {
+    "hat": "bucket",
+    "eyes": "none",
+    "neck": "camera",
+    "tone": 1
+  },
+  "draw": "cap_F13"
+}

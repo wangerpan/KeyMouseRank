@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Grave",
+  "key": "反引号",
+  "legend": "~ `",
+  "group": "marks",
+  "zh": "冲浪鳐",
+  "en": "Ripple",
+  "line": ["波浪号是舒展的翅膀，反引号藏在上翘的尾尖。", "A tilde spans the fins and a backtick tips the tail."],
+  "hello": ["浪来啦！", "Ride the swell!"],
+  "persona": {
+    "title": "追逐浪尖的冲浪手",
+    "quote": "波浪双翼贴海滑翔，尾尖翘起就是浪来啦！",
+    "accent": "#0d6e8a"
+  },
+  "colors": ["#effcff", "#8de5ff", "#5695ee", "#4751b1"],
+  "look": {
+    "hat": "none",
+    "eyes": "sun",
+    "neck": "sailor",
+    "tone": 0
+  },
+  "draw": "cap_Grave"
+}

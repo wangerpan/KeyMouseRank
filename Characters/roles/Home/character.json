@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Home",
+  "key": "Home",
+  "legend": "Home",
+  "group": "nav",
+  "zh": "暖屋龟",
+  "en": "Hearth",
+  "line": ["小龟背着一间绿屋顶的家，烟囱里飘出一缕炊烟。", "A cozy tortoise carries a folded gabled roof and puffing chimney."],
+  "hello": ["欢迎回家！", "Welcome home!"],
+  "persona": {
+    "title": "背着小家的暖心龟",
+    "quote": "屋顶烟囱刚冒热气，Home键的门灯一直为你亮着。",
+    "accent": "#1f6b48"
+  },
+  "colors": ["#eeffdf", "#97df86", "#459e67", "#205246"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "watch",
+    "tone": 0
+  },
+  "draw": "cap_Home"
+}

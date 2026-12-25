@@ -1,0 +1,13 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import {Script} from 'node:vm';
+import assert from 'node:assert/strict';
+const url=n=>new URL(n,import.meta.url);
+const read=n=>readFileSync(url(n),'utf8').replaceAll('\r\n','\n');
+const js="(()=>{ 'use strict';\n"+['foley','draw','desk','croc','objects','play','input'].map(n=>read(n+'.js')).join('\n;\n')+"\n})();";
+new Script(js);
+assert(!/<\/script/i.test(js));
+const html=read('index.html.in').replace('{{style}}',()=>read('style.css')).replace('{{game}}',()=>js);
+const target='../烦恼粉碎机-第五版.html';
+if(process.argv.includes('--check'))assert.equal(read(target)===html,true,'Rebuild v5');
+else writeFileSync(url(target),html);
+console.log('V5 · 还是第一版好 · 工位 / 畅玩 · offline');

@@ -153,7 +153,7 @@ export function App() {
     setThemeMenuOpen(false);
     rebuildHome(value=>value+1);
     setTab("today");
-  }, page => openPrivacy(page ?? "center"));
+  }, (page,id) => openPrivacy(page ?? "center",id));
   const openPrivacy = (page: PrivacyOptions["page"], id?: string) => {
     setInsight(null); setDayDetail(null); setStudio(null);
     rememberSource();setVisibleTool(page);setReturnFocus(undefined);
@@ -163,6 +163,12 @@ export function App() {
     setRoute({page,id});
     document.querySelector(".content-scroll")?.scrollTo(0,0);
   };
+  function isValidCompletionDay(day: string, today?: string): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !today || day > today) return false;
+    const [y, m, d] = day.split("-").map(Number);
+    const parsed = new Date(Date.UTC(y, m - 1, d));
+    return parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 && parsed.getUTCDate() === d;
+  }
   function privacyAction(req: PrivacyAction) {
     switch (req.action) {
       case "weekClose": closeWeek();break;
@@ -173,6 +179,18 @@ export function App() {
         return Promise.reject(new Error("Invalid range"));
       case "header": setVisibleTool(req.page);break;
       case "navigate":
+        if (req.page === "tasks" && (req.from !== undefined || req.to !== undefined)) {
+          if (typeof req.from !== "string" || req.from !== req.to || !isValidCompletionDay(req.from, guard.state?.today)) {
+            return;
+          }
+          rememberSource();
+          setVisibleTool("tasks");
+          setReturnFocus(req.focus);
+          // A day drill-down cannot inherit a receipt or reopen a prior selection.
+          setRoute({ page: "tasks", from: req.from, to: req.from });
+          document.querySelector(".content-scroll")?.scrollTo(0, 0);
+          break;
+        }
         rememberSource();setVisibleTool(req.page);
         setReturnFocus(req.focus);
         setRoute({page:req.page ?? "center",id:req.id,metric:req.metric,from:req.from,to:req.to});

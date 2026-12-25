@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "S",
+  "key": "S",
+  "legend": "S",
+  "group": "letters",
+  "zh": "贪吃小蛇",
+  "en": "Squiggle",
+  "line": ["脑袋向右探，尾尖往左翘，游出一道 S。", "Head to the right, tail to the left, sliding into an S."],
+  "hello": ["嘶……有点饿了！", "Snack time?"],
+  "persona": {
+    "title": "爱扭身的贪吃蛇",
+    "quote": "我把脑袋向右探、尾尖往左翘，扭出一道 S。",
+    "accent": "#1f6f43"
+  },
+  "colors": ["#e9ff98", "#93df4b", "#28b779", "#096563"],
+  "look": {
+    "hat": "none",
+    "eyes": "star",
+    "neck": "tie",
+    "tone": 3
+  },
+  "draw": "squiggle"
+}

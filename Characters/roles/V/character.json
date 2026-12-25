@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "V",
+  "key": "V",
+  "legend": "V",
+  "group": "letters",
+  "zh": "俯冲隼",
+  "en": "Vero",
+  "line": ["双翼向上，尾羽向下，迎风滑出 V。", "Wings point skyward above a V-shaped dive."],
+  "hello": ["瞄准，俯冲！", "Ready, dive!"],
+  "persona": {
+    "title": "疾风空战小隼",
+    "quote": "我是V字俯冲隼，风向一变就锁定目标！",
+    "accent": "#254c7a"
+  },
+  "colors": ["#effcff", "#8de5ff", "#5695ee", "#4751b1"],
+  "look": {
+    "hat": "aviator",
+    "eyes": "pilot",
+    "neck": "none",
+    "tone": 0
+  },
+  "draw": "cap_V"
+}

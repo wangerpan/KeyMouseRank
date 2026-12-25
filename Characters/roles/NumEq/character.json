@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "NumEq",
+  "key": "小键盘 =",
+  "legend": "Num =",
+  "group": "pad",
+  "zh": "双轨缆车",
+  "en": "Railtwin",
+  "line": ["上面的缆车和下面的轨道，刚好凑成等号。", "The car and its track make the two strokes of an equals sign."],
+  "hello": ["两条线，刚刚好。", "Two lines, perfectly level!"],
+  "persona": {
+    "title": "守时的双轨小缆车",
+    "quote": "车厢在上面跑，轨道在下面撑，我们两条平行线凑成等号刚刚好。",
+    "accent": "#9e3c24"
+  },
+  "colors": ["#ffe6df", "#ff6d6a", "#d92b48", "#781938"],
+  "look": {
+    "hat": "cap",
+    "eyes": "square",
+    "neck": "longtie",
+    "tone": 4
+  },
+  "draw": "cap_NumEq"
+}

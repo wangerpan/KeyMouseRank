@@ -18,11 +18,23 @@ use vault::Vault;
 struct Vault {
     #[cfg(test)]
     parts: Map<Rows>,
+    favorites: u8,
     #[cfg(test)]
     reject_writes: bool,
 }
 #[cfg(any(not(windows), test))]
 impl Vault {
+    fn favorites(&self) -> u8 {
+        self.favorites
+    }
+    fn save_favorites(&mut self, mask: u8) -> Result<(), String> {
+        #[cfg(test)]
+        if self.reject_writes {
+            return Err(FAILED.into());
+        }
+        self.favorites = mask;
+        Ok(())
+    }
     fn open(initial: Ledger) -> Result<(Self, Ledger), String> {
         // No emulation of protected persistence in production on another platform.
         if !cfg!(test) {
@@ -163,7 +175,7 @@ struct Ledger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_draft: Option<TaskReceipt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    task_history: Vec<TaskReceipt>,
+    task_history: std::sync::Arc<Vec<TaskReceipt>>,
     apps: Map<App>,
     changes: Map<Map<u64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -488,6 +500,7 @@ pub(crate) struct Privacy {
     task_anchor: Option<std::time::Instant>,
     task_own_window: bool,
     task_move_ready: bool,
+    task_favorites: u8,
     day: String,
     foreground: Option<Identity>,
     target: Option<Identity>,
@@ -505,6 +518,7 @@ impl Privacy {
             Err(_) => (None, Ledger::initial(false, false)),
         };
         Self {
+            task_favorites: vault.as_ref().map_or(0, Vault::favorites),
             paused_storage: vault.is_none(),
             pending: None,
             vault,
@@ -637,6 +651,7 @@ impl Privacy {
         self.foreground = None;
     }
     fn failed(&mut self) {
+        self.task_favorites = 0;
         self.task_anchor = None;
         self.paused_storage = true;
         self.changed();
@@ -742,6 +757,7 @@ impl Privacy {
             #[cfg(not(test))]
             {
                 self.data = Ledger::initial(false, false);
+                self.task_favorites = 0;
             }
         } else {
             self.locked = false;
@@ -752,7 +768,10 @@ impl Privacy {
                     .ok_or(FAILED.to_owned())
                     .and_then(|v| v.read())
                 {
-                    Ok(d) => self.data = d,
+                    Ok(d) => {
+                        self.data = d;
+                        self.task_favorites = self.vault.as_ref().map_or(0, Vault::favorites);
+                    },
                     Err(_) => self.failed(),
                 }
             }
@@ -801,6 +820,9 @@ impl Privacy {
         self.persist(false, false)
     }
     pub fn finish_wipe(&mut self) -> Result<(), String> {
+        self.settle()?;
+        self.vault.as_mut().ok_or(FAILED)?.save_favorites(0)?;
+        self.task_favorites = 0;
         self.data.wipe_receipt = Some(id());
         self.data.restrict();
         for a in self.data.apps.values_mut() {
@@ -809,7 +831,7 @@ impl Privacy {
         self.data.archives.clear();
         self.data.changes.clear();
         self.data.task_draft = None;
-        self.data.task_history.clear();
+        self.data.task_history = Default::default();
         self.data.wiping = None;
         self.changed();
         self.persist(false, false)
@@ -1116,6 +1138,7 @@ impl Privacy {
         let (store, mut d) = Vault::recover()?;
         d.uncertain();
         self.data = d;
+        self.task_favorites = store.favorites();
         self.vault = Some(store);
         self.paused_storage = false;
         self.changed();
@@ -1502,6 +1525,10 @@ impl Privacy {
         let page = req["page"].as_str().unwrap_or("summary");
         let today = today_key();
         let hidden = self.hidden || self.locked;
+        if self.timing_task() && self.data.task_draft.as_ref().is_some_and(|r| r.day > today) {
+            self.interrupt_task();
+            let _ = self.flush();
+        }
         let mut out = json!({
             "revision":self.revision,"today":today,"paused":self.blocked(),
             "fault":self.fault(unavailable),"protected":hidden,"showPause":self.show_pause,
@@ -1511,16 +1538,28 @@ impl Privacy {
         if self.paused_storage || hidden {
             return out;
         }
-        let show_tasks = self.data.conflict.is_none() && !self.data.recovery && !self.data.reset
-            && self.data.wiping.is_none() && !self.closed;
+        let show_tasks = self.data.conflict.is_none()
+            && !self.data.recovery
+            && !self.data.reset
+            && self.data.wiping.is_none()
+            && !self.closed;
         if page == "tasks" {
-            if show_tasks { self.task_view(req, unavailable, &mut out); }
+            if show_tasks && !self.sensitive {
+                self.task_view(req, unavailable, &mut out);
+            }
             return out;
         }
-        if show_tasks && matches!(page, "home" | "center" | "local") {
-            out["taskStatus"] = json!(if self.task_anchor.is_some() { "running" }
-                else if self.data.task_draft.is_some() { "held" } else { "idle" });
-            if page == "local" { out["taskCount"] = json!(self.data.task_history.len()); }
+        if show_tasks && !self.sensitive && matches!(page, "home" | "center" | "local") {
+            out["taskStatus"] = json!(if self.task_anchor.is_some() {
+                "running"
+            } else if self.data.task_draft.is_some() {
+                "held"
+            } else {
+                "idle"
+            });
+            if page == "local" {
+                out["taskCount"] = json!(self.data.task_history.len());
+            }
         }
         if page == "local" {
             if let Some(checked) = self.checked {
@@ -1743,3 +1782,7 @@ impl Privacy {
         out
     }
 }
+
+#[cfg(test)]
+#[path = "privacy_tests.rs"]
+mod tests;

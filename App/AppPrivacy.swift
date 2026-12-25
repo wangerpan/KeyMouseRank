@@ -292,6 +292,7 @@ final class AppPrivacy {
     private(set) var state = AppPolicy()
     // A monotonic anchor exists only while this process is actively timing.
     private var taskAnchor: TimeInterval?
+    private var taskFavorites: UInt8 = 0
     var timingTask: Bool { taskAnchor != nil }
     private var vault: PrivacyVault?
     // Exactly one writer may own the vault. The main actor continues to count
@@ -430,6 +431,7 @@ final class AppPrivacy {
             let container = try PrivacyVault()
             vault = container
             state = try container.begin()
+            taskFavorites = container.favorites()
             hasExclusions = state.excluded
         } catch { fail() }
     }
@@ -439,6 +441,7 @@ final class AppPrivacy {
         let testVault = try PrivacyVault(syntheticDirectory: testDirectory)
         vault = testVault
         state = try testVault.begin()
+        taskFavorites = testVault.favorites()
         hasExclusions = state.excluded
     }
     // The synthetic credential is intentionally bound to a single test vault.
@@ -448,6 +451,7 @@ final class AppPrivacy {
         let fresh = AppPrivacy(persistent:false)
         fresh.vault = vault
         fresh.state = try vault.begin()
+        fresh.taskFavorites = vault.favorites()
         fresh.hasExclusions = fresh.state.excluded
         self.vault = nil
         return fresh
@@ -482,6 +486,7 @@ final class AppPrivacy {
     private func fail() {
         if persistent { UserDefaults.standard.set(true, forKey: "kmr.privacy.reviewRequired") }
         taskAnchor = nil
+        taskFavorites = 0
         failed = true
         dirty = false
         state = AppPolicy()
@@ -500,6 +505,7 @@ final class AppPrivacy {
         flush()
         lockedGeneration = state.generation
         vault?.suspend()
+        taskFavorites = 0
         state = AppPolicy()
         discardDrafts()
         changed()
@@ -508,7 +514,7 @@ final class AppPrivacy {
         guard let generation = lockedGeneration else { return }
         lockedGeneration = nil
         do {
-            if let vault { state = try vault.reopen(generation: generation) }
+            if let vault { state = try vault.reopen(generation: generation); taskFavorites = vault.favorites() }
             changed()
         } catch { fail() }
     }
@@ -547,7 +553,7 @@ final class AppPrivacy {
         do {
             if replacing {
                 if persistent && vault == nil { vault = try PrivacyVault() }
-                try vault?.initialize(next, replacing: true)
+                try vault?.initialize(next, replacing: true, favorites:taskFavorites)
             } else { try vault?.save(&next) }
             dirty = false; failed = false
             state = next
@@ -934,12 +940,18 @@ final class AppPrivacy {
         next.changes = [:]
         next.clearRows()
         next.taskDraft = nil; next.taskHistory = nil
+        try vault?.saveFavorites(0)
+        taskFavorites = 0
         next.wipePending = nil
         try persist(next)
     }
     func snapshot(_ request: [String: Any]) -> [String: Any] {
         let page = request["page"] as? String ?? "summary"
         let today = RankDay.key()
+        if timingTask, let r=state.taskDraft, r.day > today {
+            interruptTask()
+            flush()
+        }
         var out: [String: Any] = ["today":today,"revision":revision,"fault":fault,"paused":state.paused,
                                   "hotkey":state.hotkey,"compact":state.compact,"apps":[]]
         guard !locked && !failed else { return out }
@@ -1079,6 +1091,7 @@ extension AppPrivacy {
         guard timingTask else { return }
         checkpointTask(at:now)
         taskAnchor = nil
+        revision += 1
         state.taskDraft?.interrupted = true
         state.taskDraft?.pauses += 1
     }
@@ -1097,11 +1110,23 @@ extension AppPrivacy {
             throw PrivacyFailure.denied
         }
         let id = request["id"] as? String
+        guard op == "pause" || (available && permitted) else { throw PrivacyFailure.denied }
+        if ["delete","clear","repeat","start","resume","finish"].contains(op) {
+            try TaskReview.validate(state.taskHistory ?? [], draftID:state.taskDraft?.id, today:RankDay.key())
+        }
         let current = id != nil && id == state.taskDraft?.id
         let canStart = permitted && available && !timingTask
         switch op {
-        case "start" where canStart && state.taskDraft == nil:
-            guard let kind = request["kind"] as? Int, (0..<8).contains(kind) else { throw PrivacyFailure.denied }
+        case "favorites":
+            guard let value=request["mask"] as? Int, let mask=UInt8(exactly:value) else { throw PrivacyFailure.denied }
+            defer { revision += 1; preview = nil }
+            do { try vault?.saveFavorites(mask); taskFavorites=mask }
+            catch { taskFavorites=vault?.favorites() ?? 0; throw PrivacyFailure.unavailable }
+            return
+        case "start", "repeat":
+            guard canStart, state.taskDraft == nil, (state.taskHistory?.last?.number ?? 0) < TaskReview.limit else { throw PrivacyFailure.outdated }
+            let source = op == "repeat" ? state.taskHistory?.first(where:{ $0.id == id })?.kind : request["kind"] as? Int
+            guard let kind=source, (0..<8).contains(kind) else { throw PrivacyFailure.denied }
             state.taskDraft = TaskReceipt(id:UUID().uuidString, kind:kind,
                 number:(state.taskHistory?.last?.number ?? 0)+1, day:RankDay.key())
             taskAnchor = now
@@ -1110,12 +1135,21 @@ extension AppPrivacy {
             taskAnchor = nil
             state.taskDraft?.pauses += 1
         case "resume" where current && canStart:
+            guard let r=state.taskDraft, r.end == nil, r.day <= RankDay.key(),
+                  TaskReview.day(r.day) != nil, TaskReview.valid(r) else { throw PrivacyFailure.outdated }
             taskAnchor = now
         case "finish" where current:
+            let end = RankDay.key()
+            guard let r=state.taskDraft, r.end == nil, r.day <= end, TaskReview.day(r.day) != nil,
+                  TaskReview.valid(r), r.seconds + max(0,now-(taskAnchor ?? now)) <= Double(TaskReview.limit) else {
+                interruptTask(at:now)
+                flush()
+                throw PrivacyFailure.outdated
+            }
             checkpointTask(at:now)
             taskAnchor = nil
             guard var completed = state.taskDraft else { throw PrivacyFailure.outdated }
-            completed.end = RankDay.key()
+            completed.end = end
             if state.taskHistory == nil { state.taskHistory = [] }
             state.taskHistory?.append(completed)
             state.taskDraft = nil
@@ -1134,19 +1168,25 @@ extension AppPrivacy {
         revision += 1
         preview = nil
     }
+    func taskReview(_ request: [String:Any]) throws -> TaskReview {
+        let query = try JSONDecoder().decode(TaskReview.Query.self, from:JSONSerialization.data(withJSONObject:request))
+        return TaskReview(history:state.taskHistory ?? [],draftID:state.taskDraft?.id,today:RankDay.key(),request:query)
+    }
     private func taskView(_ request: [String:Any], into out: inout [String:Any]) {
         out["timing"] = timingTask
         if var item = state.taskDraft {
             if let start = taskAnchor { item.seconds += max(0,ProcessInfo.processInfo.systemUptime-start) }
+            guard TaskReview.valid(item), TaskReview.day(item.day) != nil, item.end == nil else {
+                out["taskError"] = true
+                return
+            }
             out["draftTask"] = item.view(detail:true)
         }
-        let history = state.taskHistory ?? []
-        let offset = max(0,min(request["offset"] as? Int ?? 0, max(0,history.count-1)/10*10))
-        out["offset"] = offset
-        out["taskCount"] = history.count
-        out["tickets"] = history.reversed().dropFirst(offset).prefix(10).map { $0.view(detail:false) }
-        if let id = request["receiptId"] as? String, let entry = history.last(where: { $0.id == id }) {
-            out["receipt"] = entry.view(detail:true)
+        out["taskFavorites"] = Int(taskFavorites)
+        out["taskCount"] = state.taskHistory?.count ?? 0
+        if request["timerOnly"] as? Bool != true {
+            do { out.merge(try taskReview(request).read()) { _, v in v } }
+            catch { out["taskError"] = true }
         }
     }
 }

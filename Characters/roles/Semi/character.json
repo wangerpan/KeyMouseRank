@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Semi",
+  "key": ";",
+  "legend": ": ;",
+  "group": "marks",
+  "zh": "初雪团",
+  "en": "Flurry",
+  "line": ["冒号是上下两团雪，分号的小尾巴在雪地划出一道弧。", "Colon snowballs leave a semicolon trail."],
+  "hello": ["再滚一圈！", "One more roll!"],
+  "persona": {
+    "title": "越滚越圆的雪球",
+    "quote": "冒号叠成我上下两团雪，分号尾巴在雪地划弧，再滚一圈！",
+    "accent": "#2b5b84"
+  },
+  "colors": ["#effcff", "#8de5ff", "#5695ee", "#4751b1"],
+  "look": {
+    "hat": "wool",
+    "eyes": "round",
+    "neck": "knit",
+    "tone": 0
+  },
+  "draw": "cap_Semi"
+}

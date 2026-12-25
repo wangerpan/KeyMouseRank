@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "NumEnter",
+  "key": "小键盘回车",
+  "legend": "Num ↵",
+  "group": "pad",
+  "zh": "回车吊梯",
+  "en": "Hooklift",
+  "line": ["货梯在底部向左一拐，弯成回车箭头。", "The lift turns left at the bottom to trace a return arrow."],
+  "hello": ["叮，货物送到！", "Ding! Delivery here!"],
+  "persona": {
+    "title": "准点送达的回车吊梯",
+    "quote": "货梯往下一落再向左一拐，我把每份惊喜都挂在回车箭头上送到啦。",
+    "accent": "#a85513"
+  },
+  "colors": ["#fff7c2", "#ffd046", "#f08a1d", "#8c3d1e"],
+  "look": {
+    "hat": "none",
+    "eyes": "pixel",
+    "neck": "longtie",
+    "tone": 1
+  },
+  "draw": "cap_NumEnter"
+}

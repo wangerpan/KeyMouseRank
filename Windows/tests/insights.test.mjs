@@ -1,3 +1,6 @@
+import { journey, threshold, MEDAL_RULES } from "../src/utils/journey.ts";
+import { actionDates, clearActions, confirmedResults, inspected, savedOutfit, viewedMetric } from "../src/utils/medalActions.ts";
+import growth from "../../Tests/journey_cases.json" with { type: "json" };
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appVersion, isNewerRelease } from "../src/utils/version.ts";
@@ -130,4 +133,101 @@ test("Windows only announces a newer stable version", () => {
   assert.equal(isNewerRelease("v1.4.1", "1.4.0"), true);
   assert.equal(isNewerRelease("v1.10.0", "1.9.9"), true);
   assert.equal(isNewerRelease("v2.0.0-beta", "1.4.0"), false);
+});
+
+test("V1.5 uses the same 100 Beijing days and first-earned dates as macOS", () => {
+  const rows = {};
+  for (let n=0; n<101; n++) {
+    const day = new Date(Date.UTC(2027,0,n+1)).toISOString().slice(0,10);
+    rows[day] = {
+      presses:30, distance:0, shortcuts:{}, mouseClicks:{left:1,right:0},
+      scroll:{verticalPoints:54,horizontalPoints:0,notches:1},
+      keys:Object.fromEntries([..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].slice(0,n===0?25:26).map(k=>[k,1]))
+    };
+  }
+  for (const day of ["2027-04-12","2027-02-29","2027-00-20","0000-00-00"]) rows[day]=rows["2027-01-01"];
+  const result = journey(rows,growth.today);
+  assert.equal(result.dates.length,100);
+  assert.equal(result.level,7);
+  assert.deepEqual({...result.earned}, growth.earned);
+  assert.equal(threshold(11),465);
+  assert.deepEqual({...journey(rows,"2027-01-02").earned},{"days.1":"2027-01-01"});
+  assert.deepEqual(journey({"2027-01-01":{mouseClicks:{middle:1}}},"2027-01-02").dates,["2027-01-01"]);
+});
+
+test("Scroll-only growth has no keyboard medals and never repeats XP", () => {
+  for (const [count,level] of growth.thresholds) {
+    const days = Object.fromEntries(Array.from({length:count},(_,i)=>[
+      new Date(Date.UTC(2027,3,10-i)).toISOString().slice(0,10),{scroll:{notches:1}}
+    ]));
+    const value = journey(days,growth.today);
+    assert.equal(value.level,level);
+    assert.equal(value.earned["letters.26"],undefined);
+    assert.equal(value.dates.length,count);
+  }
+});
+
+test("48 medals need 31 local milestones and 17 confirmed actions", () => {
+  const keys = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "← 左","→ 右","↓ 下","↑ 上","Tab","空格","退格","回车","Esc","[","]","/","反斜杠"];
+  const row = {keys:Object.fromEntries(keys.map(k=>[k,3])), presses:keys.length*3, distance:20,
+    shortcuts:{copy:1,cut:1,undo:1,redo:1,save:1},mouseClicks:{left:1,right:2},scroll:{notches:2}};
+  const today="2027-01-02";
+  const days = Object.fromEntries(Array.from({length:366},(_,n)=>[new Date(Date.UTC(2026,0,n+1)).toISOString().slice(0,10),row]));
+  const local=journey(days,today);
+  assert.equal(MEDAL_RULES.length,48);
+  assert.equal(new Set(MEDAL_RULES.map(m=>m.img)).size,48);
+  assert.equal(Object.keys(local.earned).length,31);
+  assert.equal(local.earned["collection.27"],"2026-01-19");
+  assert.equal(local.earned["collection.08"],"2027-01-01");
+  assert.equal(local.earned["collection.45"],"2026-01-31");
+  const actions=Object.fromEntries(MEDAL_RULES.filter(m=>m.no>=29&&m.no<=42||m.no>=46).map(m=>[m.id,today]));
+  const full=journey(days,today,actions);
+  assert.equal(Object.keys(full.earned).length,48);
+  assert.equal(full.level,local.level);
+  assert.equal(Object.keys(journey({},today,{"collection.35":"2027-05-01","collection.29":"bad","days.7":today}).earned).length,0);
+});
+
+test("action medals require distinct actions and current personal confirmation", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: k => values.get(k) ?? null,
+    setItem: (k,v) => values.set(k,v),
+    removeItem: k => values.delete(k)
+  }});
+  try {
+    const day = "2026-12-17";
+    const c = {snapshotDay:day, participating:true, keys:["A","B","C","D","E","F"]};
+    const group = {membership:{id:"g"},sharing:true,challengeSharing:true};
+    const friends = {workspace:{groups:[group]},offlineByGroup:{},challengesByGroup:{g:c}};
+    confirmedResults(friends,day);
+    assert.equal(actionDates()["collection.33"], undefined);
+    c.ownKeyParticipation = true;
+    confirmedResults(friends,"2026-12-18");
+    friends.offlineByGroup.g = true;
+    confirmedResults(friends,day);
+    assert.equal(actionDates()["collection.33"], undefined);
+    friends.offlineByGroup.g = false;
+    confirmedResults(friends,day);
+    assert.equal(actionDates()["collection.33"], day);
+    for (const entry of MEDAL_RULES.slice(0,4)) inspected(entry.id,day);
+    inspected(MEDAL_RULES[0].id,day);
+    assert.equal(actionDates()["collection.46"], undefined);
+    inspected(MEDAL_RULES[4].id,day);
+    for (const metric of ["left","right","presses"]) viewedMetric(metric,day);
+    assert.equal(actionDates()["collection.30"], undefined);
+    viewedMetric("scroll",day);
+    const look = {id:"A",hat:"cap",eyes:"none",neck:"camera",finish:0};
+    savedOutfit(look,day);
+    savedOutfit(look,day);
+    assert.equal(actionDates()["collection.38"], undefined);
+    savedOutfit({...look,eyes:"round"},"2026-12-18");
+    for (const n of [30,37,46,47]) assert.equal(actionDates()["collection."+n],day);
+    assert.equal(actionDates()["collection.38"],"2026-12-18");
+    clearActions();
+    assert.deepEqual(actionDates(),{});
+  } finally {
+    if (original) Object.defineProperty(globalThis,"localStorage",original);
+    else delete globalThis.localStorage;
+  }
 });

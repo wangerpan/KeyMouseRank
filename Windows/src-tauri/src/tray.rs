@@ -50,6 +50,76 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let weekly = item("weekly", "个人周报", "Weekly report")?;
     let privacy = item("privacy", "隐私中心", "Privacy center")?;
     let conceal = item("conceal", "紧急隐藏", "Hide details now")?;
+    let stopwatch = Submenu::new(app, if is_en { "Stopwatch" } else { "键鼠秒表" }, true)?;
+    // Menu IDs carry the revision, never the draft ID or past category.
+    let (revision, mode) = app
+        .state::<AppState>()
+        .engine
+        .lock()
+        .map(|e| {
+            e.privacy
+                .task_menu(e.status == crate::model::TrackingStatus::Active && !e.input_unavailable)
+        })
+        .unwrap_or((0, 0));
+    if mode == 2 {
+        let start = Submenu::new(
+            app,
+            if is_en {
+                "Start task…"
+            } else {
+                "开始任务…"
+            },
+            true,
+        )?;
+        for (k, (zh, en)) in [
+            ("专注", "Focus"),
+            ("编程", "Coding"),
+            ("写作", "Writing"),
+            ("设计", "Design"),
+            ("学习", "Study"),
+            ("会议", "Meeting"),
+            ("游戏", "Gaming"),
+            ("其他", "Other"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            start.append(&item(&format!("sw:{revision}:start:{k}"), zh, en)?)?;
+        }
+        stopwatch.append(&start)?;
+    } else if mode >= 3 {
+        if mode == 3 {
+            stopwatch.append(&item(
+                &format!("sw:{revision}:pause"),
+                "暂停计时",
+                "Pause timer",
+            )?)?;
+        } else {
+            stopwatch.append(&item(
+                &format!("sw:{revision}:resume"),
+                "继续计时",
+                "Resume timer",
+            )?)?;
+        }
+        stopwatch.append(&item(
+            &format!("sw:{revision}:finish"),
+            "结束并结算",
+            "Finish task",
+        )?)?;
+    } else {
+        stopwatch.append(&MenuItem::with_id(
+            app,
+            "sw-inactive",
+            if is_en {
+                "Paused or unavailable"
+            } else {
+                "已暂停或监听不可用"
+            },
+            false,
+            None::<&str>,
+        )?)?;
+    }
+    stopwatch.append(&item("sw-open", "打开键鼠秒表", "Open stopwatch")?)?;
     let game = crate::worry_crusher::menu(app, is_en, "tray-crusher")?;
     let show = item("float-show", "显示悬浮窗", "Show floating window")?;
     let hide = item("float-hide", "关闭悬浮窗", "Hide floating window")?;
@@ -57,7 +127,7 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let reset = item("float-reset", "重置悬浮窗位置", "Reset floating position")?;
     Menu::with_items(
         app,
-        &[&show_item, &pause, &resume, &weekly, &privacy, &conceal, &game, &show, &hide, &pass, &reset, &quit_item],
+        &[&show_item, &pause, &resume, &stopwatch, &weekly, &privacy, &conceal, &game, &show, &hide, &pass, &reset, &quit_item],
     )
 }
 
@@ -80,6 +150,54 @@ pub fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
         .tooltip(if is_en { "KeyMouseRank" } else { "键鼠趣味榜" })
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
+            name if name == "sw-open" || name.starts_with("sw:") => {
+                use tauri::Emitter;
+                let state = app.state::<AppState>();
+                let Ok(mut engine) = state.engine.lock() else {
+                    return;
+                };
+                if engine.privacy.concealed() {
+                    return;
+                }
+                let lang = engine.settings.language.clone();
+                let mut executed = false;
+                let mut receipt = None;
+                if name != "sw-open" {
+                    let mut args = name.split(':').skip(1);
+                    let Some(rev) = args.next().and_then(|v| v.parse().ok()) else {
+                        return;
+                    };
+                    let Some(op @ ("start" | "pause" | "resume" | "finish")) = args.next() else {
+                        return;
+                    };
+                    let request = engine.privacy.menu_command(
+                        rev,
+                        op,
+                        args.next().and_then(|v| v.parse().ok()),
+                    );
+                    if let Ok(()) = engine.execute_task(&request) {
+                        executed = true;
+                        if op == "finish" {
+                            receipt = request["id"].as_str().map(str::to_owned)
+                        } else {
+                            drop(engine);
+                            rebuild_tray_menu(app, &lang);
+                            let _ = app.emit_to("main", "privacy-changed", ());
+                            return;
+                        }
+                    }
+                }
+                drop(engine);
+                if executed {
+                    rebuild_tray_menu(app, &lang);
+                }
+                let _ = app.emit_to("main", "privacy-changed", ());
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                    let _ = app.emit_to("main", "open-stopwatch", receipt);
+                }
+            }
             "tray-crusher" => crate::worry_crusher::from_menu(app),
             "conceal" => crate::privacy_api::hide_now(app),
             "show" | "privacy" | "weekly" => {

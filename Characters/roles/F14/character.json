@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F14",
+  "key": "F14",
+  "legend": "F14",
+  "group": "function",
+  "zh": "卷轴信使",
+  "en": "Scroll Keeper",
+  "line": ["转动木轴，卷起来的故事就能接着读了。", "A turn of the wooden spools reveals the next part of the story."],
+  "hello": ["上回读到哪儿啦？", "Unfurling the scroll for the next chapter!"],
+  "persona": {
+    "title": "爱讲故事的木轴信使",
+    "quote": "只要转动我的木轴，未完的故事就能接着往下读。",
+    "accent": "#6e4726"
+  },
+  "colors": ["#fff7d4", "#ffd479", "#df9642", "#7c4328"],
+  "look": {
+    "hat": "none",
+    "eyes": "half",
+    "neck": "watch",
+    "tone": 4
+  },
+  "draw": "cap_F14"
+}

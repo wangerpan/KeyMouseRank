@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Q",
+  "key": "Q",
+  "legend": "Q",
+  "group": "letters",
+  "zh": "寻宝镜",
+  "en": "Quest",
+  "line": ["圆镜框伸出一截斜柄，Q 正在寻找脚印。", "A tilted handle gives the round lens its Q tail."],
+  "hello": ["有新线索了！", "Found a clue!"],
+  "persona": {
+    "title": "敏锐的寻宝侦探",
+    "quote": "我举起圆镜照脚印，每条线索都逃不过 Q。",
+    "accent": "#7c5114"
+  },
+  "colors": ["#fff4b2", "#ffc743", "#df8a2c", "#7e3d28"],
+  "look": {
+    "hat": "cowboy",
+    "eyes": "monocle",
+    "neck": "none",
+    "tone": 0
+  },
+  "draw": "cap_Q"
+}

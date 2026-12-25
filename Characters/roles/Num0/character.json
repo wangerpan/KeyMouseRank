@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num0",
+  "key": "小键盘 0",
+  "legend": "Num 0",
+  "group": "pad",
+  "zh": "汽笛零号",
+  "en": "Zero Loco",
+  "line": ["横宽圆滚的蒸汽车头载着零字驾驶室，吐出圆烟圈。", "A stout oval locomotive with a round zero cab."],
+  "hello": ["呜呜——零号专列准点发车！", "Choo-choo! Zero Express is rolling!"],
+  "persona": {
+    "title": "圆滚滚的蒸汽火车头",
+    "quote": "Num 0号专列呜呜发车，圆烟圈里装满准点出发的干劲！",
+    "accent": "#334e68"
+  },
+  "colors": ["#dcffe9", "#48d49c", "#16967a", "#104c52"],
+  "look": {
+    "hat": "cap",
+    "eyes": "square",
+    "neck": "none",
+    "tone": 0
+  },
+  "draw": "cap_Num0"
+}

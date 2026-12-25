@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit2",
+  "key": "2",
+  "legend": "@ 2",
+  "group": "digits",
+  "zh": "旋纹蜗牛",
+  "en": "Twirl",
+  "line": ["蜗牛的背壳盘成 @，小脚滑出 2 的弧线。", "An @ shell rides a foot that curls into a 2."],
+  "hello": ["慢慢滑过来啦！", "Gliding over slowly!"],
+  "persona": {
+    "title": "不紧不慢的螺旋邮差",
+    "quote": "背壳盘成圈圈@，小脚踩着2字弧线慢慢滑来。",
+    "accent": "#5c4587"
+  },
+  "colors": ["#e9fff2", "#6ee4c1", "#20a899", "#175a6c"],
+  "look": {
+    "hat": "none",
+    "eyes": "half",
+    "neck": "leaf",
+    "tone": 2
+  },
+  "draw": "cap_Digit2"
+}

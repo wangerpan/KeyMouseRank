@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit4",
+  "key": "4",
+  "legend": "$ 4",
+  "group": "digits",
+  "zh": "存钱小猪",
+  "en": "Penny Sail",
+  "line": [
+    "猪猪船和白帆拼出 4，金带绕着桅杆画出美元符号。",
+    "A piggy bank and its sail form a 4. Gold ribbon curls into a dollar sign."
+  ],
+  "hello": ["满载金币出航！", "Setting sail with coins!"],
+  "persona": {
+    "title": "满载金币的小猪船长",
+    "quote": "我驾着猪猪船拉起4字白帆，金带绕桅画$出航！",
+    "accent": "#b35a12"
+  },
+  "colors": ["#fff0f6", "#ffaad0", "#eb629a", "#912c62"],
+  "look": {
+    "hat": "none",
+    "eyes": "monocle",
+    "neck": "sailor",
+    "tone": 1
+  },
+  "draw": "cap_Digit4"
+}

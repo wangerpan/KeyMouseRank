@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>烦恼粉碎机 · 还是第一版好</title>
+<style>{{style}}</style>
+<body>
+<main id="frame">
+<canvas tabindex="0" id="stage" aria-label="还是第一版好。点稿纸盖章，向左撕，向右喂，向下粉碎。问号查看快捷键。"></canvas>
+<header>
+<div class="wordmark"><svg viewBox="0 0 28 28"><path d="M7 13V3h10l4 4v6M3 13h22M6 17v6m4-6v9m4-9v5m4-5v8m4-8v4M16 3v5h5"/></svg>烦恼粉碎机</div>
+<nav><button id="work">工位模式</button><button id="play">畅玩模式</button></nav>
+<div class="tools">
+<button id="volume" title="开启音效" aria-label="开启音效" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z"/><path class="off" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
+<button id="again" title="重新来过 (R)" aria-label="重新来过"><svg viewBox="0 0 24 24"><path d="M4 10a8.2 8.2 0 1 1 1 7M4 4v6h6"/></svg></button>
+<button id="help" title="怎么玩 (?)" aria-label="怎么玩"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2c-1 1-2 1-2 3M12 17v-.2"/></svg></button>
+</div>
+</header>
+<footer id="guide"><strong id="hint" hidden></strong><span><b>点按</b>盖章</span><span><b>左拉</b>撕开</span><span><b>来回搓</b>揉成团</span><span><b>右甩</b>喂鳄</span><span><b>下拖</b>粉碎</span></footer>
+<button id="replay"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>再来一份</button>
+<div id="compact">
+<button id="fold" aria-label="收起" title="收起 (Esc)">−</button>
+<button id="expand" title="进入畅玩模式" aria-label="进入畅玩模式"><svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"/></svg></button>
+<button id="quit" title="关闭" aria-label="关闭">×</button>
+</div>
+<dialog id="manual">
+<button id="close" aria-label="关闭">×</button>
+<small>17:58　／　终稿 V.12</small>
+<h2>还是第一版好。</h2>
+<p>十二稿刚交，批注就到了。稿子怎么处理，你说了算。</p>
+<dl>
+<dt>点按稿纸</dt><dd>连盖作废章，长按蓄力一击盖穿。</dd>
+<dt>按住左拉</dt><dd>扯出裂口，松手把纸撕开。</dd>
+<dt>来回揉搓</dt><dd>纸团越揉越紧，松手丢给橡皮鳄。</dd>
+<dt>向右甩</dt><dd>看准它张嘴的那一下，直接丢过去。</dd>
+<dt>向下拖</dt><dd>塞入碎纸口。按住橙色手柄，电机加速。</dd>
+</dl>
+<p>工位模式始终静音。试着按扁它、扯尾巴，或把纸推到它嘴边。按 Esc 收起，再点一下唤回。</p>
+<label><input id="calm" type="checkbox"> 减弱震动和飞屑</label>
+<aside>键盘　空格盖章 · ← 撕 · → 喂 · ↓ 粉碎 · R 重来</aside>
+</dialog>
+<div id="live" role="status"></div>
+</main>
+<script>{{game}}</script>
+</body></html>

@@ -21,6 +21,8 @@
 
 **v1.7.2** Explore Key charts, compare app activity across weeks and review your last complete week in a personal report. [Changelog](CHANGELOG.en.md#v172)
 
+**v1.7.3 (archived source, no installer release yet)** Adds Stopwatch review by Beijing completion date, category totals, cross-page comparison of 2–4 receipts, separately encrypted favorite categories, and menu bar/tray controls. [Implementation & verification](docs/v1.7.3/implementation.md#english-summary) · [Changelog](CHANGELOG.en.md#v173)
+
 App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it.
 
 The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
@@ -31,6 +33,7 @@ The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a mat
   - Raw key sequences, per-event timestamps and cursor paths are never saved or uploaded. App data and task records stay out of uploads, leaderboards, sync, exports and shared images.
   - macOS uses `CGEvent.tapCreate(..., options: .listenOnly)` and automatically drops keyboard events while `IsSecureEventInputEnabled()` is active (e.g. password fields). Windows uses Raw Input (`RIDEV_INPUTSINK`) and automatically pauses collection on lock/sleep session events.
 - **Playful Daily Insights & Annual Report**
+  - [1.7.3 archived source](docs/v1.7.3/implementation.md#english-summary) adds Stopwatch review by Beijing completion date, category totals, daily trends, and comparisons of 2–4 receipts across pages. Tasks and favorite categories stay on this device.
   - Today live dashboard, history heatmaps & streaks, real-world physical conversions (running-track laps & key press force), 15-minute rhythm peaks, shortcut atlas, keycap collection, annual reports, and themed share cards.
   - **Personal Growth & Exploration (v1.4)**: Locally derived personal profile with 5-axis radar, freeform dual-range historical comparison, personal records & milestone timelines, per-platform shortcut practice plans, multi-device contribution analytics, and 5 privacy-first 3× PNG share templates.
   - **Growth & Badge Collection (v1.5)**. Awards 10 XP per completed Beijing Time day from local history, tracks 48 personal badges across 7 series with up to 3 pinned badges (badge #33 confirmed by server-side weekly participation), and exports 17 PNG share card templates with static badge artwork and privacy-first defaults.

@@ -274,6 +274,27 @@ impl ActivityEngine {
         self.refresh_status();
     }
 
+    // Both the tray and the webview enter under the same engine lock.
+    pub(crate) fn execute_task(&mut self, q: &serde_json::Value) -> Result<(), String> {
+        self.privacy.advance_day(&today_key());
+        let available = self.status == TrackingStatus::Active && !self.input_unavailable;
+        let result = self
+            .privacy
+            .task_command(q, available, std::time::Instant::now());
+        if result.is_err() && self.privacy.blocked() {
+            self.apply_privacy()
+        }
+        result?;
+        if matches!(q["op"].as_str(), Some("start" | "resume" | "repeat")) {
+            self.privacy_boundary();
+            #[cfg(windows)]
+            {
+                self.policy_changed_at =
+                    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn privacy_boundary(&mut self) {
         self.flush_pending();
         self.clear_wheel_remainders();

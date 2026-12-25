@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit9",
+  "key": "9",
+  "legend": "( 9",
+  "group": "digits",
+  "zh": "弯月气球",
+  "en": "Balloon Nine",
+  "line": ["左括号是气球的翅膀，长尾巴在风里飘成 9。", "A curved bracket makes a wing and the tail completes a 9."],
+  "hello": ["乘着微风飘高高！", "Floating high on a breeze!"],
+  "persona": {
+    "title": "追风的云端小气球",
+    "quote": "括号小翼轻轻一扇，长尾巴就飘成 9 字啦！",
+    "accent": "#2f5d8a"
+  },
+  "colors": ["#fff8c9", "#ffd059", "#f58a2e", "#9c4128"],
+  "look": {
+    "hat": "none",
+    "eyes": "star",
+    "neck": "camera",
+    "tone": 2
+  },
+  "draw": "cap_Digit9"
+}

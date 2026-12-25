@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Up",
+  "key": "↑ 上",
+  "legend": "↑",
+  "group": "nav",
+  "zh": "乘风纸鹤",
+  "en": "Up Crane",
+  "line": ["展翅成箭尖、长尾作箭杆，一按就乘风起飞的纸鹤。", "Folded crane wings form the arrow tip above a long tail."],
+  "hello": ["收好折痕，我们往高处飞！", "Wings crisp—let us soar upward!"],
+  "persona": {
+    "title": "乘风破云纸千鹤",
+    "quote": "折好雪白双翼当箭尖，一按就带你往高处飞。",
+    "accent": "#2a5c8f"
+  },
+  "colors": ["#e8fbff", "#76d5ff", "#358ee8", "#24428a"],
+  "look": {
+    "hat": "aviator",
+    "eyes": "none",
+    "neck": "longtie",
+    "tone": 0
+  },
+  "draw": "cap_Up"
+}

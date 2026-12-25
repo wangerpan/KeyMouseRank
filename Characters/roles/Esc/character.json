@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Esc",
+  "key": "Esc",
+  "legend": "Esc",
+  "group": "system",
+  "zh": "穿梭兔",
+  "en": "Portal",
+  "line": ["小兔从敞开的出口探头，随时准备溜走。", "A rabbit jumps through an escape portal."],
+  "hello": ["去透口气吧。", "Fresh air?"],
+  "persona": {
+    "title": "胆小的魔术师",
+    "quote": "逃跑之前，先看看你跟不跟。",
+    "accent": "#7840bd"
+  },
+  "colors": ["#efdfff", "#bc9aff", "#8059d6", "#4a287c"],
+  "look": {
+    "hat": "none",
+    "eyes": "pilot",
+    "neck": "watch",
+    "tone": 1
+  },
+  "draw": "cap_Esc"
+}

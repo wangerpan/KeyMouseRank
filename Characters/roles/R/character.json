@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "R",
+  "key": "R",
+  "legend": "R",
+  "group": "letters",
+  "zh": "冲刺兔",
+  "en": "Relay",
+  "line": ["竖起的耳朵和斜伸的后腿，把弧线跑成 R。", "A round cheek and a kicked-out leg make R."],
+  "hello": ["追上风啦！", "Caught the wind!"],
+  "persona": {
+    "title": "追风的短跑健将",
+    "quote": "我竖起耳朵蹬开后腿，把弧线跑成 R。",
+    "accent": "#b8451c"
+  },
+  "colors": ["#ffe3eb", "#ff8492", "#dc4560", "#7c284d"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "knit",
+    "tone": 1
+  },
+  "draw": "cap_R"
+}

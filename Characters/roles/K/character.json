@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "K",
+  "key": "K",
+  "legend": "K",
+  "group": "letters",
+  "zh": "功夫螳螂",
+  "en": "Kicks",
+  "line": ["一只前肢上挑，一条长腿斜踢，摆好 K 的架势。", "One raised arm and one kick form a K."],
+  "hello": ["嘿，接招！", "High kick!"],
+  "persona": {
+    "title": "正气凛然的武痴",
+    "quote": "我架起K字起手式，嘿，接招！",
+    "accent": "#1b6e3c"
+  },
+  "colors": ["#f3ffaf", "#abea4b", "#27b979", "#116255"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "phones",
+    "tone": 0
+  },
+  "draw": "cap_K"
+}

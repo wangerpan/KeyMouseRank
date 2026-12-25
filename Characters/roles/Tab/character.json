@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Tab",
+  "key": "Tab",
+  "legend": "Tab",
+  "group": "system",
+  "zh": "快递蜗牛",
+  "en": "Tabby",
+  "line": ["箭头穿过条纹螺壳，触角碰到下一条竖线。", "An arrow shell races to the next tab stop."],
+  "hello": ["下一站到了！", "Next stop!"],
+  "persona": {
+    "title": "准点送达的急性子",
+    "quote": "别看我背着条纹螺壳，按下Tab我就能瞬间跳到下一站！",
+    "accent": "#8c4a1c"
+  },
+  "colors": ["#fff0a2", "#ffa134", "#ef6721", "#8b3729"],
+  "look": {
+    "hat": "cap",
+    "eyes": "goggles",
+    "neck": "none",
+    "tone": 2
+  },
+  "draw": "cap_Tab"
+}

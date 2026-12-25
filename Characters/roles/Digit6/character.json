@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit6",
+  "key": "6",
+  "legend": "^ 6",
+  "group": "digits",
+  "zh": "松果卷尾",
+  "en": "Hazel",
+  "line": ["尖耳朵像脱字符，松鼠的蓬松尾巴卷成 6。", "The squirrel has a caret for ears and a fluffy 6 for a tail."],
+  "hello": ["分你一颗松果！", "Want a shiny acorn?"],
+  "persona": {
+    "title": "爱囤松果的蓬尾松鼠",
+    "quote": "我竖起^字尖耳、把大尾巴卷成6，分你一颗松果！",
+    "accent": "#7d4420"
+  },
+  "colors": ["#fff1cf", "#ffba63", "#df7331", "#853827"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "knit",
+    "tone": 2
+  },
+  "draw": "cap_Digit6"
+}

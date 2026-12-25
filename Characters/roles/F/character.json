@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F",
+  "key": "F",
+  "legend": "F",
+  "group": "letters",
+  "zh": "风向狐",
+  "en": "Flick",
+  "line": ["两条长尾化成 F 的横笔，替你探风。", "Two banner tails flutter from the stem of F."],
+  "hello": ["风往右边吹。", "Wind from the west!"],
+  "persona": {
+    "title": "敏感机灵的测风小狐",
+    "quote": "两条长尾摆成 F，哪边有好风我最先知道！",
+    "accent": "#b84a1e"
+  },
+  "colors": ["#fff0a2", "#ffa134", "#ef6721", "#8b3729"],
+  "look": {
+    "hat": "bucket",
+    "eyes": "none",
+    "neck": "bell",
+    "tone": 2
+  },
+  "draw": "cap_F"
+}

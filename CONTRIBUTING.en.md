@@ -11,13 +11,13 @@ Thank you for your interest in contributing to **KeyMouseRank**! Bug reports, do
 Before modifying code or docs, please review [`AGENTS.md`](AGENTS.md) and our [Security Policy](SECURITY.en.md). The following rules apply to every contribution:
 
 1. **Zero-Compromise Privacy Boundary**
-   - Raw key sequences, per-event timestamps and cursor paths are never saved or uploaded. App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it. App data and task records stay out of uploads, leaderboards, sync, exports and shared images.
+   - **Never store or transmit raw keystroke sequences, per-event timestamps or cursor trails.** Per-app statistics are off by default. After explicit opt-in, encrypt only the minimum app identity, permission rules and daily aggregates on this device. Standalone exclusions retain only necessary matching rules. Key counts per app, shortcuts and duration require additional consent. Keep per-app data and task records out of sync, leaderboards, share cards, personal exports and logs.
    - macOS must keep read-only event monitoring (`.listenOnly`) and drop keyboard events whenever `IsSecureEventInputEnabled()` is true.
    - Windows must suspend collection across lock/sleep session transitions and never log coordinate trails.
 2. **Cross-Platform Parity**
    - Changes affecting **metric definitions, key name mappings (`VK_*` ↔ `App/Activity.swift`), backup v2 schema, or `/v1/*` friends endpoints** should stay aligned across **macOS (`App/`)**, **Windows (`Windows/`)**, and **Server (`Server/server.py`)**—or explicitly note platform scope in your PR.
-3. **Opt-In Sharing & Immediate Withdrawal**
-   - By default, friends sync includes only day, total presses, and cursor distance. Challenge metrics and device platform badges require explicit opt-in and must be withdrawn from the server when toggled off.
+3. **Sharing Permissions, Pausing and Withdrawal**
+   - Basic sharing covers only the Beijing date, total presses and cursor distance. Challenge scores and platform badges each require separate consent. Pausing keeps permissions and uploaded scores. Resuming counts only new activity. Withdrawal stops local sending immediately. Keep deletion pending until a matching server receipt arrives, including when offline. Test retries and late requests.
 4. **Loopback Default & Timezone**
    - `Server/server.py` must default to `127.0.0.1` loopback listening.
    - Day boundaries align to **Beijing Time (`Asia/Shanghai`, UTC+8)**.

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "G",
+  "key": "G",
+  "legend": "G",
+  "group": "letters",
+  "zh": "卷尾龙",
+  "en": "Gizmo",
+  "line": ["尾巴沿着 G 向内打卷，尖端还会变色。", "A chameleon curls its tail into the bar of G."],
+  "hello": ["藏好啦！", "Can you spot me?"],
+  "persona": {
+    "title": "爱藏宝的变色小龙",
+    "quote": "尾巴沿着 G 字打个卷，亮晶晶的宝贝都藏在里面！",
+    "accent": "#196b52"
+  },
+  "colors": ["#f3ffaf", "#abea4b", "#27b979", "#116255"],
+  "look": {
+    "hat": "none",
+    "eyes": "half",
+    "neck": "wreath",
+    "tone": 4
+  },
+  "draw": "cap_G"
+}

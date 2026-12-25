@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "CapsLock",
+  "key": "Caps Lock",
+  "legend": "Caps",
+  "group": "system",
+  "zh": "长明灯",
+  "en": "Glowkeeper",
+  "line": ["大写箭头撑起灯罩，底下的小横线是发光的开关。", "The Caps Lock arrow makes a lampshade above a glowing switch."],
+  "hello": ["灯亮啦！", "Lights on!"],
+  "persona": {
+    "title": "暖烘烘的小夜灯",
+    "quote": "我是大写箭头撑起的长明灯，只要按下小横线开关就给你照亮！",
+    "accent": "#b36800"
+  },
+  "colors": ["#fff4b2", "#ffc743", "#df8a2c", "#7e3d28"],
+  "look": {
+    "hat": "none",
+    "eyes": "monocle",
+    "neck": "longtie",
+    "tone": 3
+  },
+  "draw": "cap_CapsLock"
+}

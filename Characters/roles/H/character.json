@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "H",
+  "key": "H",
+  "legend": "H",
+  "group": "letters",
+  "zh": "树屋鸮",
+  "en": "Hoot",
+  "line": ["两棵树夹着一座横桥，横桥上的小鸮是 H 的守夜员。", "A small owl guards the crossbeam of H."],
+  "hello": ["天亮再换班。", "My watch ends at dawn."],
+  "persona": {
+    "title": "尽职尽责的横桥守夜员",
+    "quote": "两棵树搭起 H 字横桥，夜里有什么动静交给我看着！",
+    "accent": "#3c3568"
+  },
+  "colors": ["#c9ffee", "#42e3ae", "#219887", "#105659"],
+  "look": {
+    "hat": "wool",
+    "eyes": "monocle",
+    "neck": "none",
+    "tone": 3
+  },
+  "draw": "cap_H"
+}

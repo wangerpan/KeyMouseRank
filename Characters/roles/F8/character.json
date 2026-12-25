@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F8",
+  "key": "F8",
+  "legend": "F8",
+  "group": "function",
+  "zh": "双柱琴",
+  "en": "Pause Marimba",
+  "line": ["两根琴柱并在一起，给旋律加个暂停。", "The two bars of a marimba double as a pause sign."],
+  "hello": ["嘘，歇半拍！", "Hush—let's hold this beat together!"],
+  "persona": {
+    "title": "爱留白的双柱琴",
+    "quote": "两根琴柱并肩而立，专门在旋律忙乱时给你歇半拍。",
+    "accent": "#4b346e"
+  },
+  "colors": ["#ffd6e0", "#ff6e8e", "#cf3466", "#6e1a46"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "tie",
+    "tone": 3
+  },
+  "draw": "cap_F8"
+}

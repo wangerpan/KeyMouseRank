@@ -2,7 +2,23 @@
 
 # Changelog
 
-Current release [v1.7.2](#v172).
+Current published release [v1.7.2](#v172); latest archived source [v1.7.3](#v173) (not yet tagged or packaged).
+
+---
+
+## [v1.7.3]
+
+**2026-12-25** · macOS build 179 · Windows x64 (archived source, no installer release yet)
+
+The current published installer release remains [v1.7.2](#v172). Source for v1.7.3 is archived locally and synced to `main` without a release tag.
+
+The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
+
+- **Review dashboard**: Adds Review inside Stopwatch, defaulting to the current Beijing week through today with total count, net time, keys, clicks, category share ring, category breakdown table, and monthly segmented daily trends.
+- **Filtering and navigation**: Combines completion-date presets or custom Beijing ranges, multi-select categories, duration buckets, and tied-longest drill-down. Receipts support cross-page Previous/Next and Repeat (category only, zeroed counters).
+- **Cross-page comparison**: Compare 2–4 distinct receipt IDs across pages with a changeable baseline and raw-value deltas (rates omitted below 1 second). Reused display numbers never target deleted or old receipts.
+- **Favorites and system menus**: Manually pin preset categories in Timer with separately encrypted local storage (`task-favorites-v1`). macOS menu bar and Windows tray reuse native validation for start, pause, resume, and finish with immediate menu refresh.
+- **Protection and parity fixes**: Presentation protection (Hide now) is strictly user-initiated and decoupled from lock/sleep/session changes. Windows enforces completion-day validation and parameter sanitization on task navigation, Rust queries treat JSON `null` consistently with Swift, and failed atomic writes clean up `pending.bin`.
 
 ---
 

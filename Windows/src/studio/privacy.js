@@ -41,6 +41,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     close:"M5 5l14 14M19 5 5 19",shield:"M12 2 3 5v6q0 6 9 11 9-5 9-11V5zM8 11l3 3 5-5",
     more:"M5 11a1 1 0 1 0 .01 0M12 11a1 1 0 1 0 .01 0M19 11a1 1 0 1 0 .01 0",
     right:"M9 5l7 7-7 7",left:"M15 5l-7 7 7 7",up:"M5 15l7-7 7 7",down:"M5 9l7 7 7-7",
+    checkmark:"M5 12l4 5L20 6",
     star:"M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
     access:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     local:"M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 1 0 16 0V6M4 12a8 3 0 1 0 16 0",
@@ -369,9 +370,174 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     if (elapsed>=5 && !busy) { void refresh(); return; }
     clockTick=setTimeout(drawClock,Math.ceil(1000-((s.draftTask.seconds+elapsed)%1)*1000)+5);
   }
+  const taskPeriods=[["all",t("全部","All")],["today",t("今天","Today")],["week",t("本周","This week")],
+    ["month",t("本月","This month")],["custom",t("自定义","Custom")]];
+  const taskLengths=[t("不限时长","Any duration"),t("不足 15 分钟","Under 15 min"),t("15 至不足 30 分钟","15 to <30 min"),
+    t("30 至不足 60 分钟","30 to <60 min"),t("60 分钟及以上","60 min and over")];
+  const kindColors=["#16857a","#3577ea","#cc691b","#9458cf","#39914b","#bc486d","#9d7042","#64748b"];
+  const kindIcon=["focus","code","write","design","study","meeting","game","more"];
+  Object.assign(paths,{
+    focus:"M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
+    code:"m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18",write:"M3 21h18M4 16 17 3l4 4L8 20H4zm10-10 4 4",
+    design:"M3 8l4-5h10l4 5-9 13zM3 8h18m-9 13L9 8l3-5 3 5z",study:"M12 6Q7 3 3 5v14q5-2 9 1 4-3 9-1V5q-4-2-9 1v14",
+    meeting:"M2 20v-2q0-5 8-5t8 5v2M6 7a4 4 0 1 0 8 0 4 4 0 0 0-8 0m11-4q6 4 0 8m1 3q4 0 4 6",
+    game:"M8 6h8q4 0 5 6l1 6q-2 4-6-2H8q-4 6-6 2l1-6q1-6 5-6M6 11h5m-2.5-2.5v5M16 11h1m1 2h1",
+    compare:"M3 7h18l-4-4m4 14H3l4 4",filter:"M3 7h6m4 0h8M3 17h11m4 0h3M9 5h4v4H9zm5 10h4v4h-4z",
+    repeat:"M4 10a8 8 0 1 1 2 8M4 4v6h6",flag:"M5 22V4q4-3 8 0t7 0v10q-3 3-7 0t-8 0"
+  });
+  const taskKind=(k,label=kinds[k])=>`<span class="tr-kind" style="--kind:${kindColors[k]}">${glyph(kindIcon[k],16)}${label}</span>`;
+  const duration=x=>x>0&&x<1?t("不足 1 秒","&lt;1 s"):watchTime(x);
+  const taskTotal=()=>s.taskSummary?.count??s.taskCount??0;
+  const initialFilter=(period="all")=>({period,cats:[],len:0,longest:false,segment:0});
+  const selection=()=>state.chosen||[];
+  const criteria=()=>state.taskFilter||initialFilter();
+  function taskRequest(request) {
+    const op=request.op;
+    if (op==="finish") return {receiptId:request.id,offset:0};
+    if (op==="repeat"||(!state.history&&!state.review&&!state.receiptId)) return {timerOnly:true};
+    const q={taskFilter:criteria(),offset:state.offset};
+    if (state.comparing && op!=="delete") q.taskIds=selection().map(x=>x.id);
+    if (op==="delete") {
+      if (!state.comparing && (s.nextTicket||s.previousTicket)) q.receiptId=s.nextTicket||s.previousTicket;
+    } else if (state.receiptId) q.receiptId=state.receiptId;
+    return q;
+  }
+  function readTask(focus={scroll:0}) {
+    lastSource=focus;
+    clearTimeout(clockTick);
+    s={}; render();void refresh();
+  }
+  function taskTab(index) {
+    if (state.pick && selection().length && index!==1) return open("taskSwitch",{tab:index});
+    if (state.history && index===1 || state.review && index===2) return;
+    while(stack.at(-1)?.state.page==="tasks") stack.pop();
+    state={...initState({page:"tasks"}),history:index===1,review:index===2,kind:state.kind,
+      taskFilter:initialFilter(index===2?"week":"all")};
+    readTask({key:"taskTab:"+index,scroll:0});
+  }
+  function drillTask(patch,pick=false) {
+    stack.push({state,...remember(),scroll:scrollHost().scrollTop});
+    state={...state,review:false,history:true,pick,chosen:[],offset:0,taskFilter:{...criteria(),...patch,segment:0}};
+    readTask();
+  }
+  function filterTasks(patch,key,confirmed=false) {
+    const next={...criteria(),...patch};
+    if (JSON.stringify(next)===JSON.stringify(criteria())) return;
+    if (!confirmed && selection().length) return open("taskSwitch",{patch,key});
+    Object.assign(state,{taskFilter:{...next,segment:0},offset:0,chosen:[],baseline:null});
+    readTask({key,scroll:0});
+  }
+  function taskBack() {
+    if (state.receiptId) return loadTicket(null,state.offset);
+    if (state.comparing) {
+      state.comparing=false;
+      return readTask(state.selectionSource);
+    }
+    navigate("back");
+  }
+  function taskFilterControls(a) {
+    const f=criteria(), summary=join(...f.cats.map(i=>kinds[i]),f.len&&taskLengths[f.len],f.longest&&t("最长任务","Longest tasks"));
+    const count=taskTotal(), range=a?join(esc(a.from),a.to!==a.from&&esc(a.to)):esc(s.today);
+    const any=summary||f.period!=="all";
+    const controls=line(select("taskPeriod",t("结算日","End date"),taskPeriods,f.period),
+      btn("taskDates",range,"link"),btn("taskFilters",glyph("filter")+" "+(summary||t("筛选","Filter"))),
+      any?btn("taskReset",t("清除筛选","Clear filters"),"link"):"");
+    const compare=btn("taskPick",state.pick?t("退出多选","Exit selection"):glyph("compare")+" "+t("对比结算单","Compare receipts"),
+      state.pick?"":"primary",!state.pick&&count<2);
+    return `<div class="head tr-tools">${controls}${compare}</div>`+
+      line(`<small>${glyph("shield",14)} ${t("仅本机 · 按北京结算日","Local · Beijing end date")}${["today","week","month"].includes(f.period)?t(" · 截至今天"," · Through today"):""}</small>`,
+      count<2?note(t("至少需要 2 张结算单，请调整筛选或完成新任务。","At least 2 receipts required. Adjust filters or finish a task.")):"",
+      s.draftTask?link("taskTab:0",s.timing?t("计时中 · 未计入汇总","Running · Excluded from totals"):t("已暂停 · 未计入汇总","Paused · Excluded from totals")):"");
+  }
+  function reviewTasks(a) {
+    const groups=[...a.groups].sort((x,y)=>y.seconds-x.seconds||x.k-y.k);
+    const percent=g=>a.seconds?(100*g.seconds/a.seconds).toFixed(1)+"%":"—";
+    const tile=(label,value)=>`<div><small>${label}</small><strong>${value}</strong></div>`;
+    const summary=`<div class="tr-numbers">${tile(t("完成任务","Tasks"),n(a.count))}${tile(t("累计净计时","Net time"),duration(a.seconds))}
+      ${tile(metrics.keys,n(a.keys))}${tile(metrics.clicks,n(a.clicks))}</div>`;
+    const byCount=state.taskMetric==="count", series=a.trend, value=p=>byCount?p.count:p.time;
+    const max=Math.max(1,...series.map(value)),dense=series.length>7;
+    const bars=series.map((p,i)=>{
+      const label=esc(p.date)+" · "+(byCount?t(p.count+" 份留存",p.count+" saved"):duration(p.time));
+      const tag=byCount?p.count:!p.time?"0":p.time<60?t("不足1分","&lt;1m"):Math.floor(p.time/60)+t("分","m");
+      return btn("taskDay:"+i,`<b>${dense?"":tag}</b><i style="height:${Math.max(1,value(p)*109/max)}px"></i>
+        <small>${!dense||i%Math.ceil(series.length/5)===0?esc(p.date.slice(dense?-2:-5)):""}</small>`,"",false,`aria-label="${label}" title="${label}"`);
+    }).join("");
+    const trend=`<div><div class="head"><h3>${t("每日趋势","Daily trend")}</h3><div class="tabs">${[t("净时长","Time"),t("完成数","Tasks")].map((x,i)=>btn("taskMetric:"+i,x,"",false,`aria-pressed="${!!i===byCount}"`)).join("")}</div></div>
+      <div class="tr-plot ${dense?"dense":""}">${bars}</div>
+      <small class="tr-hint">${t("点日期查看结算单","Select a day to see receipts")}</small>
+      ${a.segments>1?line(btn("taskSeg:1",t("更早","Earlier"),"",a.segment+1>=a.segments),`<small>${esc(series[0].date)} – ${esc(series.at(-1).date)}</small>`,btn("taskSeg:-1",t("更近","Later"),"",!a.segment)):""}</div>`;
+    let pos=0;
+    const arcs=(a.seconds?groups:[]).map(g=>{
+      const start=pos;pos+=g.seconds*100/a.seconds;
+      return kindColors[g.k]+" "+start+"% "+pos+"%";
+    });
+    const distribution=`<div><h3>${t("分类时长占比","Time by category")}</h3>${a.seconds?`<div class="tr-shares"><div class="tr-ring" style="background:conic-gradient(${arcs.join(",")})" aria-hidden="true"><b>${groups.length}<small>${t("任务类别","Categories")}</small></b></div>
+      <div>${groups.map(g=>btn("taskClass:"+g.k,taskKind(g.k)+"<b>"+percent(g)+"</b>","link")).join("")}</div></div>`:empty(t("总时长为零，无法计算占比。","No shares for zero total time."))}</div>`;
+    const labels=[t("类别","Category"),t("完成数","Count"),t("净时长","Time"),t("时长占比","Share"),t("单次平均","Average"),t("最长","Longest"),t("按键","Keys"),t("点击","Clicks")];
+    const ledger=groups.map(g=>{
+      const values=[taskKind(g.k),n(g.count),duration(g.seconds),percent(g),duration(g.seconds/g.count),duration(g.longest),n(g.keys),n(g.clicks)];
+      return btn("taskRow:"+g.k,values.map((x,i)=>`<span>${i?`<small>${labels[i]}</small>`:""}${x}</span>`).join("")+glyph("right",13),"tr-ledger");
+    }).join("");
+    const longest=join(t("最长任务","Longest task"),duration(a.longest),a.ties>1&&t(a.ties+" 份并列",a.ties+" tied"));
+    return `<section>${summary}<div class="tr-charts">${trend}${distribution}</div></section>`+
+      card(t("分类汇总","Category breakdown"),`<div class="tr-ledger tr-labels">${labels.map(l=>"<span>"+l+"</span>").join("")}</div>`+ledger+
+        line(`<small>${t("单次平均","Average")} ${duration(a.seconds/a.count)}</small>`,link("taskLongest",longest)),
+        link("taskAll",t("查看这 "+n(a.count)+" 张结算单","View "+n(a.count)+" receipts")))+
+      note(t("按全部匹配的净时长计算占比，四舍五入后合计可能不等于 100%。跨日只计一次，净计时包含空闲。","Shares use all matching time and may not add to 100% after rounding. Overnight tasks count once. Net time includes idle time."));
+  }
+  function taskList() {
+    const count=taskTotal(), chosen=selection(), page=state.offset;
+    const list=(s.tickets||[]).map((r,i)=>{
+      const checked=chosen.some(x=>x.id===r.id);
+      return btn("ticket:"+i,taskKind(r.kind,taskLabel(r))+`<small>${join(esc(r.end||r.day),r.end&&r.end!==r.day&&t("跨日","Overnight"),r.interrupted&&t("曾中断","Interrupted"))}</small><b>${duration(r.seconds)}</b><small>${join(t(n(r.keys)+" 键",n(r.keys)+" keys"),t(n(r.clicks)+" 次点击",n(r.clicks)+" clicks"))}</small>`+
+        (state.pick?`<span class="tr-mark">${checked?glyph("checkmark",14):""}</span>`:glyph("right",14)),"tr-record",state.pick&&!checked&&chosen.length>=4,state.pick?`aria-pressed="${checked}"`:"");
+    }).join("");
+    const pager=count>10?line(btn("tickets:"+Math.max(0,page-10),t("上一页","Previous"),"",!page),
+      `<small>${page/10+1} / ${Math.ceil(count/10)}</small>`,btn("tickets:"+(page+10),t("下一页","Next"),"",page+10>=count)):"";
+    const footer=state.pick?`<section class="tr-pick"><div class="head">${line("<b>"+t("已选 ","Selected ")+chosen.length+"/4</b>",
+      ...chosen.map((r,i)=>btn("taskDrop:"+i,taskLabel(r)+glyph("close",13),"",false,`aria-label="${t("移除 ","Remove ")+taskLabel(r)}"`)),
+      "<small>"+(chosen.length===4?t("已达上限，先取消一份","Deselect a receipt first"):t("可跨页选择，首张为默认基准","Pick across pages. First is baseline."))+"</small>")}
+      ${btn("taskCompare",t("开始对比","Compare"),"primary",chosen.length<2)}</div></section>`:"";
+    return card(join(t("任务记录","History"),n(count)+" / "+n(s.taskCount)),list+pager,
+      btn("task:clear",count===s.taskCount?t("清空全部结算单","Clear all receipts"):t("清空全部结算单（含未显示项）","Clear all, including hidden receipts"),"danger",state.pick||!s.available))+footer;
+  }
+  function compareTickets() {
+    const rows=s.taskCompare;
+    if(!rows?.length) return empty(t("选择已失效，请重新选择。","Selection expired. Select again."));
+    const base=rows.find(x=>x.id===state.baseline)||rows[0];
+    const fields=["seconds","pauses","keys","clicks","left","middle","right","meters","notches","scroll","keyRate","clickRate"];
+    const labels={...metrics,seconds:t("净时长","Net time"),pauses:t("暂停次数","Pauses"),keyRate:t("按键 / 分钟","Keys / min"),clickRate:t("点击 / 分钟","Clicks / min")};
+    const value=(r,k)=>k.endsWith("Rate")?r.seconds<1?null:r[k==="keyRate"?"keys":"clicks"]*60/r.seconds:r[k];
+    const fmt=new Intl.NumberFormat(options.en?"en":"zh-CN",{maximumFractionDigits:1});
+    const amount=(k,x)=>x==null?"—":k==="seconds"?duration(x):joinUnit(fmt.format(x),units[k]);
+    function joinUnit(x,u){return u?x+" "+u:x}
+    function delta(r,k) {
+      if (r===base) return t("基准","Baseline");
+      const x=value(r,k),y=value(base,k);
+      if (x==null||y==null) return t("不可比","N/A");
+      if (x===y) return t("相同","Equal");
+      const d=Math.abs(x-y);
+      if (k!=="seconds" && d<0.1) return joinUnit(x>y?t("增加不足 0.1","Up by &lt;0.1"):t("减少不足 0.1","Down by &lt;0.1"),units[k]);
+      return (x>y?"+":"−")+amount(k,d);
+    }
+    const cell=(r,k)=>`<div class="tr-value ${r===base?"tr-base":""}"><b>${amount(k,value(r,k))}</b><small>${delta(r,k)}</small></div>`;
+    const head=rows.map((r,i)=>`<div class="tr-title ${r===base?"tr-base":""}">${link("taskView:"+i,taskKind(r.kind,taskLabel(r)))}<small>${taskDate(r)}</small>
+      <small>${r.interrupted?t("曾中断","Interrupted"):t("无中断标记","No interruption flag")}</small>
+      ${r===base?pill(glyph("flag",13)+t("当前基准","Baseline")):btn("taskBase:"+i,t("设为基准","Set baseline"),"link")}</div>`).join("");
+    const wide=fields.map(k=>`<div>${labels[k]}</div>`+rows.map(r=>cell(r,k)).join("")).join("");
+    const order=[base,...rows.filter(r=>r!==base)];
+    const narrow=fields.map(k=>`<h3>${labels[k]}</h3>`+order.map(r=>`<div class="head ${r===base?"tr-base":""}"><span>${taskLabel(r)} ${r===base?glyph("flag",13):""}</span>${cell(r,k)}</div>`).join("")).join("");
+    return line(btn("taskEdit",glyph("left")+t("调整选择","Edit selection")),select("taskBasis",t("对比基准","Baseline"),rows.map((r,i)=>[i,taskLabel(r)]),rows.indexOf(base)))+
+      note(t("差值为各项减去基准。点类别查看原单。日期按北京时间，正负不代表优劣。","Each value minus baseline. Select a category for its receipt. Beijing dates. Signs do not rate performance."))+
+      `<section class="tr-compare" style="--cols:${rows.length}"><div class="tr-wide"><div class="tr-title">${t("结算单对比","Compare receipts")}</div>${head}${wide}</div><div class="tr-narrow">${head}${narrow}</div></section>`+
+      note(t("不足 1 秒不计算频率。暂停次数包括已记录的保护中断。","No rates below one second. Pauses include recorded interruptions."));
+  }
+
   function loadTicket(id,offset) {
     clearTimeout(clockTick);
-    if (id) state.ticketSource={...remember(),scroll:scrollHost().scrollTop};
+    if (id && !state.receiptId) state.ticketSource={...remember(),scroll:scrollHost().scrollTop};
+    if (id && state.receiptId && !state.comparing) state.ticketSource={target:id};
     state.receiptId=id; state.offset=offset; state.history=true;
     lastSource=!id && state.ticketSource || {scroll:0};
     if (!id) state.ticketSource=null;
@@ -387,29 +553,45 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   }
   function tasks() {
     if (needsProtection()) return protectionWarning();
-    const item=s.draftTask, running=!!s.timing, saved=s.receipt, total=s.taskCount||0;
+    if (s.taskError || s.taskCount==null && !s.draftTask) return warning(t("无法核对结算单，已收起汇总。","Could not verify receipts. Totals hidden."))+line(btn("taskRetry",reviewAgain));
+    const item=s.draftTask, running=!!s.timing, saved=s.receipt;
+    if (state.comparing && !saved) return compareTickets();
     const boundary=t("仅统计有效的全局输入，完全排除的软件和本应用在前台时不计键鼠。计时包含阅读和空闲，暂停时间扣除。",
       "Uses eligible global input. Excluded apps and this app in the foreground do not add input. Time includes reading and idle time, excluding pauses.");
     if (saved) {
       const interrupted=saved.interrupted ? warning(t("任务曾因保护或退出中断，仅结算已保存的进度。","Interrupted. Only recorded progress is included.")) : "";
       return card(t("任务结算单","Task receipt"),
         `<div class="ticket"><div class="head"><h3>${taskLabel(saved)}</h3><small>${taskDate(saved)} · ${t("北京时间","Beijing time")}</small></div>
-        <div class="ticket-time">${watchTime(saved.seconds)}</div>
+        <div class="ticket-time">${duration(saved.seconds)}</div>
         <small>${join(t("净计时","Elapsed"),t(`暂停 ${n(saved.pauses)} 次`,`${n(saved.pauses)} pauses`),
           saved.seconds<1 && t("不足 1 秒，不计算频率","Under 1 second. Rates omitted."))}</small>
         ${taskNumbers(saved,true)}</div>`+interrupted+note(boundary)+
-        line(btn("tickets:"+state.offset,t("返回任务记录","All tasks"),"primary"),
-          btn("taskDelete",t("删除结算单","Delete receipt"),"danger")),
+        (s.ticketTotal?line(btn("taskPrev",t("上一条","Previous"),"",!s.previousTicket),n(s.ticketPosition+1)+" / "+n(s.ticketTotal),
+          btn("taskNext",t("下一条","Next"),"",!s.nextTicket)):"")+
+        line(btn("tickets:"+state.offset,state.comparing?t("返回对比","Back to comparison"):t("返回任务记录","All tasks")),
+          item?link("taskTab:0",t("查看当前任务","Current task")):btn("task:repeat",glyph("repeat")+t("再来一次","Repeat task"),"primary",!s.available),
+          btn("taskDelete",t("删除结算单","Delete receipt"),"danger",!s.available)),
         `<span class="trend-local">${t("已加密保存 · 仅本机","Encrypted · Local only")}</span>`);
     }
-    const tabs=`<div class="tabs task-tabs">${[t("计时","Timer"),t("任务记录","Task history")].map((text,i)=>
-      btn("taskTab:"+i,text,"",false,`aria-pressed="${i===Number(state.history)}"`)).join("")}</div>`;
+    const tabs=`<div class="tabs task-tabs">${[t("计时","Timer"),t("任务记录","Task history"),t("复盘","Review")].map((text,i)=>
+      btn("taskTab:"+i,text,"",false,`aria-pressed="${i===(state.review?2:Number(state.history))}"`)).join("")}</div>`;
+    if (state.review || state.history) {
+      const a=s.taskSummary;
+      const tools=tabs+(!s.available?note(t("当前仅可查看。恢复全局输入后可修改结算单。","Read only. Restore monitoring to edit receipts.")):"")+taskFilterControls(a);
+      if (!taskTotal()) return tools+(s.taskCount?
+        empty(t("没有匹配的结算单","No matching receipts"))+btn("taskReset",t("清除筛选","Clear filters"),"primary"):
+        empty(t("还没有结算单","No receipts yet"))+link("taskTab:0",t("去计时","Start a task")));
+      return tools+(state.review?(a?reviewTasks(a):warning(t("汇总不可用","Totals unavailable"))):taskList());
+    }
+    const pinned=i=>!!(s.taskFavorites & (1<<i));
+    const choices=kinds.map((v,i)=>[i,(pinned(i)?t("常用 · ","Favorite · "):"")+v]).sort(([a],[b])=>Number(pinned(b))-Number(pinned(a)));
     const controls=item ?
       line(running ? btn("task:pause",glyph("pause")+" "+t("暂停计时","Pause timer"),"primary") :
-          btn("task:resume",glyph("play")+" "+t("继续计时","Resume timer"),"primary",!s.available),
-        btn("task:finish",glyph("stop")+" "+t("结束并结算","Finish & save")),
-        !running ? btn("task:discard",t("放弃","Discard"),"danger") : "") :
-      line(select("kind",t("任务类别","Task"),kinds.map((v,i)=>[i,v]),state.kind),
+          btn("task:resume",glyph("play")+" "+t("继续计时","Resume timer"),"primary",!s.available||item.day>s.today),
+        btn("task:finish",glyph("stop")+" "+t("结束并结算","Finish & save"),"",!s.available||item.day>s.today),
+        !running ? btn("task:discard",t("放弃","Discard"),"danger",!s.available) : "") :
+      line(select("kind",t("任务类别","Task"),choices,state.kind),
+        btn("taskFavorites",glyph("star")+t("常用类别","Favorites"),"link",!s.available),
         btn("task:start",glyph("play")+" "+t("开始计时","Start timer"),"primary",!s.available));
     const label=running?t("计时中","Running"):item?t("已暂停","Paused"):t("准备开始","Ready");
     const time=item?.seconds || 0;
@@ -426,19 +608,11 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       (s.fault==="permission"?link("settings",t("检查权限","Check permission")):s.paused?btn("pause",pausedText()):""):"";
     const info=note(t("本机加密保存。异常退出可能丢失最后几秒。锁屏、隐藏或全局暂停后须手动继续。任务不进入同步、分享或导出。",
       "Saved locally with encryption. A crash may lose the last few seconds. Resume manually after lock, hide or a global pause. Never synced, shared or exported."));
-    if (!state.history) return tabs+`<div class="clock-layout"><section class="watch">${dial}${controls}</section>
+    const rollback=item?.day>s.today?warning(t("系统日期早于开始日，已保留任务。请校正日期后手动重试。","Date precedes the start. Draft kept. Correct the date and try again.")):"";
+    return tabs+rollback+`<div class="clock-layout"><section class="watch">${dial}${controls}</section>
       <div>${guidance}${item?.interrupted?warning(t("任务曾中断，保留已保存的进度。","Interrupted. Saved progress retained.")):""}
       ${card(glyph("chart")+t("本次统计","This task"),taskNumbers(item||{keys:0,clicks:0,notches:0,meters:0},false))}
       ${card(glyph("timer")+t("计时规则","Timer rules"),note(boundary)+info)}</div></div>`;
-    const list=(s.tickets||[]).map((r,i)=>row(taskLabel(r),
-      join(taskDate(r),r.interrupted && t("曾中断","Interrupted")),
-      `<div class="num"><strong>${watchTime(r.seconds)}</strong><small>${join(t(`按键 ${n(r.keys)}`,`${n(r.keys)} keys`),t(`点击 ${n(r.clicks)}`,`${n(r.clicks)} clicks`))}</small></div>`+
-      btn("ticket:"+i,t("结算单","Receipt")+glyph("right",13),"link",false,`aria-label="${esc(taskLabel(r))} ${t("结算单","Receipt")}"`))).join("");
-    const pager=total>10 ? line(btn("tickets:"+Math.max(0,state.offset-10),t("上一页","Previous"),"",!state.offset),
-      `<small>${state.offset/10+1} / ${Math.ceil(total/10)}</small>`,
-      btn("tickets:"+(state.offset+10),t("下一页","Next"),"",state.offset+10>=total)):"";
-    return tabs+card(join(t("任务记录","Task history"),n(total)),(list || empty(t("结束任务后，结算单会出现在这里。","Completed tasks appear here.")))+pager,
-      total?btn("task:clear",t("清空记录","Clear history"),"danger"):"");
   }
 
   function statistics(reverse) {
@@ -794,8 +968,8 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       (draft.error ? warning(draft.error) : "");
   }
   function wipeBody() {
-    const scope = t("删除个人历史、归档、回滚、应用记录、秒表草稿与全部任务结算单、变更日志、成就进度、伙伴装扮、往期计划与本周进度。撤销应用逐键、快捷键和时长授权。保留排除、仅全局、分类、收藏、暂停和应用开关。",
-      "Removes personal history, archives, rollback, app records, stopwatch draft, task receipts, permission log, progress, outfits, past plans and weekly progress. Revokes app key, shortcut and time consent. Keeps exclusions, global-only rules, categories, favorites, pauses and the app switch.");
+    const scope = t("删除个人历史、归档、回滚、应用记录、秒表草稿与全部任务结算单、秒表常用类别、变更日志、成就进度、伙伴装扮、往期计划与本周进度。撤销应用逐键、快捷键和时长授权。保留排除、仅全局、应用分类、应用收藏、暂停和应用开关。",
+      "Removes personal history, archives, rollback, app records, stopwatch draft, task receipts, favorite task categories, permission log, progress, outfits, past plans and weekly progress. Revokes app key, shortcut and time consent. Keeps exclusions, global-only rules, app categories, favorite apps, pauses and the app switch.");
     return warning(scope) + note(t("保留本周选择、快捷键收藏、外部快照和导出文件。不删除服务端成绩，不影响其他设备、好友授权或撤回待办。",
       "Keeps weekly selections, favorite shortcuts, external snapshots and exports. Remote scores, other devices, group permissions and pending withdrawals are unchanged.")) +
       checkbox("extended",t("扩展清理本机好友累计、挑战每日键频、派生数据及待发批次","Also remove local group totals, daily challenge key frequencies, derived data and queued batches"),draft.extended,s.wipePending!=null) +
@@ -1049,6 +1223,8 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   const dialogTitle = () => {
     const a = byId(draft.id), g = groupById(draft.groupId);
     return ({
+      taskFilters:t("筛选任务","Filter tasks"),taskDates:t("自定义结算日","Completion dates"),taskFavorites:t("常用类别","Favorite categories"),
+      taskSwitch:t("取消已选结算单？","Clear selection?"),
       taskRemove:draft.op==="clear"?t("清空任务记录","Clear task history"):draft.op==="discard"?t("放弃本次任务","Discard task"):t("删除结算单","Delete receipt"),
       more:t("隐私快捷操作","Quick controls"), enable:t("开启按应用统计","Enable app statistics"),
       disable:t("关闭应用统计","Turn off app counting"), duration:t("开启时长统计","Measure app time"),
@@ -1069,8 +1245,17 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   function dialogContent() {
     const a=byId(draft.id);
     switch(draft.kind) {
+      case "taskDates": return ["startDay","endDay"].map((k,i)=>`<label class="field"><span>${i?t("结束日期","Through"):t("开始日期","From")}</span><input type="date" data-field="${k}" max="${s.today}" value="${esc(draft[k])}"></label>`).join("")+
+        (!validDates(draft.startDay,draft.endDay)?warning(t("日期不能倒置或晚于今天。","Use ordered dates through today.")):"");
+      case "taskSwitch":return note(t("此操作会清空已选项目，结算单仍然保留。","This resets the selection and keeps all receipts."));
+      case "taskFilters": case "taskFavorites": return note(draft.kind==="taskFilters"?
+        t("多选类别取并集，留空表示全部。","Choose any matching categories. Leave blank for all."):
+        t("仅在本机置顶，按原类别顺序显示。","Pinned locally in the original category order."))+
+        `<div class="tr-options">${kinds.map((v,i)=>checkbox("cat"+i,taskKind(i),draft["cat"+i])).join("")}</div>`+
+        (draft.kind==="taskFilters"?(criteria().longest?checkbox("longest",t("仅看最长任务（含并列）","Longest tasks including ties"),draft.longest):"")+
+        select("len",t("净时长","Net time"),taskLengths.map((v,i)=>[i,v]),draft.len):"");
       case "taskRemove": return warning(draft.op==="clear" ?
-          t(`将永久删除全部 ${n(s.taskCount)} 份结算单。未结算任务会保留。`,`Permanently delete all ${n(s.taskCount)} receipts. Your current draft stays.`) :
+          t(`将永久删除全部 ${n(s.taskCount)} 份结算单，包含未显示项。未结算任务会保留，常用类别不变。`,`Permanently delete all ${n(s.taskCount)} receipts including hidden items. Draft and favorites stay.`) :
           t(`将永久删除「${esc(draft.label)}」。`,`Permanently delete “${esc(draft.label)}”.`))+
         note(t("不会改变全局计数、应用记录或好友榜。","Global totals, app records and group scores are unaffected."));
       case "enable": return consent();
@@ -1094,10 +1279,10 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
           (s.duration ? warning(timing) : "")+checkbox("release",t("确认放弃此应用的原有保护。","I agree to lose this app’s protections."),draft.release));
       case "wipe": return wipeBody();
       case "reset": return warning(unreadable() ?
-          t("放弃原库会同时丢失未结算任务与全部结算单，无法撤销。","Discarding the store also loses all task drafts and receipts permanently.") :
-          t("秒表将暂停，任务记录保留。","The stopwatch pauses and task history is kept."))+
-        warning(t("先暂停全部。永久删除应用历史、身份映射、授权、分类、收藏、变更日志和全部排除。恢复前可先设置排除。全局历史和好友授权不变。",
-        "Pause all. Permanently remove app history, identity mappings, permissions, categories, favorites, logs and exclusions. Add exclusions before resuming. Global history and group consent stay."))+
+          t("放弃原库会同时丢失未结算任务、全部结算单和秒表常用类别，无法撤销。","Discarding the store permanently removes the task draft, all receipts and favorite task categories.") :
+          t("秒表将暂停，未结算任务、结算单和秒表常用类别保留。","The stopwatch pauses. The draft, receipts and favorite task categories stay."))+
+        warning(t("先暂停全部。永久删除应用历史、身份映射、授权、应用分类、应用收藏、变更日志和全部排除。恢复前可先设置排除。全局历史和好友授权不变。",
+        "Pause all. Permanently remove app history, identity mappings, permissions, app categories, favorite apps, logs and exclusions. Add exclusions before resuming. Global history and group consent stay."))+
         checkbox("agree",t("我确认原有保护将失效。","I agree to lose all former exclusions. ")+release,draft.agree);
       case "recover": return unreadable() ?
         warning(t("暂时无法验证加密库和记录数量。请先恢复原密钥并重新检查，或保持暂停。放弃旧库需另行确认。",
@@ -1128,6 +1313,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     if (stale) return draft.kind==="delete" && (draft.id==="*" || byId(draft.id));
     if (draft.needsAgree && !draft.agree) return false;
     switch (draft.kind) {
+      case "taskDates": return validDates(draft.startDay,draft.endDay);
       case "wipe": return !draft.extended || Array.isArray(s.groups);
       case "delete": return !draft.error && (draft.id==="*" || byId(draft.id)) && validDates(draft.from,draft.to) &&
         (!draft.stage || (draft.preview?.count > 0 && draft.preview?.token));
@@ -1165,7 +1351,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       !(draft.kind==="recover" && (unreadable() || s.fault==="identity"));
     const safe=btn("cancel",hasSubmit ? t("取消","Cancel") : t("关闭","Close"),"",busy);
     const accept=hasSubmit ? btn("submit",busy ? t("正在核对","Checking…") : submitText,danger && !preview && !stale?"danger filled":"primary",!ready()):"";
-    popup.classList.toggle("sheet",["rule","enable","exclude","resolve","delete","wipe","recover"].includes(draft.kind));
+    popup.classList.toggle("sheet",["taskDates","taskFilters","taskFavorites","rule","enable","exclude","resolve","delete","wipe","recover"].includes(draft.kind));
     popup.innerHTML = `<header class="head"><h2 id="kmrp-heading" tabindex="-1">${stale ? reviewAgain : dialogTitle()}</h2>${hide()}</header>
       <article>${stale ? warning(noSubmit) : dialogContent()}</article>
       <footer>${options.platform==="win" ? accept+safe : safe+accept}</footer>`;
@@ -1270,6 +1456,8 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   function destroy() {
     closeWeeklyShare();
     conceal();
+    box.removeEventListener("focusin",taskFocus);
+    box.removeEventListener("mouseover",taskFocus);
     box.removeEventListener("click",click);
     box.removeEventListener("change",change);
     box.removeEventListener("input",input);
@@ -1288,9 +1476,8 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     const query = {page:state.page,action:request.action};
     if (state.page==="home" && state.reveal && request.action==="read") query.reveal=true;
     if (state.page==="detail") query.detailId=state.id;
-    if (state.page==="tasks") {
-      query.offset=state.offset;
-      if (state.receiptId) query.receiptId=state.receiptId;
+    if (state.page==="tasks" && ["read","task"].includes(request.action)) {
+      Object.assign(query,taskRequest(request));
     }
     if (["apps","detail","reverse"].includes(state.page) && state.period!=="all") {
       // Keep query dates separate from destructive operations' confirmed bounds.
@@ -1307,6 +1494,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   }
   function needsRecheck(next) {
     if (!draft) return false;
+    if (state.page==="tasks" && s.available!==next.available) return true;
     if (s.today!==next.today || draft.revision!==next.revision || s.fault!==next.fault || s.wipePending!==next.wipePending || s.paused!==next.paused || s.appPaused!==next.appPaused) return true;
     if (draft.kind==="recover" && JSON.stringify(s.restoreExclusions)!==JSON.stringify(next.restoreExclusions)) return true;
     if (!["rule","group","moreGroup","wipe","previewGroup"].includes(draft.kind)) return false;
@@ -1339,15 +1527,27 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       state.point=null;
     }
     if (state.page==="tasks") {
-      if (next.fault && next.fault!=="permission") {
-        next={...next,receipt:null,draftTask:null,tickets:[],taskCount:0,timing:false};
-        state.kind="0";
+      if (next.taskError || next.taskCount==null && !next.draftTask || (next.fault && next.fault!=="permission")) {
+        if (draft) cancel(false);
+        state={...initState({page:"tasks"}),history:true};
+        stack=[]; lastSource=null;
+        next={today:next.today,revision:next.revision,fault:next.fault,taskError:true,paused:next.paused};
+      } else if (state.pick && ((next.taskSummary?.count??next.taskCount)<2 ||
+          s.today && (s.today!==next.today || s.revision!==next.revision) && selection().length)) {
+        state.chosen=[]; state.comparing=false; state.pick=false; state.baseline=null;
+        next={...next,taskCompare:null,receipt:null,previousTicket:null,nextTicket:null};
+        state.ticketSource=null;state.selectionSource=null;
+      }
+      if (next.taskSummary) state.taskFilter={...criteria(),segment:next.taskSummary.segment};
+      if (lastSource?.target&&!lastSource.key) {
+        const i=next.tickets?.findIndex(r=>r.id===lastSource.target);
+        if(i>=0)lastSource.key="ticket:"+i;
       }
       state.offset=next.offset || 0;
       state.receiptId=next.receipt?.id || null;
       clockBase=performance.now();
       clearTimeout(clockTick);
-      if (next.timing && next.draftTask && !next.receipt && !state.history) clockTick=setTimeout(drawClock,Math.ceil(1000-(next.draftTask.seconds%1)*1000)+5);
+      if (next.timing && next.draftTask && !next.receipt && !state.history && !state.review) clockTick=setTimeout(drawClock,Math.ceil(1000-(next.draftTask.seconds%1)*1000)+5);
     }
     if (weekly() && state.returnRevision!=null && state.returnRevision!==next.revision) {
       state.q="";state.category="";lastSource={scroll:0};
@@ -1463,6 +1663,16 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     if (busy) {needsRefresh=true;return;}
     const seq = ++sequence;
     try {
+      // History has no ticking clock. Poll protection and revision only, and
+      // recompute a page on an explicit query, a write or Beijing midnight.
+      if (state.page==="tasks" && (s.taskSummary || s.taskError)) {
+        const stamp=await send({page:"tasks",action:"read",timerOnly:true});
+        if (stopped || seq!==sequence) return;
+        if (stamp?.protected || stamp?.fault==="locked") return conceal();
+        if (stamp?.today && stamp.today===s.today && stamp.revision===s.revision && stamp.fault===s.fault &&
+            stamp.paused===s.paused && (s.taskError || (!stamp.taskError && stamp.taskCount===s.taskCount &&
+            stamp.available===s.available && stamp.timing===s.timing))) return;
+      }
       let next=weekly()?await weeks.read(state,send,()=>seq===sequence&&!stopped,s):state.page==="compare" ? await readComparison(seq) : await invoke({action:"read"});
       if (seq!==sequence || stopped) return;
       if (next?.today && !next.protected && !next.fault && state.period!=="today" &&
@@ -1479,7 +1689,10 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     } catch {
       if (seq!==sequence || stopped) return;
       s={};state.reveal=false;
-      if (weekly()) {
+      if (state.page==="tasks") {
+        state={...initState({page:"tasks"}),history:true};
+        stack=[];lastSource=null;message=failureText;
+      } else if (weekly()) {
         closeWeeklyShare();
         message=t("无法核对本机数据，已收起结果。","Could not verify this device’s data. Results hidden.");
       } else if (state.page==="compare") {
@@ -1563,9 +1776,15 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
         return;
       }
       if (draft) cancel(false);
-      if (action==="task" && params.op==="finish") {
-        scrollHost().scrollTop=0;
-        state.kind=String(next.receipt?.kind??0);state.history=true;state.ticketSource=null;
+      if (action==="task") {
+        if (["finish","repeat"].includes(params.op)) {
+          while(stack.at(-1)?.state.page==="tasks") stack.pop();
+          scrollHost().scrollTop=0;
+          state={...initState({page:"tasks"}),history:params.op==="finish",kind:String(next.receipt?.kind??next.draftTask?.kind??0)};
+        } else if (["delete","clear"].includes(params.op)) {
+          Object.assign(state,{chosen:[],baseline:null,comparing:false,pick:false,ticketSource:next.receipt?{target:next.receipt.id}:null});
+          if(params.op==="clear")state.taskFilter=initialFilter();
+        }
       }
       if (action==="reset") {
         host({action:"resetDone"});
@@ -1600,7 +1819,7 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       }
       if (action==="task") {
         s={};
-        state.receiptId=null;
+        state=initState({page:"tasks"});stack=[];lastSource=null;
         message=t("状态已变化或保存失败，请核对最新任务。","State changed or save failed. Check your tasks.");
         cancel(false); render(); needsRefresh=true; return;
       }
@@ -1626,6 +1845,21 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     const commit=(action,params={})=>run(action,{...params,confirmed:true});
     switch(kind) {
       case "taskRemove": return commit("task",{op:draft.op,id,offset:draft.op==="clear"?0:state.offset});
+      case "taskSwitch": {
+        const {tab,patch,key}=draft;
+        cancel(false);
+        if (tab!=null) {state.chosen=[];taskTab(tab)}
+        else filterTasks(patch,key,true);
+        return;
+      }
+      case "taskFavorites": return commit("task",{op:"favorites",mask:kinds.reduce((a,_,i)=>draft["cat"+i]?a|(1<<i):a,0)});
+      case "taskFilters": case "taskDates": {
+        const patch=kind==="taskFilters"?{cats:kinds.map((_,i)=>i).filter(i=>draft["cat"+i]),len:Number(draft.len),longest:!!draft.longest}:
+          {period:"custom",from:draft.startDay,to:draft.endDay};
+        cancel();
+        filterTasks(patch,kind);
+        return;
+      }
       case "enable": return commit(kind,{duration:!!draft.duration,excludeIds:draft.candidates.map(a=>a.id)});
       case "disable":
         if (draft.clear && !draft.stage) {draft.stage=true;showDialog(true);return;}
@@ -1680,6 +1914,20 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     render({key:"wkPoint:"+state.point},true);
   }
   function click(event) {
+    const ring=event.target.closest(".tr-ring");
+    if (ring && event.target===ring && !stopped && !busy && s.taskSummary?.seconds) {
+      const rect=ring.getBoundingClientRect();
+      const angle=Math.atan2(event.clientX-rect.left-rect.width/2,rect.top+rect.height/2-event.clientY);
+      let until=((angle/(2*Math.PI)+1)%1)*s.taskSummary.seconds;
+      for (const g of [...s.taskSummary.groups].sort((a,b)=>b.seconds-a.seconds||a.k-b.k)) {
+        until-=g.seconds;
+        if (until<0) {
+          const label=ring.parentElement.querySelector('[data-do="taskClass:'+g.k+'"]');
+          label.focus({preventScroll:true});label.click();break;
+        }
+      }
+      return;
+    }
     const chart=event.target.closest(".plot");
     if (chart && state.page==="compare" && !stopped) {
       const rect=chart.getBoundingClientRect();
@@ -1728,18 +1976,47 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
         if (key!=="pause" && state.page==="home") {state.reveal=false;rendered=""; main.replaceChildren();}
         host({action:key});break;
       case "back":
-        if (state.page==="tasks" && state.receiptId) { loadTicket(null,state.offset); break; }
+        if (state.page==="tasks") { taskBack(); break; }
         navigate(key);break;
       case "tasks": case "center": case "access": case "sharing": case "local": navigate(key);break;
-      case "taskTab":
-        state.history=index==="1";
-        clearTimeout(clockTick);
-        render({key:target.dataset.do},true);
-        void refresh();
+      case "taskTab": taskTab(Number(index));break;
+      case "taskRetry": message="";readTask();break;
+      case "taskDates": open(key,{startDay:s.taskSummary?.from||s.today,endDay:s.taskSummary?.to||s.today});break;
+      case "taskFilters":case "taskFavorites":{
+        const f=criteria(), fields={len:f.len,longest:f.longest};
+        kinds.forEach((_,i)=>fields["cat"+i]=key==="taskFilters"?f.cats.includes(i):!!(s.taskFavorites&(1<<i)));
+        open(key,fields);break;
+      }
+      case "taskReset":filterTasks({...initialFilter(),from:undefined,to:undefined},"taskPeriod");break;
+      case "taskSeg":state.taskFilter={...criteria(),segment:criteria().segment+Number(index)};readTask({key:target.dataset.do,scroll:scrollHost().scrollTop});break;
+      case "taskMetric":state.taskMetric=index==="1"?"count":"time";render();break;
+      case "taskLongest":drillTask({longest:true});break;
+      case "taskClass":case "taskRow":drillTask({cats:[Number(index)]});break;
+      case "taskDay":{const d=s.taskSummary.trend[index].date;drillTask({period:"custom",from:d,to:d});break}
+      case "taskAll":drillTask({});break;
+      case "taskPick":
+        if (state.review) drillTask({},true);
+        else {state.pick=!state.pick;state.chosen=[];state.baseline=null;render()}
         break;
+      case "taskDrop":state.chosen.splice(Number(index),1);render({key:"taskPick"},true);break;
+      case "taskCompare":
+        if(selection().length>=2&&selection().length<=4){
+          state.selectionSource={...remember(),scroll:scrollHost().scrollTop};
+          state.comparing=true;
+          if(!selection().some(r=>r.id===state.baseline))state.baseline=selection()[0].id;
+          readTask();
+        }
+        break;
+      case "taskView":loadTicket(s.taskCompare[index].id,state.offset);break;
+      case "taskBase":state.baseline=s.taskCompare[index].id;render({key:"taskBasis"},true);break;
+      case "taskEdit":taskBack();break;
+      case "taskPrev":loadTicket(s.previousTicket,state.offset);break;
+      case "taskNext":loadTicket(s.nextTicket,state.offset);break;
       case "task": {
         const item=s.draftTask;
-        if (index==="discard" || index==="clear") {
+        if (index==="repeat" && s.receipt) {
+          void run("task",{op:"repeat",id:s.receipt.id,confirmed:true});
+        } else if (index==="discard" || index==="clear") {
           open("taskRemove",{op:index,id:index==="discard"?item.id:undefined,label:item?taskLabel(item):""});
         } else {
           const params={op:index,id:item?.id,kind:Number(state.kind),confirmed:true};
@@ -1748,10 +2025,21 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
         }
         break;
       }
-      case "ticket": if(s.tickets?.[index]) loadTicket(s.tickets[index].id,state.offset); break;
+      case "ticket": {
+        const r=s.tickets?.[index];
+        if(!r)break;
+        if(!state.pick)loadTicket(r.id,state.offset);
+        else {
+          const found=selection().findIndex(x=>x.id===r.id);
+          if(found>=0)state.chosen.splice(found,1);
+          else if(selection().length<4)state.chosen.push({id:r.id,number:r.number,kind:r.kind});
+          render();
+        }
+        break;
+      }
       case "taskDelete": {
         const item=s.receipt;
-        if (item) open("taskRemove",{op:"delete",id:item.id,label:taskLabel(item)});
+        if (item) open("taskRemove",{op:"delete",id:item.id,label:join(taskLabel(item),item.end,watchTime(item.seconds))});
         break;
       }
       case "tickets": loadTicket(null,Number(index));break;
@@ -1870,6 +2158,15 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     const key=event.target.dataset.field;
     if (busy || !key || stopped) return;
     const value=event.target.type==="checkbox"?event.target.checked:event.target.value;
+    if (state.page==="tasks" && !draft) {
+      if (key==="taskPeriod") {
+        event.target.value=criteria().period;
+        if (value==="custom") open("taskDates",{startDay:s.taskSummary?.from||s.today,endDay:s.taskSummary?.to||s.today});
+        else filterTasks({period:value,from:undefined,to:undefined},key);
+        return;
+      }
+      if (key==="taskBasis") {state.baseline=s.taskCompare[value].id;render({key});return;}
+    }
     if (weekly() && !draft) {
       if (key==="wkWeek") {chooseWeek(value===calendarRange(s.today).week[0]?"current":value);return;}
       if (key==="wkMetric") {state.metric=value;state.point=null;}
@@ -1924,6 +2221,13 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
     render();
   }
   function keydown(event) {
+    if (!popup.open && !busy && state.page==="tasks" && event.key==="Escape" && !event.target.matches("input,select")) {
+      event.preventDefault();
+      if (state.receiptId||state.comparing)taskBack();
+      else if (state.pick){state.pick=false;state.chosen=[];state.baseline=null;render({key:"taskPick"},true)}
+      else if(stack.length)taskBack();
+      return;
+    }
     if (weekly() && !popup.open && event.target.closest?.(".wk-stick") && ["ArrowLeft","ArrowRight"].includes(event.key)) {
       event.preventDefault();point(state.point==null?main.querySelectorAll(".wk-stick").length-1+(event.key==="ArrowLeft"?-1:1):state.point+(event.key==="ArrowLeft"?-1:1));return;
     }
@@ -1982,14 +2286,14 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   function back() {
     if (stopped || busy || popup.open) return;
     closeMenu(false);
-    if (state.page==="tasks" && state.receiptId) loadTicket(null,state.offset);
+    if (state.page==="tasks") taskBack();
     else if (state.page!=="home") navigate("back");
   }
   function visibility() {
     if (document.hidden) { revealEpoch++; closeMenu(false); clearNames(); }
     if (document.hidden && (weekly() || ["home","compare","tasks"].includes(state.page))) {
       clearTimeout(clockTick);
-      if (state.page==="tasks") { state.receiptId=null; state.offset=0; state.kind="0"; state.history=false; state.ticketSource=null; }
+      if (state.page==="tasks") {state=initState({page:"tasks"});stack=[];lastSource=null;}
       if (state.page==="compare") state.ids=[];
       sequence++;
       state.reveal=false;
@@ -1999,6 +2303,22 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
       rendered=""; main.replaceChildren();
     } else if (!document.hidden) void refresh();
   }
+  function taskFocus(event) {
+    const bar=main.querySelector(".tr-plot");
+    if (bar?.contains(event.target)) main.querySelector(".tr-hint").textContent=event.target.closest("button")?.title||t("点日期查看结算单","Select a day to see receipts");
+    const item=event.target;
+    if (event.type!=="focusin" || !item.closest(".tr-record, [data-do^='tickets:']")) return;
+    // Tab may scroll the row to the bottom behind the sticky selection bar.
+    requestAnimationFrame(()=>{
+      if(stopped || active()!==item || !main.contains(item))return;
+      const sticky=main.querySelector(".tr-pick");
+      if(!sticky)return;
+      const host=scrollHost(), row=item.getBoundingClientRect(), limit=sticky.getBoundingClientRect().top-8;
+      if(row.bottom>limit)host.scrollTop+=row.bottom-limit;
+    });
+  }
+  box.addEventListener("focusin",taskFocus);
+  box.addEventListener("mouseover",taskFocus);
   box.addEventListener("click",click);
   box.addEventListener("change",change);
   box.addEventListener("input",input);
@@ -2011,6 +2331,14 @@ globalThis.mountKMRPrivacy = function mountKMRPrivacy(root, options, send) {
   window.addEventListener("blur",dismissMenu);
   window.addEventListener("resize",dismissMenu);
   document.addEventListener("scroll",outside,true);
+  if (state.page==="tasks") {
+    // Only explicit entry points can carry the transient day or completion ID.
+    if (options.id) {state.history=true;state.receiptId=options.id;state.id=null}
+    else if (options.metric==="review") {state.review=true;state.taskFilter=initialFilter("week")}
+    else if (options.from && options.from===options.to && /^\d{4}-\d{2}-\d{2}$/.test(options.from)) {
+      state.history=true;state.taskFilter={...initialFilter("custom"),from:options.from,to:options.to};
+    }
+  }
   if (options.focus) {
     const [metric,key]=options.focus.split("|",2);
     if (state.page==="home" && key && ["meters","clicks"].includes(metric)) state.metric=metric;

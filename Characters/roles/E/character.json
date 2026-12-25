@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "E",
+  "key": "E",
+  "legend": "E",
+  "group": "letters",
+  "zh": "羽毛信使",
+  "en": "Quill",
+  "line": ["三层飞羽从背脊伸出，扇动时像一个 E。", "Three flights of feathers fan out like an E."],
+  "hello": ["接住这封信。", "Mail for you!"],
+  "persona": {
+    "title": "准时直达的羽翼邮差",
+    "quote": "背上三层飞羽一扇，再远的信我也准时送到！",
+    "accent": "#1a5f7a"
+  },
+  "colors": ["#ffe8a4", "#ff9674", "#e35561", "#8c344b"],
+  "look": {
+    "hat": "cap",
+    "eyes": "round",
+    "neck": "none",
+    "tone": 1
+  },
+  "draw": "cap_E"
+}

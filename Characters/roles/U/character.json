@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "U",
+  "key": "U",
+  "legend": "U",
+  "group": "letters",
+  "zh": "磁力宝",
+  "en": "Umi",
+  "line": ["两极朝上，弧形磁铁把小星星吸进 U。", "Two poles draw stars into the bend of U."],
+  "hello": ["好像被吸住了。", "A magnetic pull!"],
+  "persona": {
+    "title": "粘人精小磁铁",
+    "quote": "我是U形磁力宝，靠近我就会被星星吸住哦！",
+    "accent": "#b8324f"
+  },
+  "colors": ["#ffe3a3", "#ff7467", "#d83550", "#8c2247"],
+  "look": {
+    "hat": "none",
+    "eyes": "pixel",
+    "neck": "tie",
+    "tone": 1
+  },
+  "draw": "cap_U"
+}

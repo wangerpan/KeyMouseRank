@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit0",
+  "key": "0",
+  "legend": ") 0",
+  "group": "digits",
+  "zh": "泳圈獭",
+  "en": "Buoy Otter",
+  "line": ["圆泳圈是0，翘起的水獭尾恰好弯成右括号。", "A buoyant 0 ring with a curved parenthesis tail."],
+  "hello": ["扑通！抓紧泳圈一起漂呀！", "Splash! Hop in the ring and float!"],
+  "persona": {
+    "title": "随波漂流的泳圈水獭",
+    "quote": "套着0号大泳圈，翘起右括号尾巴就能随时开漂！",
+    "accent": "#0d6e8a"
+  },
+  "colors": ["#fff0cf", "#ff8c57", "#e84a3c", "#8a2237"],
+  "look": {
+    "hat": "bucket",
+    "eyes": "none",
+    "neck": "sailor",
+    "tone": 1
+  },
+  "draw": "cap_Digit0"
+}

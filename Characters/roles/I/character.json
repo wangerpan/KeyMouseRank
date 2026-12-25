@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "I",
+  "key": "I",
+  "legend": "I",
+  "group": "letters",
+  "zh": "线轴宝宝",
+  "en": "Indie",
+  "line": ["一圈毛线绕在 I 的两块挡板之间。", "A spool of soft yarn turns between the bars of I."],
+  "hello": ["留个线头给你。", "Catch the thread!"],
+  "persona": {
+    "title": "软绵绵的手工线轴团",
+    "quote": "两块木挡板夹着一圈软毛线，牵住线头就能找到我！",
+    "accent": "#9e3554"
+  },
+  "colors": ["#fff7df", "#ffaace", "#e566a2", "#9e3869"],
+  "look": {
+    "hat": "bow",
+    "eyes": "none",
+    "neck": "longtie",
+    "tone": 1
+  },
+  "draw": "cap_I"
+}

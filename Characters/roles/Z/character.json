@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Z",
+  "key": "Z",
+  "legend": "Z",
+  "group": "letters",
+  "zh": "闪电貂",
+  "en": "Zippy",
+  "line": ["一截尾巴折了两次，在身后留下一道 Z 形闪电。", "A lightning tail zigzags into a Z."],
+  "hello": ["咻，我又回来了！", "Back in a flash!"],
+  "persona": {
+    "title": "带电疾走的折线闪电",
+    "quote": "尾巴折成Z字形，跑起来连影子都带火花！",
+    "accent": "#a85d00"
+  },
+  "colors": ["#ffffca", "#ffe052", "#f59324", "#9b472a"],
+  "look": {
+    "hat": "cap",
+    "eyes": "pixel",
+    "neck": "none",
+    "tone": 3
+  },
+  "draw": "cap_Z"
+}

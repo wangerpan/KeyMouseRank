@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F11",
+  "key": "F11",
+  "legend": "F11",
+  "group": "function",
+  "zh": "撑屏小丑",
+  "en": "Full Stretch",
+  "line": ["小丑一跃而起，伸手蹬腿，刚好撑住画面的四个角。", "An acrobat stretches to the four corners of the screen."],
+  "hello": ["再伸一点就够到了！", "Watch me stretch to all four corners!"],
+  "persona": {
+    "title": "热爱拉满的杂技小丑",
+    "quote": "一按全屏我就起跳，用双手双脚撑住四个角！",
+    "accent": "#b03052"
+  },
+  "colors": ["#d6f8ff", "#56d2ff", "#3377e6", "#253175"],
+  "look": {
+    "hat": "cap",
+    "eyes": "star",
+    "neck": "none",
+    "tone": 4
+  },
+  "draw": "cap_F11"
+}

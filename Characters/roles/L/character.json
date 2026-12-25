@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "L",
+  "key": "L",
+  "legend": "L",
+  "group": "letters",
+  "zh": "轮滑靴",
+  "en": "Lace",
+  "line": ["靴筒弯到鞋尖，两个小轮子托起 L。", "Two tiny wheels carry an L-shaped boot."],
+  "hello": ["带你滑一圈！", "Roll with me!"],
+  "persona": {
+    "title": "爱飙速的轮滑鞋",
+    "quote": "我踩着两个小轮子，带你滑一圈！",
+    "accent": "#2456a6"
+  },
+  "colors": ["#cefaff", "#68b9ff", "#3677d4", "#304884"],
+  "look": {
+    "hat": "aviator",
+    "eyes": "none",
+    "neck": "watch",
+    "tone": 4
+  },
+  "draw": "cap_L"
+}

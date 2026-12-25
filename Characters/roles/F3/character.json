@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F3",
+  "key": "F3",
+  "legend": "F3",
+  "group": "function",
+  "zh": "望远蟹",
+  "en": "Spyglass Crab",
+  "line": ["小螃蟹举起望远镜，找找角落里藏着什么。", "A little crab scans every corner through a brass scope."],
+  "hello": ["发现亮晶晶的小宝贝啦！", "Spotted something shiny over there!"],
+  "persona": {
+    "title": "爱寻宝的望远蟹",
+    "quote": "举起望远镜，角落里的宝贝都归我啦！",
+    "accent": "#b83a24"
+  },
+  "colors": ["#ffe1b8", "#ff8459", "#de4440", "#822038"],
+  "look": {
+    "hat": "none",
+    "eyes": "none",
+    "neck": "camera",
+    "tone": 4
+  },
+  "draw": "cap_F3"
+}

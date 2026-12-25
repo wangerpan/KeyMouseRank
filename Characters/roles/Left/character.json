@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Left",
+  "key": "← 左",
+  "legend": "←",
+  "group": "nav",
+  "zh": "冰原海豹",
+  "en": "Floe",
+  "line": ["左箭头是滑行的海豹，尾鳍一摆，身后就飘起冰花。", "A plump arctic seal glides into a left arrow with a wagging fluke."],
+  "hello": ["向左滑，跟上我！", "Gliding left!"],
+  "persona": {
+    "title": "冰原极速小海豹",
+    "quote": "尾鳍一摆就向左滑行，身后冰花亮晶晶。",
+    "accent": "#1b5e8a"
+  },
+  "colors": ["#ecfcff", "#88e1fa", "#3b9de0", "#224d86"],
+  "look": {
+    "hat": "wool",
+    "eyes": "none",
+    "neck": "sailor",
+    "tone": 2
+  },
+  "draw": "cap_Left"
+}

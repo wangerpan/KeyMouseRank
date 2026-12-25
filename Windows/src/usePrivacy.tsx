@@ -48,7 +48,7 @@ export function useSensitive(active: boolean) {
   return !active || ready;
 }
 
-export function usePrivacy(conceal: () => void, open: (page?:"weekly") => void) {
+export function usePrivacy(conceal: () => void, open: (page?:"weekly"|"tasks",id?:string) => void) {
   const [state, setState] = useState<Summary | undefined>(native ? undefined :
     {today:"",revision:0,protected:false,fault:"preview",paused:true,showPause:false,hotkey:false});
   const [pauseOpen, setPauseOpen] = useState(false);
@@ -58,12 +58,14 @@ export function usePrivacy(conceal: () => void, open: (page?:"weekly") => void) 
   current.current = state;
   const callbacks = useRef({conceal, open});
   callbacks.current = {conceal, open};
-  function cover() {
+  function cover(sessionLocked = false) {
     sequence.current++;
     document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach(dialog => dialog.close("cancelled"));
     setPauseOpen(false);
     callbacks.current.conceal();
-    setState(previous => previous && {...previous, protected:true});
+    // A session boundary must never flash presentation controls while the native read is pending.
+    setState(previous => previous && {...previous, protected:true,
+      fault: sessionLocked ? "locked" : previous.fault});
   }
   async function run(action: string, data: object = {}) {
     if (action === "hide") cover();
@@ -78,7 +80,7 @@ export function usePrivacy(conceal: () => void, open: (page?:"weekly") => void) 
       if (seq !== sequence.current) return;
       if (next.wipeReceipt) await acknowledgePrivacyWipe(next);
       if (seq !== sequence.current) return;
-      if (next.protected && !current.current?.protected) cover();
+      if (next.protected && !current.current?.protected) cover(next.fault === "locked");
       setState(next);
       setError(false);
     } catch {
@@ -90,6 +92,7 @@ export function usePrivacy(conceal: () => void, open: (page?:"weekly") => void) 
     const read = () => void run("read");
     const listeners = [
       listen("privacy-hidden", () => {cover(); read();}),
+      listen("privacy-session-locked", () => {cover(true); read();}),
       listen("privacy-dismissed", () => {
         document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach(dialog=>dialog.close("cancelled"));
         callbacks.current.conceal();
@@ -99,6 +102,9 @@ export function usePrivacy(conceal: () => void, open: (page?:"weekly") => void) 
       listen("privacy-changed", read),
       listen<string>("week-hide", e => {
         if (e.payload==="hide" || (e.payload==="hideShortcut" && current.current?.hotkey)) void run("hide");
+      }),
+      listen<string|null>("open-stopwatch", e => {
+        if (current.current && !current.current.protected) callbacks.current.open("tasks",e.payload??undefined);
       }),
       listen("open-weekly", () => { if (current.current && !current.current.protected) callbacks.current.open("weekly"); }),
       listen("open-privacy", () => { if (!current.current?.protected) callbacks.current.open(); }),

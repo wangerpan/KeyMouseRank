@@ -89,7 +89,7 @@ export function Privacy({options, onAction}: {
     mounted.current=view;
     window.addEventListener("kmr-tool-back", view.back);
     window.addEventListener("kmr-anonymize", view.clearNames);
-    const subscriptions = ["privacy-changed", "friends-updated", "privacy-hidden", "activity-tick"].map(name =>
+    const subscriptions = ["privacy-changed", "friends-updated", "privacy-hidden", "privacy-session-locked", "activity-tick"].map(name =>
       listen(name, () => {
         if (disposed) return;
         if (name === "activity-tick") {
@@ -101,7 +101,7 @@ export function Privacy({options, onAction}: {
           }
           return;
         }
-        if (name === "privacy-hidden") view.conceal();
+        if (name === "privacy-hidden" || name === "privacy-session-locked") view.conceal();
         else view.refresh();
       }).catch(() => undefined)
     );

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F5",
+  "key": "F5",
+  "legend": "F5",
+  "group": "function",
+  "zh": "回澜龙",
+  "en": "Eddy Drake",
+  "line": ["尾鳍绕成刷新箭头，转一圈就能掀起新水花。", "A looping water dragon whose arrow tail swirls fresh currents."],
+  "hello": ["清泉转一圈，焕然一新！", "One crisp swirl and everything sparkles!"],
+  "persona": {
+    "title": "爱掀新浪的泉龙",
+    "quote": "尾鳍一转，我就能把陈旧念头都冲成新水花。",
+    "accent": "#12667a"
+  },
+  "colors": ["#d2fff7", "#3fdcc8", "#1399a3", "#154f6b"],
+  "look": {
+    "hat": "none",
+    "eyes": "pilot",
+    "neck": "sailor",
+    "tone": 4
+  },
+  "draw": "cap_F5"
+}

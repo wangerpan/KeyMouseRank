@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "A",
+  "key": "A",
+  "legend": "A",
+  "group": "letters",
+  "zh": "登山小勇士",
+  "en": "Summit",
+  "line": ["两条腿撑起 A 的斜边，腰间的指南针扣住横杠。", "Two climbing boots and a compass belt shape the A."],
+  "hello": ["下一站，山顶！", "To the summit!"],
+  "persona": {
+    "title": "热血的小队员",
+    "quote": "哪里有山，哪里就要插旗！",
+    "accent": "#ae4b23"
+  },
+  "colors": ["#ffcd81", "#ff7141", "#e33c33", "#8d3041"],
+  "look": {
+    "hat": "wool",
+    "eyes": "none",
+    "neck": "knit",
+    "tone": 1
+  },
+  "draw": "summit"
+}

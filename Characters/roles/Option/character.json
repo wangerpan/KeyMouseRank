@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Option",
+  "key": "⌥ Option",
+  "legend": "⌥ Opt",
+  "group": "system",
+  "zh": "变轨队长",
+  "en": "Switchback",
+  "line": ["长坡和短横铺出两条轨道，小车准备变道。", "The Option symbol forks into two rails for a tiny tram."],
+  "hello": ["走另一条路吧。", "Let's switch tracks."],
+  "persona": {
+    "title": "果断的道岔调度",
+    "quote": "扳动⌥道岔，哪条路都能跑出风景！",
+    "accent": "#26547c"
+  },
+  "colors": ["#bdffff", "#54d6cb", "#1c9895", "#175373"],
+  "look": {
+    "hat": "cap",
+    "eyes": "round",
+    "neck": "phones",
+    "tone": 0
+  },
+  "draw": "cap_Option"
+}

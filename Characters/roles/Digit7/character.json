@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit7",
+  "key": "7",
+  "legend": "& 7",
+  "group": "digits",
+  "zh": "彩带舞者",
+  "en": "Ribbon Dancer",
+  "line": ["沿着 7 形平衡木滑下，彩带绕出一个 &。", "The dancer glides along a 7, trailing an ampersand ribbon."],
+  "hello": ["稳稳落地！", "Stuck the landing!"],
+  "persona": {
+    "title": "优雅的彩带体操舞者",
+    "quote": "我顺着7字平衡木滑下，彩带在空中绕出&！",
+    "accent": "#a62957"
+  },
+  "colors": ["#fceeff", "#d694ff", "#944fe0", "#4f2785"],
+  "look": {
+    "hat": "bow",
+    "eyes": "none",
+    "neck": "wreath",
+    "tone": 3
+  },
+  "draw": "cap_Digit7"
+}

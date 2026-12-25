@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F1",
+  "key": "F1",
+  "legend": "F1",
+  "group": "function",
+  "zh": "问号灯灵",
+  "en": "Hint Lantern",
+  "line": ["发光的问号灯提着圆光球，随时点亮求助提示。", "A glowing question-mark lantern sprite ready to help."],
+  "hello": ["迷路了吗？我来为你点灯！", "Need a hint? Let me light the way!"],
+  "persona": {
+    "title": "提灯引路的问号灵",
+    "quote": "迷路了吗？我摇摇光球为你点灯！",
+    "accent": "#a85a12"
+  },
+  "colors": ["#fffbd0", "#ffcf48", "#ed8622", "#8a3c1d"],
+  "look": {
+    "hat": "wizard",
+    "eyes": "none",
+    "neck": "watch",
+    "tone": 3
+  },
+  "draw": "cap_F1"
+}

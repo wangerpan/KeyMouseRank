@@ -7,6 +7,7 @@ struct PrivacyRoute: Equatable {
     var id: String?
     var metric: String?
     var focus: String?
+    var completionDay: String?
     // Only explicit navigation gets an ID. Dashboard ticks keep the same home surface.
     var navigationID: UUID?
 }
@@ -162,6 +163,10 @@ private struct PrivacyBrowser: NSViewRepresentable {
             options["id"] = owner.route.id
             options["metric"] = owner.route.metric
             options["focus"] = owner.route.focus
+            if owner.route.page == "tasks", let day = owner.route.completionDay {
+                options["from"] = day
+                options["to"] = day
+            }
             webView.callAsyncJavaScript("""
                 const node = document.getElementById('app');
                 window.panel?.destroy();
@@ -252,8 +257,14 @@ private struct PrivacyBrowser: NSViewRepresentable {
             case "resetDone": host.open(.today)
             case "navigate":
                 guard let page = request["page"] as? String else { replyHandler(nil,"Invalid page"); return }
-                host.openPrivacy(page, id:request["id"] as? String, metric:request["metric"] as? String,
-                                 homeFocus:request["focus"] as? String)
+                if page == "tasks", let day=request["from"] as? String {
+                    guard request["to"] as? String == day, TaskReview.day(day) != nil, day <= RankDay.key()
+                        else { replyHandler(nil,"Invalid day"); return }
+                    host.openPrivacy(page, homeFocus:request["focus"] as? String, completionDay:day)
+                } else {
+                    host.openPrivacy(page, id:request["id"] as? String, metric:request["metric"] as? String,
+                                     homeFocus:request["focus"] as? String)
+                }
             case "back": host.workspace.privacy = nil
             default:
                 Task { @MainActor [weak self] in

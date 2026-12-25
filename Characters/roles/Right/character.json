@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Right",
+  "key": "→ 右",
+  "legend": "→",
+  "group": "nav",
+  "zh": "疾风走鹃",
+  "en": "Dasher",
+  "line": ["长长的尾羽连着尖嘴，奔跑时拉成一道向右的箭头。", "A desert bird stretches its beak and tail into a right arrow."],
+  "hello": ["全速向右！", "Full speed right!"],
+  "persona": {
+    "title": "全速冲锋小走鹃",
+    "quote": "长尾连着尖嘴拉成向右箭头，风都追不上我！",
+    "accent": "#8a4b12"
+  },
+  "colors": ["#fff3c4", "#ffb545", "#e85d2c", "#7c2635"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "tie",
+    "tone": 0
+  },
+  "draw": "cap_Right"
+}

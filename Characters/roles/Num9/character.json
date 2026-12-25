@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num9",
+  "key": "小键盘 9",
+  "legend": "Num 9",
+  "group": "pad",
+  "zh": "拖尾小卫星",
+  "en": "Orbit Nine",
+  "line": ["圆圆的卫星拖着一根弯天线，在轨道上画出 9。", "A satellite and its trailing antenna trace a 9 in orbit."],
+  "hello": ["嘀嘀，信号满格！", "Beep-beep—orbital signal full!"],
+  "persona": {
+    "title": "信号满格的轨道小卫星",
+    "quote": "我拖着弯天线在轨道画出9字，嘀嘀给你发满格信号！",
+    "accent": "#4a3b8c"
+  },
+  "colors": ["#e6fdff", "#6ce4ff", "#259be8", "#204691"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "bell",
+    "tone": 4
+  },
+  "draw": "cap_Num9"
+}

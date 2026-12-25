@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Control",
+  "key": "⌃ Control",
+  "legend": "⌃ Ctrl",
+  "group": "system",
+  "zh": "山顶风筝",
+  "en": "Crest",
+  "line": ["控制键的折角撑起风筝，彩带在风中摇摆。", "A chevron holds the kite above its dancing ribbon."],
+  "hello": ["风向正好。", "Perfect breeze!"],
+  "persona": {
+    "title": "随风而舞的山顶风筝",
+    "quote": "我是Ctrl折角撑起的小风筝，只要风向正好，就能摇着彩带飞上天！",
+    "accent": "#1d688a"
+  },
+  "colors": ["#ffffca", "#ffe052", "#f59324", "#9b472a"],
+  "look": {
+    "hat": "none",
+    "eyes": "square",
+    "neck": "sailor",
+    "tone": 1
+  },
+  "draw": "cap_Control"
+}

@@ -690,8 +690,10 @@ final class ActivityStore: ObservableObject {
     private var sensitiveDepth = 0
     private var taskMoveReady = false
     private var ending = false
-    var conceal: (() -> Void)?
+    var onHideShortcut: (() -> Void)?
+    var onSessionUnavailable: (() -> Void)?
     var canSendScores: Bool { !ending && !sessionHidden && !privacy.blocked && storageWarning == nil }
+    var canControlTask: Bool { status == .active && !collectionBlocked && !presentation && !sessionHidden }
     private var collectionBlocked: Bool {
         ending || sessionHidden || presentationPaused || sensitiveDepth > 0 || !privacy.permitted ||
             listener.gameFocused || IsSecureEventInputEnabled()
@@ -766,10 +768,12 @@ final class ActivityStore: ObservableObject {
         }
         var extra = [String: Any]()
         if request["page"] as? String == "tasks" {
-            guard action == "read" || action == "task" else { throw PrivacyFailure.denied }
+            guard sensitiveDepth == 0, action == "read" || action == "task" else { throw PrivacyFailure.denied }
+            // A menu may have opened before the Beijing day changed.
+            privacy.expire()
             if action == "task" {
                 try privacy.taskCommand(request, available:status == .active && !collectionBlocked)
-                if let op = request["op"] as? String, ["start","resume"].contains(op) {
+                if let op = request["op"] as? String, ["start","resume","repeat"].contains(op) {
                     // Drop pre-start movement and pending clicks. Buffered global
                     // counts already belong to the global ledger and stay there.
                     taskMoveReady = false
@@ -777,7 +781,17 @@ final class ActivityStore: ObservableObject {
                 }
                 privacyRevision = privacy.revision
             }
-            return privacySnapshot(request, friends:friends)
+            var reply = privacySnapshot(["page":"tasks","timerOnly":true], friends:friends)
+            if request["timerOnly"] as? Bool == true || reply["taskCount"] == nil { return reply }
+            let stamp = privacy.revision
+            let query = try privacy.taskReview(request)
+            let result = await Task.detached(priority:.userInitiated) { try? query.read() }.value
+            guard !presentation, !sessionHidden, sensitiveDepth == 0, !privacy.blocked, privacy.revision == stamp,
+                  query.today == reply["today"] as? String, query.today == RankDay.key()
+                else { throw PrivacyFailure.outdated }
+            if let result { reply.merge(result) { _,v in v } }
+            else { reply["taskError"] = true }
+            return reply
         }
         if action == "task" { throw PrivacyFailure.denied }
         if request["page"] as? String == "calendar" || request["weeklyTotals"] != nil || request["weeklyKey"] != nil {
@@ -848,9 +862,8 @@ final class ActivityStore: ObservableObject {
     private var lastSyncScanAt = Date.distantPast
     private var lastHandCareNotifiedDay: String?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
-    private var isSuspended = false
-    private var sessionInactive = false
-    private var screenLocked = false
+    enum SessionInterruption { case sleep, inactive, locked }
+    private var sessionInterruptions: Set<SessionInterruption> = []
     private var observedAt: Date?
     private var tagHistoryDate: String?
     private var tagHistory: [TagDay] = []
@@ -1020,8 +1033,8 @@ final class ActivityStore: ObservableObject {
             return privacy.route(mouse: mouse, target: pid) { self.resetInput(keepTime: true) }
         }
         listener.shouldConceal = { [weak self] in
-            guard let self, privacy.state.hotkey else { return false }
-            if !presentation { conceal?() }
+            guard let self, !sessionHidden, privacy.state.hotkey else { return false }
+            if !presentation { onHideShortcut?() }
             return true
         }
         listener.onInput = { [weak self] in self?.record($0) }
@@ -1872,6 +1885,16 @@ final class ActivityStore: ObservableObject {
 
     #if KMR_FIXTURES
     var fixtureDistance: Double { data.days[RankDay.key()]?.distance ?? 0 }
+    // Drive a real WebKit command without starting an event tap. Available
+    // only inside XCTest with an isolated, non-default activity file.
+    func fixtureWatchAvailable(_ active: Bool) throws {
+        guard fileURL != Self.defaultFileURL, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            else { throw PrivacyFailure.denied }
+        privacy.syntheticFront = active
+        status = active ? .active : .paused
+        if !active { privacy.interruptTask() }
+        privacy.changed()
+    }
     func runSyntheticMotion(_ identity: AppIdentity, rate: Int, seconds: Int) async throws {
         guard fileURL != Self.defaultFileURL, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
               let process = LiveProcess.read(getpid()) else { throw PrivacyFailure.denied }
@@ -2286,17 +2309,7 @@ final class ActivityStore: ObservableObject {
         #if KMR_FIXTURES
         if privacy.syntheticFront { return }
         #endif
-        let hidden = isSuspended || sessionInactive || screenLocked
-        if sessionHidden != hidden {
-            sessionHidden = hidden
-            if hidden {
-                privacy.markGap()
-                resetInput()
-                privacy.lock()
-                conceal?()
-            } else { privacy.unlock() }
-        }
-        if !hidden { privacy.expire() }
+        if !sessionHidden { privacy.expire() }
         executableCheckTick += 1
         if executableCheckTick >= 10 {
             executableCheckTick = 0
@@ -2374,18 +2387,37 @@ final class ActivityStore: ObservableObject {
         observedSecondsDirty = true
     }
 
+    // Session interruptions can overlap. Only the user controls presentation and its pause.
+    func setSessionInterruption(_ reason: SessionInterruption, active: Bool) {
+        if active { sessionInterruptions.insert(reason) }
+        else { sessionInterruptions.remove(reason) }
+        let unavailable = !sessionInterruptions.isEmpty
+        guard unavailable != sessionHidden else { return }
+        sessionHidden = unavailable
+        resetInput()
+        if unavailable {
+            privacy.markGap()
+            privacy.lock()
+            onSessionUnavailable?()
+        } else {
+            privacy.unlock()
+        }
+        tick()
+        if unavailable { save(synchronous: true) }
+    }
+
     private func observeSession() {
         let center = NSWorkspace.shared.notificationCenter
         observe(center, NSWorkspace.didActivateApplicationNotification) { store in
             if store.privacy.state.running || store.privacy.state.excluded { store.resetInput() }
         }
-        observe(center, NSWorkspace.willSleepNotification) { $0.isSuspended = true; $0.tick(); $0.save(synchronous: true) }
-        observe(center, NSWorkspace.didWakeNotification) { $0.isSuspended = false; $0.resetInput(); $0.tick() }
-        observe(center, NSWorkspace.sessionDidResignActiveNotification) { $0.sessionInactive = true; $0.tick(); $0.save(synchronous: true) }
-        observe(center, NSWorkspace.sessionDidBecomeActiveNotification) { $0.sessionInactive = false; $0.resetInput(); $0.tick() }
+        observe(center, NSWorkspace.willSleepNotification) { $0.setSessionInterruption(.sleep, active: true) }
+        observe(center, NSWorkspace.didWakeNotification) { $0.setSessionInterruption(.sleep, active: false) }
+        observe(center, NSWorkspace.sessionDidResignActiveNotification) { $0.setSessionInterruption(.inactive, active: true) }
+        observe(center, NSWorkspace.sessionDidBecomeActiveNotification) { $0.setSessionInterruption(.inactive, active: false) }
         let distributed = DistributedNotificationCenter.default()
-        observe(distributed, .init("com.apple.screenIsLocked")) { $0.screenLocked = true; $0.tick(); $0.save(synchronous: true) }
-        observe(distributed, .init("com.apple.screenIsUnlocked")) { $0.screenLocked = false; $0.resetInput(); $0.tick() }
+        observe(distributed, .init("com.apple.screenIsLocked")) { $0.setSessionInterruption(.locked, active: true) }
+        observe(distributed, .init("com.apple.screenIsUnlocked")) { $0.setSessionInterruption(.locked, active: false) }
         observe(.default, NSApplication.didChangeScreenParametersNotification) { $0.refreshDisplays() }
     }
 

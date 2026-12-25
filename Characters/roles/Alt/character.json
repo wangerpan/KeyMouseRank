@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Alt",
+  "key": "Alt",
+  "legend": "Alt",
+  "group": "system",
+  "zh": "云上飞艇",
+  "en": "Zephyr",
+  "line": ["双层舷窗照出两条航线，摇动尾翼就能转向。", "Twin portholes reveal alternate flight paths."],
+  "hello": ["换个方向去旅行。", "A different course!"],
+  "persona": {
+    "title": "悠闲的云端领航员",
+    "quote": "坐上Alt飞艇，摇摇尾翼就能换航线！",
+    "accent": "#5a3d7a"
+  },
+  "colors": ["#ffe8a4", "#ff9674", "#e35561", "#8c344b"],
+  "look": {
+    "hat": "aviator",
+    "eyes": "goggles",
+    "neck": "none",
+    "tone": 2
+  },
+  "draw": "cap_Alt"
+}

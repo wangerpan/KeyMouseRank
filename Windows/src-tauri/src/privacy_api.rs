@@ -9,13 +9,23 @@ fn field<'a>(q: &'a Value, k: &str) -> Result<&'a str, String> {
         .ok_or_else(|| "操作对象无效，未提交。".into())
 }
 
-pub(crate) fn conceal_windows(app: &tauri::AppHandle) {
+fn dismiss_secondary_windows(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("share") {
         let _ = win.destroy();
     }
     if let Some(win) = app.get_webview_window("floating") {
         let _ = win.hide();
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn session_unavailable(app: &tauri::AppHandle) {
+    dismiss_secondary_windows(app);
+    let _ = app.emit_to("main", "privacy-session-locked", ());
+}
+
+pub(crate) fn conceal_windows(app: &tauri::AppHandle) {
+    dismiss_secondary_windows(app);
     let _ = app.emit_to("main", "privacy-hidden", ());
 }
 
@@ -185,15 +195,7 @@ pub async fn privacy_request(
     let extra = match action {
         "task" => {
             let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
-            let available = eng.status == crate::model::TrackingStatus::Active && !eng.input_unavailable;
-            let result = eng.privacy.task_command(&request, available, std::time::Instant::now());
-            if result.is_err() && eng.privacy.blocked() { eng.apply_privacy(); }
-            result?;
-            if matches!(request["op"].as_str(), Some("start" | "resume")) {
-                eng.privacy_boundary();
-                #[cfg(windows)]
-                { eng.policy_changed_at = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }; }
-            }
+            eng.execute_task(&request)?;
             Value::Null
         }
         "group" => group_action(state.clone(), &request).await?,
@@ -264,6 +266,47 @@ pub async fn privacy_request(
         let _ = app.emit_to("main", "privacy-changed", ());
         let _ = app.emit_to("main", "activity-tick", ());
     }
+    if tasks {
+        let (mut reply, job) = {
+            let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+            let unavailable = eng.input_unavailable;
+            let mut header = eng.privacy.snapshot(
+                &json!({"page":"tasks","timerOnly":true}),
+                unavailable,
+                false,
+            );
+            if header.get("taskCount").is_none() {
+                return Ok(header);
+            }
+            // A global pause and a missing input device have different recovery actions.
+            if eng.status != crate::model::TrackingStatus::Active {
+                header["available"] = json!(false)
+            }
+            if request["timerOnly"] == true {
+                return Ok(header);
+            }
+            let job = eng.privacy.review_job(
+                request.clone(),
+                header["today"].as_str().ok_or("日期不可用")?.to_owned(),
+            );
+            (header, job)
+        };
+        let fields = tauri::async_runtime::spawn_blocking(job)
+            .await
+            .map_err(|_| "读取失败")?;
+        let eng = state.engine.lock().map_err(|_| "状态锁异常")?;
+        if eng.privacy.concealed()
+            || reply["revision"] != eng.privacy.revision
+            || reply["today"] != today_key()
+        {
+            return Err("状态已变化".into());
+        }
+        let Value::Object(fields) = fields else {
+            return Err("读取失败".into());
+        };
+        reply.as_object_mut().ok_or("读取失败")?.extend(fields);
+        return Ok(reply);
+    }
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
     let unavailable = eng.input_unavailable;
     let folder = eng.settings.sync_folder.is_some();
@@ -274,7 +317,7 @@ pub async fn privacy_request(
         eng.apply_privacy();
         let _ = app.emit_to("main", "privacy-changed", ());
     }
-    if weekly || tasks || request["page"] == "compare" {
+    if weekly || request["page"] == "compare" {
         return Ok(reply);
     }
     let detailed = reply["protected"] != true && request["page"] == "sharing";

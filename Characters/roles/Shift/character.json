@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Shift",
+  "key": "⇧ Shift",
+  "legend": "⇧ Shift",
+  "group": "system",
+  "zh": "上升火箭",
+  "en": "Lift",
+  "line": ["向上箭头长出两侧机翼，点火时喷出火花。", "An upward arrow takes off on tiny jets."],
+  "hello": ["三，二，一！", "Three, two, one!"],
+  "persona": {
+    "title": "随时发射的升空火箭",
+    "quote": "我是长着双翼的向上箭头火箭，只要按住我就准备三二一升空！",
+    "accent": "#c43428"
+  },
+  "colors": ["#fff0be", "#ff8663", "#f34c40", "#92233a"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "bell",
+    "tone": 1
+  },
+  "draw": "cap_Shift"
+}

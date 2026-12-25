@@ -1,7 +1,9 @@
 //! One locally encrypted draft and completed totals. Only this process can
 //! own a monotonic clock anchor, so re-opening can never restart a task.
 use super::*;
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
+#[path = "task_query.rs"]
+mod query;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -9,7 +11,7 @@ pub(crate) struct TaskReceipt {
     id: String,
     kind: u64,
     number: u64,
-    day: String,
+    pub(super) day: String,
     end: Option<String>,
     seconds: f64,
     pub(crate) keys: u64,
@@ -61,6 +63,8 @@ impl Privacy {
         }
         self.checkpoint_task(Instant::now());
         self.task_anchor = None;
+        self.task_move_ready = false;
+        self.revision += 1;
         if let Some(item) = &mut self.data.task_draft {
             item.interrupted = true;
             item.pauses += 1;
@@ -73,7 +77,9 @@ impl Privacy {
 
     #[cfg(windows)]
     pub(crate) fn task_window(&mut self, own: bool) {
-        if own { self.task_move_ready = false; }
+        if own {
+            self.task_move_ready = false;
+        }
         self.task_own_window = own;
     }
 
@@ -93,6 +99,26 @@ impl Privacy {
         }
     }
 
+    pub(crate) fn task_menu(&self, available: bool) -> (u64, u8) {
+        let mode = if self.concealed() {
+            0
+        } else if !available || self.blocked() {
+            1
+        } else if self.data.task_draft.is_none() {
+            2
+        } else if self.timing_task() {
+            3
+        } else {
+            4
+        };
+        (self.revision, mode)
+    }
+
+    pub(crate) fn menu_command(&self, revision: u64, op: &str, kind: Option<u64>) -> Value {
+        json!({"page":"tasks","action":"task","confirmed":true,"revision":revision,
+          "op":op, "kind":kind, "id":self.data.task_draft.as_ref().map(|r|r.id.as_str())})
+    }
+
     pub(crate) fn task_command(
         &mut self,
         q: &Value,
@@ -104,12 +130,37 @@ impl Privacy {
         if q["page"] != "tasks"
             || q["action"] != "task"
             || q["confirmed"] != true
+            || self.concealed()
+            || self.sensitive
             || self.data.conflict.is_some()
             || self.data.recovery
             || self.data.reset
             || self.data.wiping.is_some()
         {
             return Err(STALE.into());
+        }
+        if q["op"] != "pause" && (!available || self.blocked()) {
+            return Err(STALE.into());
+        }
+        if matches!(
+            q["op"].as_str(),
+            Some("delete" | "clear" | "repeat" | "start" | "resume" | "finish")
+        ) {
+            query::validate_history(
+                &self.data.task_history,
+                self.data.task_draft.as_ref().map(|r| r.id.as_str()),
+                &today_key(),
+            )
+            .ok_or(STALE)?;
+        }
+        if q["op"] == "favorites" {
+            let mask = u8::try_from(q["mask"].as_u64().ok_or(STALE)?).map_err(|_| STALE)?;
+            let vault = self.vault.as_mut().ok_or(FAILED)?;
+            let result = vault.save_favorites(mask);
+            self.task_favorites = vault.favorites();
+            self.revision += 1;
+            self.preview = None;
+            return result;
         }
         let current = self
             .data
@@ -118,8 +169,25 @@ impl Privacy {
             .is_some_and(|d| q["id"] == d.id);
         let can_start = available && !self.blocked() && self.task_anchor.is_none();
         match q["op"].as_str().unwrap_or_default() {
-            "start" if can_start && self.data.task_draft.is_none() => {
-                let kind = q["kind"].as_u64().filter(|n| *n < 8).ok_or(STALE)?;
+            "start" | "repeat" if can_start && self.data.task_draft.is_none() => {
+                let kind = if q["op"] == "repeat" {
+                    self.data
+                        .task_history
+                        .iter()
+                        .find(|r| q["id"] == r.id)
+                        .ok_or(STALE)?
+                        .kind
+                } else {
+                    q["kind"].as_u64().filter(|n| *n < 8).ok_or(STALE)?
+                };
+                if self
+                    .data
+                    .task_history
+                    .last()
+                    .is_some_and(|r| r.number >= query::LIMIT)
+                {
+                    return Err(STALE.into());
+                }
                 self.data.task_draft = Some(TaskReceipt {
                     id: id(),
                     kind,
@@ -134,13 +202,39 @@ impl Privacy {
                 self.task_anchor = None;
                 self.data.task_draft.as_mut().ok_or(STALE)?.pauses += 1;
             }
-            "resume" if current && can_start => self.task_anchor = Some(now),
+            "resume" if current && can_start => {
+                let r = self.data.task_draft.as_ref().ok_or(STALE)?;
+                if !query::valid(r)
+                    || r.end.is_some()
+                    || !is_valid_day_key(&r.day)
+                    || r.day > today_key()
+                {
+                    return Err(STALE.into());
+                }
+                self.task_anchor = Some(now)
+            }
             "finish" if current => {
+                let end = today_key();
+                if self.data.task_draft.as_ref().is_none_or(|r| {
+                    r.day > end
+                        || r.end.is_some()
+                        || !is_valid_day_key(&r.day)
+                        || !query::valid(r)
+                        || r.seconds
+                            + self
+                                .task_anchor
+                                .map_or(0., |a| now.saturating_duration_since(a).as_secs_f64())
+                            > query::LIMIT as f64
+                }) {
+                    self.interrupt_task();
+                    self.flush()?;
+                    return Err(STALE.into());
+                }
                 self.checkpoint_task(now);
                 self.task_anchor = None;
                 let mut item = self.data.task_draft.take().ok_or(STALE)?;
-                item.end = Some(today_key());
-                self.data.task_history.push(item);
+                item.end = Some(end);
+                Arc::make_mut(&mut self.data.task_history).push(item);
             }
             "discard" if current && self.task_anchor.is_none() => self.data.task_draft = None,
             "delete" => {
@@ -150,16 +244,18 @@ impl Privacy {
                     .iter()
                     .position(|item| q["id"] == item.id)
                     .ok_or(STALE)?;
-                self.data.task_history.remove(index);
+                Arc::make_mut(&mut self.data.task_history).remove(index);
             }
-            "clear" if !self.data.task_history.is_empty() => self.data.task_history.clear(),
+            "clear" if !self.data.task_history.is_empty() => {
+                self.data.task_history = Default::default()
+            }
             _ => return Err(STALE.into()),
         }
         self.mark_dirty();
         self.persist(false, false)?;
         self.revision += 1;
         self.preview = None;
-        if matches!(q["op"].as_str(), Some("start" | "resume")) {
+        if matches!(q["op"].as_str(), Some("start" | "repeat" | "resume")) {
             self.task_move_ready = false;
             self.cut();
         }
@@ -174,26 +270,36 @@ impl Privacy {
             if let Some(anchor) = self.task_anchor {
                 item.seconds += anchor.elapsed().as_secs_f64();
             }
+            if !query::valid(&item) || !is_valid_day_key(&item.day) || item.end.is_some() {
+                out["taskError"] = json!(true);
+                return;
+            }
             out["draftTask"] = item.view(true);
         }
-        let history = &self.data.task_history;
-        let offset = (req["offset"].as_u64().unwrap_or_default() as usize)
-            .min(history.len().saturating_sub(1) / 10 * 10);
-        out["offset"] = json!(offset);
-        out["taskCount"] = json!(history.len());
-        out["tickets"] = Value::Array(
-            history
-                .iter()
-                .rev()
-                .skip(offset)
-                .take(10)
-                .map(|r| r.view(false))
-                .collect(),
-        );
-        if let Some(id) = req["receiptId"].as_str() {
-            if let Some(item) = history.iter().rev().find(|r| r.id == id) {
-                out["receipt"] = item.view(true);
-            }
+        out["taskFavorites"] = json!(self.task_favorites);
+        out["taskCount"] = json!(self.data.task_history.len());
+        if req["timerOnly"] != true {
+            let fields = self.review_job(
+                req.clone(),
+                out["today"].as_str().unwrap_or_default().to_owned(),
+            )();
+            out.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+        }
+    }
+
+    // A cheap Arc clone while holding the input lock. Aggregate after releasing it.
+    pub(crate) fn review_job(
+        &self,
+        q: Value,
+        today: String,
+    ) -> impl FnOnce() -> Value + Send + 'static {
+        let history = self.data.task_history.clone();
+        let draft = self.data.task_draft.as_ref().map(|r| r.id.clone());
+        move || {
+            query::read(&history, draft.as_deref(), &today, &q)
+                .unwrap_or_else(|| json!({"taskError":true}))
         }
     }
 }

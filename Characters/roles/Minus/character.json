@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Minus",
+  "key": "-",
+  "legend": "_ -",
+  "group": "marks",
+  "zh": "双层饼干",
+  "en": "Crumb",
+  "line": ["短横和下划线叠在一起，夹着一层软糖。", "A dash and an underscore sandwich a gummy filling."],
+  "hello": ["掰一半给你。", "Half for you!"],
+  "persona": {
+    "title": "大方分享的甜夹心",
+    "quote": "两片酥饼夹着软糖，好吃的永远掰一半给你！",
+    "accent": "#8c4a27"
+  },
+  "colors": ["#fff4b2", "#ffc743", "#df8a2c", "#7e3d28"],
+  "look": {
+    "hat": "chef",
+    "eyes": "none",
+    "neck": "tie",
+    "tone": 0
+  },
+  "draw": "cap_Minus"
+}

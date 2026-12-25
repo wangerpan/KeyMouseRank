@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "PageUp",
+  "key": "Page Up",
+  "legend": "PgUp",
+  "group": "nav",
+  "zh": "翻页纸鸢",
+  "en": "Kiteleaf",
+  "line": ["小风筝从书页里升起，尾巴把纸页向上拉。", "A paper kite lifts above folded book pages with a ribbon tail."],
+  "hello": ["翻到上页！", "Soaring up a page!"],
+  "persona": {
+    "title": "拉着书页的纸鸢",
+    "quote": "风一吹就往PgUp升空，替你把上一页的句子拽回来。",
+    "accent": "#1e5f8a"
+  },
+  "colors": ["#e4fff8", "#6df0db", "#1db3ab", "#18586d"],
+  "look": {
+    "hat": "none",
+    "eyes": "half",
+    "neck": "tie",
+    "tone": 1
+  },
+  "draw": "cap_PageUp"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "NumSub",
+  "key": "小键盘 -",
+  "legend": "Num -",
+  "group": "pad",
+  "zh": "横杠滑翔翼",
+  "en": "Dashglider",
+  "line": ["两翼伸成一条减号，贴着风轻轻滑过。", "The wings stretch into a single minus sign."],
+  "hello": ["搭一程顺风吧！", "Catch a breeze with me!"],
+  "persona": {
+    "title": "追风的轻盈滑翔翼",
+    "quote": "把两侧机翼拉成一条横杠，我就能借着风贴地滑行啦。",
+    "accent": "#1e5f74"
+  },
+  "colors": ["#e6ffff", "#6be2ff", "#2298e6", "#254b8a"],
+  "look": {
+    "hat": "aviator",
+    "eyes": "none",
+    "neck": "sailor",
+    "tone": 2
+  },
+  "draw": "cap_NumSub"
+}

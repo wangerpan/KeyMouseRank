@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Equal",
+  "key": "=",
+  "legend": "+ =",
+  "group": "marks",
+  "zh": "急救包",
+  "en": "Patch",
+  "line": ["两道等号绑带中间，亮着加号形的小灯。", "An equals sign straps a glowing plus in place."],
+  "hello": ["小伤口交给我。", "All patched up!"],
+  "persona": {
+    "title": "热心的应急小卫士",
+    "quote": "等号绑带背在身，加号小灯一亮就来帮你！",
+    "accent": "#b52b38"
+  },
+  "colors": ["#fff0be", "#ff8663", "#f34c40", "#92233a"],
+  "look": {
+    "hat": "cap",
+    "eyes": "half",
+    "neck": "none",
+    "tone": 2
+  },
+  "draw": "cap_Equal"
+}

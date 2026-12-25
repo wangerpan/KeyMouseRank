@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Clear",
+  "key": "Clear",
+  "legend": "Clear",
+  "group": "system",
+  "zh": "泡沫海绵",
+  "en": "Suds",
+  "line": ["海绵擦出白色交叉泡沫，再把小气泡吹走。", "A sponge sweeps crossed suds into bubbles."],
+  "hello": ["又亮晶晶啦！", "Sparkly clean!"],
+  "persona": {
+    "title": "爱吹泡的洁癖海绵",
+    "quote": "呼啦擦掉灰尘，再把小气泡吹上天！",
+    "accent": "#156b82"
+  },
+  "colors": ["#ffffca", "#ffe052", "#f59324", "#9b472a"],
+  "look": {
+    "hat": "chef",
+    "eyes": "none",
+    "neck": "leaf",
+    "tone": 1
+  },
+  "draw": "cap_Clear"
+}

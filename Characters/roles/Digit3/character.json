@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Digit3",
+  "key": "3",
+  "legend": "# 3",
+  "group": "digits",
+  "zh": "织云朵朵",
+  "en": "Cloud Loom",
+  "line": ["两朵云卷成 3，彩绳交织出井号。", "Two curls of cloud make a 3, stitched with a #."],
+  "hello": ["云朵编好啦！", "Freshly woven clouds!"],
+  "persona": {
+    "title": "编云的织梦手艺人",
+    "quote": "我把两朵云卷成3，再用彩绳织出#字格。",
+    "accent": "#2f5d8c"
+  },
+  "colors": ["#f2faff", "#9ed5ff", "#5c91f0", "#3a4c9c"],
+  "look": {
+    "hat": "wool",
+    "eyes": "none",
+    "neck": "phones",
+    "tone": 3
+  },
+  "draw": "cap_Digit3"
+}

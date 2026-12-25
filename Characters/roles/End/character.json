@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "End",
+  "key": "End",
+  "legend": "End",
+  "group": "nav",
+  "zh": "冲线小旗",
+  "en": "Pennant",
+  "line": ["小旗子挥起格子边，燕尾在终点线上翻飞。", "A checkered swallowtail finish pennant ripples boldly to the end."],
+  "hello": ["冲过终点！", "Cross the line!"],
+  "persona": {
+    "title": "终点线前的格子旗",
+    "quote": "燕尾一甩就是冲刺信号，按到End键才算完美收官！",
+    "accent": "#b83227"
+  },
+  "colors": ["#f6e9ff", "#bb8aff", "#7544d6", "#372070"],
+  "look": {
+    "hat": "none",
+    "eyes": "sun",
+    "neck": "longtie",
+    "tone": 2
+  },
+  "draw": "cap_End"
+}

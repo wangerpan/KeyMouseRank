@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "NumAdd",
+  "key": "小键盘 +",
+  "legend": "Num +",
+  "group": "pad",
+  "zh": "加号直升机",
+  "en": "Pluscopter",
+  "line": ["机舱向四周伸展成加号，头顶的旋翼转起来就起飞。", "The cabin forms a plus sign below the spinning blades."],
+  "hello": ["旋翼转起来啦！", "Ready for takeoff!"],
+  "persona": {
+    "title": "元气满满的加号直升机",
+    "quote": "我把机舱伸成加号，头顶旋翼一转就带你起飞！",
+    "accent": "#0f766e"
+  },
+  "colors": ["#fff3c4", "#ff9c38", "#e85524", "#8f2822"],
+  "look": {
+    "hat": "none",
+    "eyes": "pilot",
+    "neck": "bell",
+    "tone": 0
+  },
+  "draw": "cap_NumAdd"
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num6",
+  "key": "小键盘 6",
+  "legend": "Num 6",
+  "group": "pad",
+  "zh": "卷卷履带虫",
+  "en": "Tread Curl",
+  "line": ["毛毛虫抱住尾巴，把自己卷成 6 形车轮。", "A caterpillar hugs its tail to make a wheel shaped like a 6."],
+  "hello": ["咕噜噜，向前滚！", "Curled up tight—rolling right ahead!"],
+  "persona": {
+    "title": "爱滚圈的毛毛虫车轮",
+    "quote": "我把自己卷成6字车轮，咕噜噜滚遍桌面！",
+    "accent": "#2d7a47"
+  },
+  "colors": ["#f4ffc2", "#b9ee4a", "#52b83b", "#22663a"],
+  "look": {
+    "hat": "wool",
+    "eyes": "none",
+    "neck": "leaf",
+    "tone": 3
+  },
+  "draw": "cap_Num6"
+}

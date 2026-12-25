@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Num5",
+  "key": "小键盘 5",
+  "legend": "Num 5",
+  "group": "pad",
+  "zh": "发条小潜艇",
+  "en": "Windup Sub",
+  "line": ["潜望镜和圆鼓鼓的舱底连成 5，拧紧发条就下潜。", "A flat conning deck curls into a round belly forming a 5."],
+  "hello": ["咕嘟，出发！", "Key wound tight—diving down!"],
+  "persona": {
+    "title": "咕嘟冒泡的探险艇",
+    "quote": "潜望镜配圆舱底写成 5，发条一拧就探海底！",
+    "accent": "#184a6b"
+  },
+  "colors": ["#fff8b8", "#ffd043", "#f28522", "#9e3b24"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "sailor",
+    "tone": 1
+  },
+  "draw": "cap_Num5"
+}

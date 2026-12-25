@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -148,13 +149,13 @@ class RankServerTests(unittest.TestCase):
         status, payload = self.request("GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ready"])
-        self.assertEqual(payload["version"], "1.5")
+        self.assertEqual(payload["version"], "1.7")
         self.assertEqual(
             set(payload["capabilities"]),
             {
                 "nickname", "transfer_owner", "recovery", "landing_join",
                 "platform_badge", "kudos", "weekly_board", "monthly_board",
-                "member_status", "scroll_challenge", "custom_challenges", "pair_guess_v1",
+                "member_status", "scroll_challenge", "custom_challenges", "pair_guess_v1", "privacy_v1",
             },
         )
 
@@ -276,6 +277,26 @@ class RankServerTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/v1/membership/recover", {"recoveryCode": code})[0], 401)
         self.assertEqual(self.request("GET", "/v1/challenges", token=new_tok2)[0], 200)
 
+    def test_settled_key_participation_is_private_and_withdrawable(self):
+        with patch.object(srv, "today", return_value=datetime(2026, 12, 15).date()) as clock:
+            _, group = self.request("POST", "/v1/groups", {"title": "合力", "nickname": "A"})
+            _, other = self.request("POST", "/v1/memberships", {
+                "invite": group["membership"]["invite"], "nickname": "B"})
+            first, second = group["token"], other["token"]
+            for token in (first, second):
+                self.assertEqual(self.request("PUT", "/v1/challenge-sharing", {"enabled": True}, token)[0], 200)
+            status, mine = self.request("PUT", "/v1/challenge-scores", {"scores": [{
+                "day": "2026-12-15", "topKey": "A", "keyCount": 90, "keyTotal": 200,
+                "meters": 1.0, "leftClicks": 0, "rightClicks": 0
+            }]}, first)
+            self.assertEqual(status, 200)
+            self.assertIs(mine["ownKeyParticipation"], False)
+            clock.return_value += timedelta(days=1)
+            self.assertIs(self.request("GET", "/v1/challenges", token=first)[1]["ownKeyParticipation"], True)
+            self.assertIs(self.request("GET", "/v1/challenges", token=second)[1]["ownKeyParticipation"], False)
+            self.assertEqual(self.request("PUT", "/v1/challenge-sharing", {"enabled": False}, first)[0], 200)
+            self.assertIs(self.request("GET", "/v1/challenges", token=first)[1]["ownKeyParticipation"], False)
+
     def test_challenges_idempotent_max_concurrent_reads_and_withdrawal(self):
         _, g = self.request("POST", "/v1/groups", {"title": "挑战组", "nickname": "A"})
         tok1, inv = g["token"], g["membership"]["invite"]
@@ -297,6 +318,7 @@ class RankServerTests(unittest.TestCase):
         }]}, tok1)
         self.assertEqual(st, 200)
         self.assertEqual(after_lower["ownMeters"], 1600.0)
+        self.assertFalse(after_lower["ownKeyParticipation"])
 
         st, ch2 = self.request("PUT", "/v1/challenge-scores", {"scores": [{
             "day": today_str, "topKey": "C", "keyCount": 90, "keyTotal": 200,

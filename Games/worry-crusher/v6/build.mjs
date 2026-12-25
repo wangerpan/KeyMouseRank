@@ -1,0 +1,22 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import {Script} from 'node:vm';
+import assert from 'node:assert/strict';
+const url=n=>new URL(n,import.meta.url);
+const read=n=>readFileSync(url(n),'utf8').replaceAll('\r\n','\n');
+const ids=['pot','press','bubble','paper'];
+const profiles=ids.map(id=>{
+  const p=JSON.parse(read('scenes/'+id+'.json'));
+  assert.equal(p.id,id);
+  for(const k of ['title','hint','moves','space','enter','delete','back'])assert(p[k]?.length,k);
+  return p;
+});
+const files=['../v5/draw','foley','../v5/objects','desk','croc','engine','scenes/elastic','scenes/pan',...ids.map(id=>'scenes/'+id),'input'];
+const js="(()=>{'use strict';\nconst profiles="+JSON.stringify(profiles)+";\n"+files.map(n=>read(n+'.js')).join('\n;\n')+"\n})();";
+new Script(js);assert(!/<\/script/i.test(js));
+const html=read('index.html.in').replace('{{style}}',()=>read('style.css')).replace('{{game}}',()=>js);
+const idsDOM=Array.from(html.matchAll(/\sid="([^"]+)"/g),a=>a[1]);
+assert.equal(new Set(idsDOM).size,idsDOM.length);
+const target='../烦恼粉碎机-第六版.html';
+if(process.argv.includes('--check'))assert(read(target)===html,'Rebuild v6');
+else writeFileSync(url(target),html);
+console.log('V6 · '+profiles.map(p=>p.title).join(' / ')+' · offline');

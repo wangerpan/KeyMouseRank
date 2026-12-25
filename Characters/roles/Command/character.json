@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "Command",
+  "key": "⌘ Command",
+  "legend": "⌘",
+  "group": "system",
+  "zh": "幸运精灵",
+  "en": "Lucky",
+  "line": ["一根藤绕出 ⌘ 的四个环，每一环都长出一片幸运叶。", "A vine traces the four lucky loops of the Command key."],
+  "hello": ["四份好运都给你！", "Four wishes for you!"],
+  "persona": {
+    "title": "爱撒好运的幸运精灵",
+    "quote": "一根藤绕出四个环，长满四片幸运叶，好运全送你！",
+    "accent": "#1a7846"
+  },
+  "colors": ["#afffc3", "#33dfa0", "#00aa81", "#086156"],
+  "look": {
+    "hat": "none",
+    "eyes": "monocle",
+    "neck": "tie",
+    "tone": 4
+  },
+  "draw": "lucky"
+}

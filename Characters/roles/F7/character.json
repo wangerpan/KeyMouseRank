@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F7",
+  "key": "F7",
+  "legend": "F7",
+  "group": "function",
+  "zh": "校对雀",
+  "en": "Quillfinch",
+  "line": ["羽毛当笔，飞过的那行字就校对好了。", "With a quill for a wing, this finch checks each line."],
+  "hello": ["这页字句全都妥帖啦！", "Every note on this page looks crisp!"],
+  "persona": {
+    "title": "火眼金睛校对雀",
+    "quote": "羽尖蘸着墨水，我飞过哪一行，哪一行就整整齐齐。",
+    "accent": "#274e82"
+  },
+  "colors": ["#e9ffbf", "#8cd959", "#3ba35c", "#1d574b"],
+  "look": {
+    "hat": "none",
+    "eyes": "round",
+    "neck": "longtie",
+    "tone": 0
+  },
+  "draw": "cap_F7"
+}

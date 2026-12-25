@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F12",
+  "key": "F12",
+  "legend": "F12",
+  "group": "function",
+  "zh": "水晶矿工",
+  "en": "Gem Digger",
+  "line": ["轻轻敲开一块石头，里面藏着一层层紫水晶。", "A tap reveals layers of violet crystal inside a stone."],
+  "hello": ["猜猜里面藏着什么？", "Peek inside my freshly split crystal layers!"],
+  "persona": {
+    "title": "痴迷寻宝的晶洞矿工",
+    "quote": "我背着小矿镐敲开石头，专找藏在里面的紫水晶。",
+    "accent": "#593878"
+  },
+  "colors": ["#f6e0ff", "#be74ff", "#7838cc", "#391c6e"],
+  "look": {
+    "hat": "none",
+    "eyes": "goggles",
+    "neck": "camera",
+    "tone": 2
+  },
+  "draw": "cap_F12"
+}

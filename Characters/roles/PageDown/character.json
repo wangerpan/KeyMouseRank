@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "PageDown",
+  "key": "Page Down",
+  "legend": "PgDn",
+  "group": "nav",
+  "zh": "流星书签",
+  "en": "Cometmark",
+  "line": ["书签像一颗小流星，带着金色尾巴落到下一页。", "A blazing bookmark meteor plunges straight through parted book pages."],
+  "hello": ["直冲下页！", "Diving down a page!"],
+  "persona": {
+    "title": "拖着金尾的流星书签",
+    "quote": "一按PgDn就拖着金光俯冲，专门带你追完下一页。",
+    "accent": "#6b3fa0"
+  },
+  "colors": ["#eaefff", "#8aa4ff", "#485cd4", "#23276b"],
+  "look": {
+    "hat": "none",
+    "eyes": "monocle",
+    "neck": "watch",
+    "tone": 3
+  },
+  "draw": "cap_PageDown"
+}

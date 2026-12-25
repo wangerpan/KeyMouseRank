@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "NumMul",
+  "key": "小键盘 *",
+  "legend": "Num *",
+  "group": "pad",
+  "zh": "星涡水母",
+  "en": "Starjelly",
+  "line": ["六条星星触手围着水母，拼成小键盘上的星号。", "Six star-tipped arms make the asterisk on the multiply key."],
+  "hello": ["星星也会游泳！", "See the stars swim!"],
+  "persona": {
+    "title": "爱游泳的星光水母",
+    "quote": "把六条发光触手摆成星号，我在深海里也能游成一颗小星星。",
+    "accent": "#5c3b9e"
+  },
+  "colors": ["#ffe6ff", "#e882ff", "#9f44e8", "#4d2280"],
+  "look": {
+    "hat": "none",
+    "eyes": "star",
+    "neck": "phones",
+    "tone": 4
+  },
+  "draw": "cap_NumMul"
+}

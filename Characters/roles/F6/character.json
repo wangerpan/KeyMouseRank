@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "engine": 1,
+  "id": "F6",
+  "key": "F6",
+  "legend": "F6",
+  "group": "function",
+  "zh": "弹跳靴",
+  "en": "Spring Boots",
+  "line": ["踩着两根弹簧，从一双靴子跳到另一双。", "Brass springs bounce from one boot to the next."],
+  "hello": ["咚的一声，跳向下一处！", "Boing! Ready for the next leap?"],
+  "persona": {
+    "title": "闲不住的弹簧靴",
+    "quote": "脚底装了双弹簧，我最擅长直接跳到下一处！",
+    "accent": "#b84318"
+  },
+  "colors": ["#fff0ba", "#ffb142", "#e36d24", "#7d3124"],
+  "look": {
+    "hat": "cap",
+    "eyes": "none",
+    "neck": "phones",
+    "tone": 0
+  },
+  "draw": "cap_F6"
+}

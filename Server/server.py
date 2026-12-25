@@ -412,6 +412,36 @@ def ensure_schema(db):
         db.execute("ALTER TABLE members ADD COLUMN status_day TEXT")
 
 
+    if "role_version" not in group_cols:
+        db.execute("ALTER TABLE groups ADD COLUMN role_version INTEGER NOT NULL DEFAULT 1")
+    for column in ("basic_version", "challenge_version", "platform_version", "guarded"):
+        if column not in member_cols:
+            db.execute(f"ALTER TABLE members ADD COLUMN {column} INTEGER NOT NULL DEFAULT {0 if column == 'guarded' else 1}")
+    if "start_day" not in member_cols:
+        db.execute("ALTER TABLE members ADD COLUMN start_day TEXT")
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS service_identity(id TEXT PRIMARY KEY);
+        INSERT INTO service_identity SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS(SELECT 1 FROM service_identity);
+        CREATE TABLE IF NOT EXISTS privacy_receipts(
+            member_id TEXT REFERENCES members ON DELETE CASCADE, request_id TEXT NOT NULL,
+            operation TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(member_id, request_id));
+        CREATE TABLE IF NOT EXISTS score_baseline(
+            member_id TEXT PRIMARY KEY REFERENCES members ON DELETE CASCADE,
+            day TEXT NOT NULL, version INTEGER NOT NULL, presses INTEGER NOT NULL, distance REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS removal_receipts(
+            credential TEXT PRIMARY KEY, operation TEXT NOT NULL, day TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS roster_join AFTER INSERT ON members BEGIN
+            UPDATE groups SET role_version=role_version+1 WHERE id=NEW.group_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS roster_leave AFTER DELETE ON members BEGIN
+            UPDATE groups SET role_version=role_version+1 WHERE id=OLD.group_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS roster_transfer AFTER UPDATE OF owner ON members WHEN OLD.owner!=NEW.owner BEGIN
+            UPDATE groups SET role_version=role_version+1 WHERE id=NEW.group_id;
+        END;
+    """)
+
+
 class RankServer(ThreadingHTTPServer):
     # Keep simultaneous board and challenge refreshes queued while handlers start.
     request_queue_size = max(64, ThreadingHTTPServer.request_queue_size)
@@ -485,6 +515,8 @@ class RankServer(ThreadingHTTPServer):
         db.execute("DELETE FROM scores WHERE day < ?", (cutoff,))
         db.execute("DELETE FROM challenge_scores WHERE day < ?", (cutoff,))
         db.execute("DELETE FROM kudos WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM removal_receipts WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM score_baseline WHERE day < ?", (cutoff,))
         db.execute("DELETE FROM groups WHERE id NOT IN (SELECT DISTINCT group_id FROM members)")
 
     def connect(self):
@@ -531,11 +563,11 @@ class Handler(BaseHTTPRequestHandler):
                 if self.command == "GET" and parsed.path == "/health":
                     result = {
                         "ready": True,
-                        "version": "1.5",
+                        "version": "1.7",
                         "capabilities": [
                             "nickname", "transfer_owner", "recovery", "landing_join",
                             "platform_badge", "kudos", "weekly_board", "monthly_board",
-                            "member_status", "scroll_challenge", "custom_challenges", "pair_guess_v1",
+                            "member_status", "scroll_challenge", "custom_challenges", "pair_guess_v1", "privacy_v1",
                         ],
                     }
                 else:
@@ -568,7 +600,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.limit_create_group(ip)
             return self.join(db, payload, path == "/v1/groups")
 
+        if route == ("POST", "/v1/privacy/receipt"):
+            return self.removal_receipt(db, self.body())
         member = self.member(db)
+        if route == ("POST", "/v1/privacy/check"):
+            if self.body() or query:
+                raise Problem(400, "不接受附加参数。")
+            db.execute("UPDATE members SET guarded=1 WHERE id=?", (member["id"],))
+            return self.privacy_state(db, member)
+        if route == ("PUT", "/v1/privacy"):
+            return self.privacy_operation(db, member, self.body())
+        if member["guarded"] and route in {
+            ("PUT", "/v1/challenge-sharing"), ("PUT", "/v1/sharing"), ("PUT", "/v1/membership/platform"),
+            ("POST", "/v1/group/transfer-owner"), ("DELETE", "/v1/membership")
+        }:
+            raise Problem(409, "请使用支持分项授权的客户端。")
         if path == "/v1/pair-games" or path.startswith("/v1/pair-games/"):
             if urlsplit(self.path).query:
                 raise Problem(400, "不接受附加参数。")
@@ -643,7 +689,7 @@ class Handler(BaseHTTPRequestHandler):
                 result.append(item)
             return result
         if route == ("PUT", "/v1/scores"):
-            return self.save_scores(db, member, self.body())
+            return self.checked_scores(db, member)
         if route == ("GET", "/v1/challenges"):
             return self.challenges(db, member)
         if route == ("PUT", "/v1/challenge-sharing"):
@@ -659,18 +705,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.withdraw_challenges(db, member["id"])
             return {}
         if route == ("PUT", "/v1/challenge-scores"):
-            return self.save_challenge_scores(db, member, self.body())
+            return self.checked_scores(db, member, challenge=True)
         if route == ("PUT", "/v1/sharing"):
             enabled = self.body().get("enabled")
             if type(enabled) is not bool:
                 raise Problem(400, "共享状态无效。")
             if not enabled:
-                db.execute("DELETE FROM scores WHERE member_id = ?", (member["id"],))
-                db.execute("DELETE FROM kudos WHERE from_member_id = ? OR to_member_id = ?",
-                           (member["id"], member["id"]))
-                db.execute("UPDATE members SET platform = NULL, status = NULL, status_day = NULL WHERE id = ?",
-                           (member["id"],))
-                self.withdraw_challenges(db, member["id"])
+                self.withdraw_all(db, member["id"])
             # Preserve replay protection before the disqualification trigger removes the game.
             db.execute("UPDATE members SET sharing = ? WHERE id = ?", (enabled, member["id"]))
             return {}
@@ -690,7 +731,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.create_recovery(db, member)
         if route == ("DELETE", "/v1/membership"):
             if member["owner"]:
-                db.execute("DELETE FROM groups WHERE id = ?", (member["group_id"],))
+                raise Problem(409, "旧版退出请求无法解散小组，请更新客户端。")
             else:
                 db.execute("DELETE FROM members WHERE id = ?", (member["id"],))
             return {}
@@ -711,6 +752,148 @@ class Handler(BaseHTTPRequestHandler):
                        (path.rsplit("/", 1)[-1], member["group_id"]))
             return {}
         raise Problem(404, "找不到该功能。")
+
+    def privacy_state(self, db, member):
+        """All identity, scope and generation facts are sampled in the caller's write transaction."""
+        state = db.execute("""
+            SELECT m.*, g.role_version, (SELECT id FROM service_identity) service_id,
+                   (SELECT COUNT(*) FROM members WHERE group_id=m.group_id) member_count,
+                   EXISTS(SELECT 1 FROM challenge_members WHERE member_id=m.id) challenge
+            FROM members m JOIN groups g ON g.id=m.group_id WHERE m.id=?
+        """, (member["id"],)).fetchone()
+        return dict(serviceId=state["service_id"], groupId=state["group_id"], memberId=state["id"],
+                    roleVersion=state["role_version"], memberCount=state["member_count"], owner=bool(state["owner"]),
+                    sharing=bool(state["sharing"]), challengeSharing=bool(state["challenge"]),
+                    sharePlatform=state["platform"] is not None, basicVersion=state["basic_version"],
+                    challengeVersion=state["challenge_version"], platformVersion=state["platform_version"])
+
+    def checked_scores(self, db, member, challenge=False):
+        payload = self.body()
+        proof = payload.get("proof")
+        if member["guarded"] or proof is not None:
+            current = self.privacy_state(db, member)
+            expected = {k: current[k] for k in ("serviceId", "groupId", "memberId")}
+            expected["version"] = current["challengeVersion" if challenge else "basicVersion"]
+            expected["scope"] = "challenge" if challenge else "basic"
+            if (not isinstance(proof, dict) or type(proof.get("version")) is not int
+                    or proof != expected or set(payload) != {"proof", "scores"}):
+                raise Problem(409, "成绩所属授权已变更，请重新核对。")
+            if member["start_day"] and isinstance(payload["scores"], list):
+                if any(isinstance(s, dict) and isinstance(s.get("day"), str) and s["day"] < member["start_day"]
+                       for s in payload["scores"]):
+                    raise Problem(409, "不能补交接续之前的成绩。")
+        elif set(payload) != {"scores"}:
+            raise Problem(400, "仅接受成绩汇总。")
+        return (self.save_challenge_scores if challenge else self.save_scores)(db, member, payload)
+
+    @staticmethod
+    def operation_hash(op):
+        return token_hash(json.dumps(op, sort_keys=True, separators=(",", ":")))
+
+    def removal_receipt(self, db, op):
+        # An exact request and the original credential prove a lost reply after the member is gone.
+        prefix, _, token = self.headers.get("Authorization", "").partition(" ")
+        if prefix == "Bearer" and 32 <= len(token) <= 128 and db.execute(
+            "SELECT 1 FROM removal_receipts WHERE credential=? AND operation=?",
+            (token_hash(token), self.operation_hash(op))
+        ).fetchone():
+            return {"operation": op, "covered": [op["kind"], "disable", "disableChallenge", "disablePlatform"]}
+        raise Problem(401, "没有匹配的操作回执。")
+
+    def privacy_operation(self, db, member, op):
+        scopes = {"enable": "basic", "disable": "basic", "resume": "basic", "leave": "basic",
+                  "transfer": "basic", "dissolve": "basic", "enableChallenge": "challenge",
+                  "disableChallenge": "challenge", "enablePlatform": "platform", "disablePlatform": "platform"}
+        kind = op.get("kind")
+        required = {"serviceId", "groupId", "memberId", "requestId", "kind", "version", "roleVersion", "memberCount"}
+        if kind == "transfer":
+            required.add("targetMemberId")
+        if kind == "enablePlatform":
+            required.add("platform")
+        if (not isinstance(kind, str) or kind not in scopes or set(op) != required
+                or any(type(op[k]) is not int for k in ("version", "roleVersion", "memberCount"))
+                or not isinstance(op["requestId"], str) or not re.fullmatch(r"[0-9a-fA-F-]{32,36}", op["requestId"])):
+            raise Problem(400, "请核对操作及影响范围。")
+        remote = self.privacy_state(db, member)
+        if not member["guarded"] or any(op[k] != remote[k] for k in ("serviceId", "groupId", "memberId")):
+            raise Problem(409, "服务或成员身份不一致。")
+        scope = scopes[kind]
+        current = remote[scope + "Version"]
+        digest = self.operation_hash(op)
+        previous = db.execute("SELECT * FROM privacy_receipts WHERE member_id=? AND request_id=?",
+                              (member["id"], op["requestId"])).fetchone()
+        covered = ["disable", "disableChallenge", "disablePlatform"] if kind == "disable" else [kind]
+        if previous:
+            if previous["operation"] != digest or previous["version"] != current or kind in ("transfer", "dissolve"):
+                raise Problem(409, "操作已过期，请重新核对。")
+            return {"operation": op, "covered": covered, "remote": remote}
+        if current != op["version"]:
+            raise Problem(409, "授权版本变化，请重新确认。")
+        if kind in ("leave", "transfer", "dissolve") and (
+                op["roleVersion"] != remote["roleVersion"] or op["memberCount"] != remote["memberCount"]):
+            raise Problem(409, "成员或角色已变化，原操作失效。")
+        mid = member["id"]
+        if kind in ("leave", "dissolve"):
+            if kind == "dissolve":
+                self.require_owner(member)
+                db.execute("DELETE FROM groups WHERE id=?", (member["group_id"],))
+            elif member["owner"]:
+                raise Problem(409, "群主不可直接退出，请先转让。")
+            else:
+                db.execute("DELETE FROM members WHERE id=? AND owner=0", (mid,))
+            db.execute("INSERT INTO removal_receipts VALUES(?,?,?)", (member["token_hash"], digest, str(today())))
+            return {"operation": op, "covered": [op["kind"], "disable", "disableChallenge", "disablePlatform"]}
+        if kind == "transfer":
+            self.transfer_owner(db, member, op)
+        else:
+            if kind == "disable":
+                self.withdraw_all(db, mid)
+                db.execute("""UPDATE members SET sharing=0, challenge_version=challenge_version+1,
+                           platform_version=platform_version+1 WHERE id=?""", (mid,))
+            elif kind in ("enable", "resume"):
+                if kind == "resume" and not member["sharing"]:
+                    raise Problem(409, "请先确认基础共享。")
+                # Freeze only the already committed aggregate. The write transaction serializes
+                # old uploads with the generation switch. No server value is copied back locally.
+                boundary = str(self.request_day)
+                if db.execute("SELECT 1 FROM challenge_scores WHERE member_id=? AND day>=?", (mid, boundary)).fetchone():
+                    raise Problem(409, "当日挑战键频不能安全合并，请于北京时间次日核对接续。")
+                if kind == "enable" and db.execute("SELECT 1 FROM scores WHERE member_id=? AND day>=?", (mid, boundary)).fetchone():
+                    raise Problem(409, "当日已有成绩，请于北京时间次日核对授权。")
+                db.execute("DELETE FROM score_baseline WHERE member_id=?", (mid,))
+                if kind == "resume":
+                    db.execute("""INSERT INTO score_baseline(member_id,day,version,presses,distance)
+                                  SELECT member_id,day,?,presses,distance FROM scores
+                                  WHERE member_id=? AND day=?""", (current + 1, mid, boundary))
+                db.execute("""UPDATE members SET sharing=1, start_day=?, challenge_version=challenge_version+1
+                              WHERE id=?""", (boundary, mid))
+            elif kind == "disableChallenge":
+                self.withdraw_challenges(db, mid)
+            elif kind == "enableChallenge":
+                if not member["sharing"]:
+                    raise Problem(409, "请先确认基础共享。")
+                if db.execute("SELECT 1 FROM challenge_scores WHERE member_id=? AND day>=?", (mid, str(today()))).fetchone():
+                    raise Problem(409, "今天已有挑战成绩，请于北京时间次日再次核对。")
+                db.execute("INSERT OR REPLACE INTO challenge_members VALUES(?,?)", (mid, str(today())))
+            elif kind == "enablePlatform":
+                if op["platform"] not in ("windows", "macos"):
+                    raise Problem(400, "不支持的设备平台。")
+                self.update_platform(db, member, op)
+            elif kind == "disablePlatform":
+                self.update_platform(db, member, {"platform": None})
+            # Column name is selected from the closed set above, never supplied by a client.
+            db.execute(f"UPDATE members SET {scope}_version={scope}_version+1 WHERE id=?", (mid,))
+        updated = self.privacy_state(db, member)
+        db.execute("INSERT INTO privacy_receipts VALUES(?,?,?,?)",
+                   (mid, op["requestId"], digest, updated[scope + "Version"]))
+        return {"operation": op, "covered": covered, "remote": updated}
+
+    def withdraw_all(self, db, mid):
+        db.execute("DELETE FROM score_baseline WHERE member_id=?", (mid,))
+        db.execute("DELETE FROM scores WHERE member_id=?", (mid,))
+        db.execute("DELETE FROM kudos WHERE from_member_id=? OR to_member_id=?", (mid, mid))
+        db.execute("UPDATE members SET platform=NULL, status=NULL, status_day=NULL WHERE id=?", (mid,))
+        self.withdraw_challenges(db, mid)
 
     def custom_route(self, db, member, path):
         group, current = member["group_id"], self.request_day
@@ -951,7 +1134,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(401, "恢复口令无效或已过期。")
         new_token = secrets.token_urlsafe(32)
         db.execute(
-            "UPDATE members SET token_hash = ?, recovery_hash = NULL, recovery_expires_at = ? WHERE id = ?",
+            "UPDATE members SET token_hash = ?, recovery_hash = NULL, recovery_expires_at = ?, guarded = 1 WHERE id = ?",
             (token_hash(new_token), None, row["id"]),
         )
         is_owner = bool(row["owner"])
@@ -964,6 +1147,10 @@ class Handler(BaseHTTPRequestHandler):
                 "invite": group["invite"] if is_owner else None,
             },
             "token": new_token,
+            # Legacy clients interpret absent fields as consent. A recovered credential never
+            # starts local sharing. The authoritative service facts are a separate object.
+            "sharing": False, "challengeSharing": False, "sharePlatform": False,
+            "privacy": self.privacy_state(db, row),
         }
 
     @staticmethod
@@ -981,7 +1168,7 @@ class Handler(BaseHTTPRequestHandler):
             result = db.execute("SELECT * FROM members WHERE token_hash = ?", (token_hash(token),)).fetchone()
             if result is not None:
                 return result
-        raise Problem(401, "你已退出小组，或小组已被解散。")
+        raise Problem(401, "成员身份待核对，服务端删除未确认。")
 
     @staticmethod
     def require_owner(member):
@@ -1001,6 +1188,14 @@ class Handler(BaseHTTPRequestHandler):
             if (not retained(day) or type(presses) is not int or not 0 <= presses <= 10 ** 8
                     or type(distance) not in (int, float) or not 0 <= distance <= 10 ** 12):
                 raise Problem(400, "统计值或日期无效。")
+            baseline = db.execute("""SELECT presses,distance FROM score_baseline
+                                     WHERE member_id=? AND day=? AND version=?""",
+                                  (member["id"], day, member["basic_version"])).fetchone()
+            if baseline:
+                presses += baseline["presses"]
+                distance += baseline["distance"]
+                if presses > 10 ** 8 or distance > 10 ** 12:
+                    raise Problem(400, "接续后的统计值超出范围。")
             db.execute("""
                 INSERT INTO scores VALUES (?, ?, ?, ?)
                 ON CONFLICT(member_id, day) DO UPDATE SET
@@ -1622,6 +1817,8 @@ def main():
         db.execute("DELETE FROM scores WHERE day < ?", (cutoff,))
         db.execute("DELETE FROM challenge_scores WHERE day < ?", (cutoff,))
         db.execute("DELETE FROM kudos WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM removal_receipts WHERE day < ?", (cutoff,))
+        db.execute("DELETE FROM score_baseline WHERE day < ?", (cutoff,))
     wh_path = args.webhook_config or (Path(os.environ["KMR_WEBHOOK_CONFIG"]) if os.environ.get("KMR_WEBHOOK_CONFIG") else None)
     dispatcher = WebhookDispatcher(args.db, wh_path) if wh_path else None
     if args.test_webhook:

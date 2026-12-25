@@ -674,6 +674,7 @@ pub fn run() {
 
             tauri::async_runtime::spawn(async move {
                 let mut tick_count: u64 = 0;
+                let mut last_task_menu = None;
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     tick_count += 1;
@@ -689,6 +690,7 @@ pub fn run() {
                     });
                     #[cfg(all(windows, not(test)))]
                     let sample = sample.map(|stamp| (stamp, crate::win_identity::foreground(stamp.2, stamp.3)));
+                    let mut menu_language=None;
                     let (presses, meters, status_label, is_en, ui_changed, privacy_changed) = {
                         if let Ok(mut eng) = engine_bg.lock() {
                             let revision = eng.privacy.revision;
@@ -708,6 +710,11 @@ pub fn run() {
                             if tick_count % 5 == 0 { eng.save_periodic(); }
                             if tick_count%60==0 { eng.sync_if_needed(tick_count%120==0); }
                             let notify = revision != eng.privacy.revision || (tick_count % 3 == 0 && eng.privacy.take_update());
+                            let stamp = eng.privacy.task_menu(eng.status==crate::model::TrackingStatus::Active && !eng.input_unavailable);
+                            if last_task_menu!=Some(stamp) {
+                                menu_language=Some(eng.settings.language.clone());
+                                last_task_menu=Some(stamp);
+                            }
                             let changed = eng.take_ui_dirty();
                             let today = today_key();
                             let snap = eng.data.days.get(&today);
@@ -725,6 +732,7 @@ pub fn run() {
                         }
                     };
 
+                    if let Some(lang)=menu_language { tray::rebuild_tray_menu(&handle,&lang); }
                     if privacy_changed { let _ = handle.emit_to("main","privacy-changed",()); }
                     if floating::tick(&handle).is_err() {
                         let _ = floating::floating_options(handle.clone(), "hide".into(), None);
