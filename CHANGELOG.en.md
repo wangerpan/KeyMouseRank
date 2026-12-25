@@ -2,7 +2,23 @@
 
 # Changelog
 
-Current release [v1.7.0](#v170).
+Current release [v1.7.1](#v171).
+
+---
+
+## [v1.7.1]
+
+**2026-12-25** · macOS build 177 · Windows x64
+
+GitHub Actions rebuilt these clients from verified recovered source. The original development commits were unavailable.
+
+The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
+
+- **App comparison** shows trends for up to four apps and distinguishes measured zeros from missing or partial days.
+- **Stopwatch** times tasks and creates receipts even with app statistics off. Elapsed time excludes pauses. A task can span midnight. After an interruption, resume the timer manually. Task records stay on this device.
+- **Leaderboard sharing** can be paused per group. Consent and previously uploaded scores remain in place. Requests already in flight may still arrive. Resuming requires an online check and counts only new activity from that point forward.
+- **Withdrawing consent** stops new sends on this device immediately. A matching server receipt confirms deletion. Verifying your identity leaves sharing off until you explicitly authorize it again.
+- **Navigation, menus and dialogs** in Today, Stopwatch, Privacy Center and App statistics now follow each platform’s conventions.
 
 ---
 

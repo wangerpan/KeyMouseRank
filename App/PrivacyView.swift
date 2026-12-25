@@ -1,25 +1,29 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 struct PrivacyRoute: Equatable {
     var page: String
     var id: String?
     var metric: String?
     var focus: String?
+    // Only explicit navigation gets an ID. Dashboard ticks keep the same home surface.
+    var navigationID: UUID?
 }
 
 struct PrivacyPanel: View {
     @ObservedObject var activity: ActivityStore
     @ObservedObject var friends: FriendsStore
     let controller: AppController
+    let theme: AppTheme
     let route: PrivacyRoute
     @Environment(\.colorScheme) private var scheme
     @State private var height: CGFloat = 176
     var body: some View {
-        PrivacyBrowser(controller: controller, route: route, dark: scheme == .dark,
+        PrivacyBrowser(controller: controller, route: route, accent: theme.primary, dark: scheme == .dark,
                        english: L10n.isEnglish, revision: activity.privacyRevision,
                        measuredHeight: $height)
-            .id("\(route.page == "home")-\(scheme)-\(L10n.isEnglish)")
+            .id("\(route.page == "home")-\(L10n.isEnglish)")
             .frame(height: route.page == "home" ? height : nil)
             .frame(maxWidth: .infinity, maxHeight: route.page == "home" ? height : .infinity)
     }
@@ -29,6 +33,7 @@ struct PrivacyPanel: View {
 private struct PrivacyBrowser: NSViewRepresentable {
     let controller: AppController
     let route: PrivacyRoute
+    let accent: Color
     let dark: Bool
     let english: Bool
     let revision: Int
@@ -76,10 +81,15 @@ private struct PrivacyBrowser: NSViewRepresentable {
         if route != previous.route {
             if previous.route.page != "home" { controller.activity.privacy.discardDrafts() }
             if context.coordinator.ready { context.coordinator.mount(view) }
-        } else if revision != previous.revision { context.coordinator.refresh() }
+        } else {
+            if dark != previous.dark || accent != previous.accent { context.coordinator.updateAppearance() }
+            if revision != previous.revision { context.coordinator.refresh() }
+        }
     }
     static func dismantleNSView(_ view: WKWebView, coordinator: Bridge) {
         coordinator.active = false
+        coordinator.activeMenu?.cancelTracking()
+        if let observer = coordinator.inactiveObserver { NotificationCenter.default.removeObserver(observer) }
         coordinator.timer?.invalidate()
         view.stopLoading()
         view.evaluateJavaScript("window.panel?.destroy()")
@@ -96,6 +106,19 @@ private struct PrivacyBrowser: NSViewRepresentable {
         var ready = false
         var surface = UUID().uuidString
         var timer: Timer?
+        var inactiveObserver: NSObjectProtocol?
+        weak var activeMenu: NSMenu?
+        private var chosenItem = -1
+        @objc private func selectItem(_ sender: NSMenuItem) { chosenItem = sender.tag }
+        func updateAppearance() {
+            guard active, ready, let web, let rgb = NSColor(owner.accent).usingColorSpace(.sRGB) else { return }
+            let color = "rgb(\(Int((rgb.redComponent*255).rounded())),\(Int((rgb.greenComponent*255).rounded())),\(Int((rgb.blueComponent*255).rounded())))"
+            web.callAsyncJavaScript("""
+                document.documentElement.style.setProperty('--primary', accent);
+                document.body.style.colorScheme = dark ? 'dark' : 'light';
+                window.panel?.appearance(dark);
+                """, arguments:["accent":color,"dark":owner.dark], in:nil, in:.page, completionHandler:nil)
+        }
         init(_ owner: PrivacyBrowser) { self.owner = owner }
         func refresh() {
             guard active, web?.window?.isVisible == true else { return }
@@ -112,7 +135,21 @@ private struct PrivacyBrowser: NSViewRepresentable {
         }
         func mount(_ webView: WKWebView) {
             surface = UUID().uuidString
-            var options: [String: Any] = ["page":owner.route.page, "dark":owner.dark, "en":owner.english, "surface":surface]
+            if owner.route.page != "home" {
+                owner.controller.workspace.toolBack = { [weak self] in
+                    guard let self, self.active else { return }
+                    self.web?.evaluateJavaScript("window.panel?.back()")
+                }
+            }
+            if inactiveObserver == nil {
+                inactiveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] event in
+                    MainActor.assumeIsolated {
+                        guard let self, self.active, let window = event.object as? NSWindow, window === self.web?.window else { return }
+                        self.web?.evaluateJavaScript("window.panel?.clearNames()")
+                    }
+                }
+            }
+            var options: [String: Any] = ["nativeBar":true,"platform":"mac","page":owner.route.page, "dark":owner.dark, "en":owner.english, "surface":surface]
             options["id"] = owner.route.id
             options["metric"] = owner.route.metric
             options["focus"] = owner.route.focus
@@ -129,6 +166,7 @@ private struct PrivacyBrowser: NSViewRepresentable {
                   window.scrollTo(0,0);
                 }
                 """, arguments: ["options":options], in: nil, in: .page, completionHandler: nil)
+            updateAppearance()
             timer?.invalidate()
             timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -146,6 +184,45 @@ private struct PrivacyBrowser: NSViewRepresentable {
                 replyHandler(nil, "Unavailable"); return
             }
             switch action {
+            case "modal":
+                if owner.route.page != "home", host.workspace.privacy == owner.route {
+                    host.workspace.toolModal = request["open"] as? Bool == true
+                }
+            case "header":
+                if owner.route.page != "home", host.workspace.privacy == owner.route,
+                   let page = request["page"] as? String { host.workspace.visibleTool = page }
+            case "confirmReveal":
+                guard owner.route.page == "home", let window = web?.window, window.isKeyWindow, window.attachedSheet == nil else {
+                    replyHandler(false,nil); return
+                }
+                let alert = NSAlert()
+                alert.messageText = L10n.t("临时显示应用名称？","Show app names temporarily?")
+                alert.informativeText = L10n.t("仅在当前排行显示。切换指标、离开页面、窗口失焦或紧急隐藏时会收起。","Names appear in this ranking until you switch metrics, leave, hide or change windows.")
+                alert.addButton(withTitle:L10n.t("取消","Cancel")).keyEquivalent = "\u{1b}"
+                alert.addButton(withTitle:L10n.t("临时显示","Show names")).keyEquivalent = "\r"
+                alert.beginSheetModal(for:window) { [weak self] response in
+                    replyHandler(response == .alertSecondButtonReturn && self?.active == true && self?.surface == token && NSApp.isActive, nil)
+                }
+                return
+            case "menu":
+                guard let web, let rows = request["items"] as? [[String:Any]], rows.count <= 12,
+                      let x = request["x"] as? Double, let y = request["y"] as? Double else { replyHandler(-1,nil); return }
+                let menu = NSMenu()
+                menu.autoenablesItems = false
+                for (i,row) in rows.enumerated() {
+                    guard let label = row["label"] as? String else { continue }
+                    let item = menu.addItem(withTitle:label,action:#selector(selectItem(_:)),keyEquivalent:"")
+                    item.target = self
+                    item.tag = i
+                    item.isEnabled = row["disabled"] as? Bool != true
+                }
+                chosenItem = -1
+                activeMenu = menu
+                let point = NSPoint(x:max(0,x-menu.size.width),y:web.isFlipped ? y : web.bounds.height-y)
+                menu.popUp(positioning:nil,at:point,in:web)
+                activeMenu = nil
+                replyHandler(active && token == surface && !host.activity.presentation && !host.activity.sessionHidden ? chosenItem : -1,nil)
+                return
             case "size":
                 if let height = request["height"] as? Int, height > 0 && height < 3000 {
                     if owner.measuredHeight != CGFloat(height + 2) { owner.measuredHeight = CGFloat(height + 2) }
@@ -157,17 +234,39 @@ private struct PrivacyBrowser: NSViewRepresentable {
             case "resetDone": host.open(.today)
             case "navigate":
                 guard let page = request["page"] as? String else { replyHandler(nil,"Invalid page"); return }
-                host.workspace.privacyFocus = request["focus"] as? String
-                host.openPrivacy(page, id: request["id"] as? String, metric: request["metric"] as? String)
+                host.openPrivacy(page, id:request["id"] as? String, metric:request["metric"] as? String,
+                                 homeFocus:request["focus"] as? String)
             case "back": host.workspace.privacy = nil
             default:
                 Task { @MainActor [weak self] in
                     do {
                         guard self?.active == true, self?.surface == token else { throw PrivacyFailure.denied }
-                        let result = try await host.activity.privacyRequest(request, friends: host.friends)
+                        var selection: URL?
+                        if action == "pick" {
+                            try host.activity.privacy.validate(request)
+                            guard let window = self?.web?.window, window.attachedSheet == nil,
+                                  host.activity.privacy.state.wipePending == nil else { throw PrivacyFailure.denied }
+                            let picker = NSOpenPanel()
+                            picker.canChooseDirectories = false
+                            picker.allowedContentTypes = [.applicationBundle]
+                            picker.directoryURL = URL(fileURLWithPath:"/Applications")
+                            if await picker.beginSheetModal(for:window) == .OK { selection = picker.url }
+                            guard self?.active == true, self?.surface == token, self?.web?.window === window else {
+                                throw PrivacyFailure.outdated
+                            }
+                        }
+                        let result = try await host.activity.privacyRequest(request, friends: host.friends, selectedApplication:selection)
                         guard self?.active == true, self?.surface == token else { throw PrivacyFailure.denied }
                         replyHandler(result, nil)
                     } catch {
+                        if action == "group" {
+                            let reason = error.localizedDescription
+                            let marker = reason.contains("北京时间次日") ? "dayConflict" :
+                                reason.contains("正在同步") ? "syncBusy" :
+                                reason.contains("升级好友榜") ? "oldService" : "unconfirmed"
+                            replyHandler(nil,marker)
+                            return
+                        }
                         replyHandler(nil, (error as? PrivacyFailure)?.localizedDescription ??
                                      L10n.t("未完成，请重新核对", "Action incomplete. Review and retry."))
                     }

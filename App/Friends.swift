@@ -462,6 +462,10 @@ final class FriendsStore: ObservableObject {
         var identityVerified = false
         var remote: RemotePrivacy?
         var blocked = false
+        // Local-only hold. No withdrawal request, receipt, or permission change.
+        var pauseID: UUID?
+        var pauseUnsaved: Bool?
+        var paused: Bool { pauseID != nil }
         var staleLeave = false
         var pending: [Removal] = []
         var recovered = false
@@ -516,8 +520,12 @@ final class FriendsStore: ObservableObject {
             set { privacyRecord = newValue }
         }
         var canShare: Bool {
-            sharing && !privacy.blocked && privacy.identityVerified && privacy.remote?.sharing == true
+            sharing && !privacy.blocked && !privacy.paused && !privacy.staleLeave && privacy.identityVerified && privacy.remote?.sharing == true
                 && !privacy.unsaved && privacy.unresolvedDissolve == nil && pending != .leave && pending != .disable
+        }
+        var withdrawalConfirmed: Bool {
+            privacy.withdrawn && privacy.identityVerified && privacy.pending.isEmpty && !privacy.unsaved
+                && privacy.remote?.sharing == false && !sharing && pending == nil
         }
         var canChallenge: Bool {
             canShare && challengeSharing == true && privacy.remote?.challengeSharing == true
@@ -605,6 +613,13 @@ final class FriendsStore: ObservableObject {
         return GroupInvitation(endpoint: activeSession.url, code: code)
     }
 
+    func saveCustomEndpoint(_ text: String) -> Bool {
+        guard let url = groupServerURL(text) else { return false }
+        endpoint = url.absoluteString
+        serviceMode = .custom
+        return true
+    }
+
     var activeEndpointText: String {
         switch serviceMode {
         case .official: return FriendsServiceConfig.officialEndpoint
@@ -689,7 +704,7 @@ final class FriendsStore: ObservableObject {
 
     func forceRemoveLocalGroup(groupID: String) {
         guard let g = session(for: groupID) else { return }
-        if !g.privacy.withdrawn || !g.privacy.pending.isEmpty || !g.privacy.identityVerified {
+        if !g.withdrawalConfirmed {
             workspace.unconfirmedRemovals = unconfirmedRemovals + 1
         }
         resetLocalMembership(for: groupID)
@@ -852,10 +867,10 @@ final class FriendsStore: ObservableObject {
         return succeeded
     }
 
-    func recoverMembership(recoveryCode: String) async -> Bool {
+    func recoverMembership(recoveryCode: String, server: String? = nil) async -> Bool {
         var succeeded = false
         await perform(trackGroupID: nil) {
-            let base = try self.configuredURL()
+            guard let base = groupServerURL(server ?? self.activeEndpointText) else { throw FriendsError.endpoint }
             let data = try await self.fetch(base, "v1/membership/recover", method: "POST",
                                             body: try JSONEncoder().encode(RecoverRequest(recoveryCode: recoveryCode)))
             let result = try JSONDecoder().decode(MembershipReply.self, from: data)
@@ -1207,6 +1222,8 @@ final class FriendsStore: ObservableObject {
         guard let i = index(of: id) else { return }
         workspace.groups[i].privacy.identityVerified = false
         workspace.groups[i].sharing = false
+        workspace.groups[i].privacy.pauseID = nil
+        workspace.groups[i].privacy.pauseUnsaved = nil
         workspace.groups[i].privacy.blocked = false
         workspace.groups[i].sharePlatform = false
         workspace.groups[i].challengeSharing = false
@@ -1219,6 +1236,21 @@ final class FriendsStore: ObservableObject {
         persist()
     }
 
+    private func pauseSharing(_ id: String) throws {
+        guard let i = index(of: id), workspace.groups[i].sharing, workspace.groups[i].pending == nil else {
+            throw FriendsError.rejected("当前已停发，请核对本组授权。")
+        }
+        workspace.groups[i].privacy.pauseID = UUID()
+        workspace.groups[i].privacy.pauseUnsaved = nil
+        syncActivityFlags()
+        let saved = persist()
+        activity.clearSharedScores(for: id)
+        guard saved else {
+            workspace.groups[i].privacy.pauseUnsaved = true
+            throw FriendsError.rejected("本次已停发，暂停设置未保存。请重试保存。")
+        }
+    }
+
     private func restrict(_ kind: String, _ id: String) throws {
         guard let i = index(of: id) else { throw FriendsError.expired }
         let g = workspace.groups[i]
@@ -1226,11 +1258,18 @@ final class FriendsStore: ObservableObject {
             throw FriendsError.rejected("须核实为普通成员才能退出。群主请先转让。")
         }
         let operation = g.privacy.identityVerified ? g.privacy.remote?.operation(kind) : nil
-        if kind != "disablePlatform" { stopChallengeSharing(for: id) }
-        if kind != "disableChallenge" { workspace.groups[i].sharePlatform = false }
+        if kind != "leave" && kind != "disablePlatform" { stopChallengeSharing(for: id) }
+        if kind != "leave" && kind != "disableChallenge" { workspace.groups[i].sharePlatform = false }
         if kind == "disable" || kind == "leave" {
-            workspace.groups[i].sharing = false
-            workspace.groups[i].privacy.blocked = false
+            if kind == "disable" {
+                workspace.groups[i].sharing = false
+                workspace.groups[i].privacy.blocked = false
+                workspace.groups[i].privacy.pauseID = nil
+            } else if g.sharing {
+                // Keep the consent snapshot in case a role change invalidates the exit.
+                workspace.groups[i].privacy.pauseID = UUID()
+            }
+            workspace.groups[i].privacy.pauseUnsaved = nil
             workspace.groups[i].pending = kind == "leave" ? .leave : .disable
             dropCaches(id)
             syncActivityFlags()
@@ -1286,7 +1325,7 @@ final class FriendsStore: ObservableObject {
             if old.platformVersion != remote.platformVersion { current.sharePlatform = false }
         }
         if remote.sharing != true { current.sharing = false }
-        if !current.sharing { current.privacy.blocked = false }
+        if !current.sharing { current.privacy.blocked = false; current.privacy.pauseID = nil; current.privacy.pauseUnsaved = nil }
         if !current.sharing || remote.challengeSharing != true { current.challengeSharing = false }
         if !current.sharing || remote.sharePlatform != true { current.sharePlatform = false }
         if remote.sharing != false { current.privacy.withdrawn = false }
@@ -1429,14 +1468,19 @@ final class FriendsStore: ObservableObject {
             }
         }
         switch kind {
+        case "pauseSharing":
+            try pauseSharing(id)
+            return
         case "remove":
-            guard request["acknowledge"] as? Bool == true || (g.privacy.withdrawn && g.privacy.pending.isEmpty && g.privacy.identityVerified) else { throw FriendsError.rejected("请确认断开连接后的风险。") }
+            guard request["acknowledge"] as? Bool == true || g.withdrawalConfirmed else { throw FriendsError.rejected("请确认断开连接后的风险。") }
             forceRemoveLocalGroup(groupID: id)
             return
         case "discardLeave":
             guard g.privacy.staleLeave, let i = index(of: id) else { throw FriendsError.invalidResponse }
             workspace.groups[i].privacy.pending.removeAll { $0.kind == "leave" }
             workspace.groups[i].privacy.staleLeave = false
+            if workspace.groups[i].sharing { workspace.groups[i].privacy.pauseID = UUID() }
+            syncActivityFlags()
             workspace.groups[i].pending = g.privacy.pending.contains(where: { $0.kind == "disable" }) ? .disable : nil
             guard persist() else { throw FriendsError.rejected("未能保存，请重新核对。") }
             return
@@ -1464,7 +1508,8 @@ final class FriendsStore: ObservableObject {
                 try await drainRemovals(id, token, only: only, manual: kind.hasPrefix("retry"))
             case "enable", "enableChallenge", "enablePlatform", "resume", "dissolve", "transfer":
                 guard let previous = g.privacy.remote, g.privacy.identityVerified, remote.matches(previous),
-                      previous.version(kind) == remote.version(kind), !fresh.privacy.unsaved else {
+                      previous.version(kind) == remote.version(kind), !fresh.privacy.unsaved,
+                      fresh.privacy.pauseUnsaved != true, fresh.privacy.pauseID == g.privacy.pauseID else {
                     throw FriendsError.rejected("授权状态已变化，请核对后重新确认。")
                 }
                 let target = request["targetMemberId"] as? String
@@ -1475,13 +1520,19 @@ final class FriendsStore: ObservableObject {
                         throw FriendsError.rejected("人数或角色已变化，请重新确认。")
                     }
                 } else {
-                    guard fresh.privacy.pending.isEmpty, !fresh.privacy.blocked || kind == "resume",
+                    guard fresh.privacy.pending.isEmpty, !fresh.privacy.staleLeave,
+                          !(fresh.privacy.blocked || fresh.privacy.paused) || kind == "resume",
                           activity.canSendScores, kind == "enable" || (fresh.sharing && remote.sharing == true),
                           kind != "enableChallenge" || remote.challengeSharing != nil,
                           kind != "enablePlatform" || remote.sharePlatform != nil,
-                          kind != "resume" || fresh.privacy.blocked else {
+                          kind != "resume" || fresh.privacy.blocked || fresh.privacy.paused else {
                         throw FriendsError.rejected("请先处理待办、核对授权及成绩接续。")
                     }
+                }
+                if kind == "resume" && fresh.privacy.paused {
+                    // Drop an old on-disk batch even after a crash between the hold and cleanup.
+                    activity.clearSharedScores(for: id)
+                    guard activity.canSendScores else { throw FriendsError.rejected("本机累计未能安全清理，仍保持暂停。") }
                 }
                 let op = remote.operation(kind, target: kind == "transfer" ? target : nil)
                 if kind == "dissolve", let i = index(of: id) {
@@ -1499,7 +1550,8 @@ final class FriendsStore: ObservableObject {
                     managedMembersByGroup[id] = nil
                 } else {
                     guard workspace.groups[i].privacy.pending.isEmpty, activity.canSendScores,
-                          !workspace.groups[i].privacy.blocked || kind == "resume" else {
+                          workspace.groups[i].privacy.pauseID == fresh.privacy.pauseID,
+                          workspace.groups[i].privacy.blocked == fresh.privacy.blocked else {
                         throw FriendsError.rejected("本机已停发，先前请求可能已到达服务。")
                     }
                     if kind == "enable" {
@@ -1512,7 +1564,10 @@ final class FriendsStore: ObservableObject {
                         workspace.groups[i].challengeSharing = true
                     }
                     if kind == "enablePlatform" { workspace.groups[i].sharePlatform = true }
-                    if kind == "resume" { workspace.groups[i].privacy.blocked = false }
+                    if kind == "resume" {
+                        workspace.groups[i].privacy.blocked = false
+                        workspace.groups[i].privacy.pauseID = nil
+                    }
                 }
                 guard persist() else { isolate(id); throw FriendsError.rejected("授权未保存，本机仍停发。") }
                 syncActivityFlags()
@@ -1545,6 +1600,7 @@ final class FriendsStore: ObservableObject {
             var summary: [String:Any] = [
                 "pending": p.pending.map { ["kind": $0.kind, "issue": detailed ? ($0.issue ?? "") : "", "requiresReview": $0.requiresReview] as [String:Any] },
                 "identityVerified": p.identityVerified, "remote": NSNull(), "blocked": p.blocked,
+                "sharingPaused": p.paused, "pauseUnsaved": p.pauseUnsaved == true,
                 "staleLeave": p.staleLeave, "unsaved": p.unsaved, "recovered": p.recovered, "withdrawn": p.withdrawn
             ]
             if p.identityVerified, let r = p.remote {
@@ -1566,7 +1622,12 @@ final class FriendsStore: ObservableObject {
             if detailed {
                 item["id"] = g.id
                 item["title"] = g.membership.title
-                item["members"] = (managedMembersByGroup[g.id] ?? []).filter { $0.id != g.id }.map { ["id": $0.id, "nickname": $0.nickname] }
+                if p.identityVerified, let remote = p.remote {
+                    item["sharedToday"] = g.cache[RankDay.key()]?.members.first(where: { $0.id == g.id })?.presses
+                    if remote.owner {
+                        item["members"] = (managedMembersByGroup[g.id] ?? []).filter { $0.id != g.id }.map { ["id": $0.id, "nickname": $0.nickname] }
+                    }
+                }
                 item["scores"] = canSend ? rows(activity.scores(for: g.id)) : []
                 item["challengeScores"] = canSend && g.canChallenge ? rows(activity.challengeScores(for: g.id)) : []
                 item["pairCount"] = pairs[g.id]?.games.count ?? 0
@@ -1923,11 +1984,6 @@ final class FriendsStore: ObservableObject {
             if let trackGroupID { offlineByGroup[trackGroupID] = false }
             notice = error.localizedDescription
         }
-    }
-
-    private func configuredURL() throws -> URL {
-        guard let url = groupServerURL(activeEndpointText) else { throw FriendsError.endpoint }
-        return url
     }
 
     private func fetch(_ base: URL, _ path: String, method: String = "GET", token: String? = nil,

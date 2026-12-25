@@ -264,7 +264,9 @@ body {
   z-index: 20;
 }
 
+.topbar .btn { display:inline-flex;align-items:center;gap:6px;justify-content:center; }
 .topbar-title {
+  flex-shrink:0;
   font-size: 17px;
   font-weight: 700;
   margin: 0;
@@ -397,6 +399,11 @@ body {
   padding: 13px 15px;
 }
 
+button.kpi-card { font:inherit; text-align:left; color:inherit; cursor:pointer; }
+button.kpi-card:enabled:hover { border-color:var(--primary); }
+button.kpi-card:disabled { cursor:default; opacity:1; }
+button.kpi-card span { display:block; }
+button.kpi-card svg { vertical-align:middle; }
 .kpi-card.accent-primary {
   --kpi-rgb: var(--primary-rgb);
 }

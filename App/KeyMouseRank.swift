@@ -103,10 +103,27 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class MainWorkspaceModel: ObservableObject {
-    @Published var selectedTab: MainTab = .today { didSet { insight = nil; privacy = nil; privacyFocus = nil } }
+    @Published var selectedTab: MainTab = .today { didSet { insight = nil; privacy = nil; privacyFocus = nil; returnControl = nil } }
     @Published var insight: InsightTab?
-    @Published var privacy: PrivacyRoute?
+    @Published var privacy: PrivacyRoute? {
+        didSet { visibleTool = privacy?.page; toolModal = false }
+    }
+    @Published var visibleTool: String?
+    @Published var toolModal = false
+    var toolBack: (() -> Void)?
+    var toolTitle: String {
+        switch visibleTool {
+        case "tasks": return L10n.t("键鼠秒表","Stopwatch")
+        case "receipt": return L10n.t("任务结算单","Task receipt")
+        case "apps": return L10n.t("应用统计","App statistics")
+        case "reverse": return L10n.t("操作分布","Distribution")
+        case "detail": return L10n.t("应用详情","App details")
+        case "compare": return L10n.t("对比与趋势","Compare & trends")
+        default: return L10n.t("隐私中心","Privacy center")
+        }
+    }
     var privacyFocus: String?
+    var returnControl: String?
     @Published var homeID = UUID()
     var insightDays = 30
 }
@@ -304,13 +321,16 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             return
         }
         let toggleTitle: String = switch activity.status {
-        case .active: "暂停统计"
-        case .unavailable: "重试监听"
-        case .paused: "恢复统计"
-        case .unauthorized: "开启统计"
+        case .active: L10n.t("暂停全部","Pause all")
+        case .unavailable: L10n.t("重试监听","Retry input monitoring")
+        case .paused: L10n.t("恢复全局统计","Resume global counting")
+        case .unauthorized: L10n.t("开启统计","Enable counting")
         }
         let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleTrackingFromMenu), keyEquivalent: "")
         toggleItem.target = self
+        if activity.status == .active {
+            toggleItem.submenu = pauseMenu()
+        }
         menu.addItem(toggleItem)
         menu.addItem(.separator())
 
@@ -346,7 +366,10 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @objc private func toggleFloating() { floating.options.enabled.toggle() }
     @objc private func restoreClicks() { floating.clickThrough = false }
     @objc private func resetFloating() { floating.reset() }
-    @objc private func toggleTrackingFromMenu() { activity.toggleTracking() }
+    @objc func toggleTrackingFromMenu() {
+        if activity.privacy.blocked { openPrivacy() }
+        else { activity.toggleTracking() }
+    }
     @objc private func openTodayFromMenu() { open(.today) }
     @objc private func openShareFromMenu() { open(.share) }
     @objc private func quitAppFromMenu() { NSApp.terminate(nil) }
@@ -374,11 +397,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationWillTerminate(_ notification: Notification) { activity.shutdown(clean: friends.canFinishPrivately) }
 
-    func openPrivacy(_ page: String = "center", id: String? = nil, metric: String? = nil) {
+    func openPrivacy(_ page: String = "center", id: String? = nil, metric: String? = nil, source: String? = nil, homeFocus: String? = nil) {
         guard !activity.presentation && !activity.sessionHidden else { return }
         popover.performClose(nil)
         if workspace.insight != nil { workspace.insight = nil }
-        workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric)
+        workspace.returnControl = source
+        workspace.privacyFocus = homeFocus
+        workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric, navigationID:UUID())
         showMainWindow()
     }
     @objc private func privacyFromMenu() { openPrivacy() }
@@ -403,10 +428,19 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if !activity.sessionHidden { showMainWindow() }
     }
     func choosePause() {
+        if activity.status == .unauthorized || activity.status == .unavailable || activity.privacy.blocked {
+            openPrivacy()
+            return
+        }
         if activity.privacy.state.paused || !UserDefaults.standard.bool(forKey: "collectActivity") {
             activity.pauseFor(nil)
             return
         }
+        let menu = pauseMenu()
+        let point = mainWindow.map { NSPoint(x: $0.frame.midX, y: $0.frame.maxY - 100) } ?? NSEvent.mouseLocation
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+    private func pauseMenu() -> NSMenu {
         let menu = NSMenu()
         for (title, mins) in [(L10n.t("暂停 5 分钟","5 minutes"),5), (L10n.t("暂停 15 分钟","15 minutes"),15),
                               (L10n.t("暂停 1 小时","1 hour"),60), (L10n.t("至北京时间明天零点","Until midnight in Beijing"),-1),
@@ -414,10 +448,12 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             let item = menu.addItem(withTitle: title, action: #selector(selectPause(_:)), keyEquivalent: "")
             item.target = self; item.tag = mins
         }
-        let point = mainWindow.map { NSPoint(x: $0.frame.midX, y: $0.frame.maxY - 100) } ?? NSEvent.mouseLocation
-        menu.popUp(positioning: nil, at: point, in: nil)
+        return menu
     }
-    @objc private func selectPause(_ item: NSMenuItem) { activity.pauseFor(item.tag) }
+    @objc private func selectPause(_ item: NSMenuItem) {
+        guard activity.status == .active, !activity.presentation, !activity.sessionHidden else { return }
+        activity.pauseFor(item.tag)
+    }
 
     @objc private func togglePopover() {
         if activity.presentation || activity.sessionHidden { showMainWindow(); return }
@@ -667,7 +703,7 @@ struct MenuBarPopoverView: View {
             Divider()
 
             HStack {
-                Button { activity.toggleTracking() } label: {
+                Button { controller.toggleTrackingFromMenu() } label: {
                     Label(trackingAction, systemImage: trackingIcon)
                 }
                 .buttonStyle(.plain)
@@ -743,13 +779,11 @@ struct MainWorkspaceView: View {
 
     private var workspaceContent: some View {
         NavigationSplitView {
-            sidebar
+            sidebar.disabled(workspace.toolModal)
         } detail: {
             VStack(spacing: 0) {
-                if workspace.privacy == nil {
-                    topBar
-                    Divider()
-                }
+                topBar
+                Divider()
                 ZStack(alignment: .topLeading) {
                     ThemeAmbientBackground(theme: theme.current)
                     detailContent
@@ -775,10 +809,11 @@ struct MainWorkspaceView: View {
                     sidebarGroup(language.t("个人统计", "Personal"), tabs: [.today, .rhythm, .history, .report, .atlas, .journey, .companions])
                     sidebarGroup(language.t("社交挑战", "Social"), tabs: [.friends])
                     sidebarGroup(language.t("系统", "System"), tabs: [.settings])
-                    Button { controller.openPrivacy("apps") } label: { Label(language.t("应用统计","App statistics"), systemImage:"square.grid.2x2") }
-                        .buttonStyle(.plain).padding(.horizontal, 10)
-                    Button { controller.openPrivacy() } label: { Label(language.t("隐私中心","Privacy center"), systemImage:"checkmark.shield") }
-                        .buttonStyle(.plain).padding(.horizontal, 10)
+                    VStack(spacing: 3) {
+                        privacyShortcut("tasks", language.t("键鼠秒表","Stopwatch"), "stopwatch")
+                        privacyShortcut("apps", language.t("应用统计","App statistics"), "square.grid.2x2")
+                        privacyShortcut("center", language.t("隐私中心","Privacy center"), "checkmark.shield")
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
@@ -823,6 +858,19 @@ struct MainWorkspaceView: View {
         .navigationSplitViewColumnWidth(min: 192, ideal: 210, max: 240)
     }
 
+    private func privacyShortcut(_ destination: String, _ label: String, _ symbol: String) -> some View {
+        let active = workspace.visibleTool.map { page in
+            switch destination {
+            case "center": return ["center","access","sharing","local"].contains(page)
+            case "tasks": return ["tasks","receipt"].contains(page)
+            default: return ["apps","detail","reverse","compare"].contains(page)
+            }
+        } ?? false
+        return SidebarTabButton(label: label, symbol: symbol, companion: false, selected: active, accent: theme.current.primary) {
+            controller.openPrivacy(destination)
+        }
+    }
+
     private func sidebarGroup(_ title: String, tabs: [MainTab]) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
@@ -833,8 +881,8 @@ struct MainWorkspaceView: View {
 
             ForEach(tabs) { tab in
                 SidebarTabButton(
-                    tab: tab,
-                    selected: workspace.selectedTab == tab,
+                    label: tab.localizedTitle, symbol: tab.symbol, companion: tab == .companions,
+                    selected: workspace.privacy == nil && workspace.selectedTab == tab,
                     accent: theme.current.primary
                 ) {
                     workspace.selectedTab = tab
@@ -855,12 +903,21 @@ struct MainWorkspaceView: View {
 
     private var topBar: some View {
         let statusColor: Color = activity.status == .active ? .green : .orange
+        let review = activity.privacy.blocked || activity.status == .unauthorized || activity.status == .unavailable
+        let pauseLabel = review ? language.t("核对统计权限","Review access") :
+            activity.status == .active ? language.t("暂停全部","Pause all") : language.t("恢复全局统计","Resume global counting")
         return HStack(spacing: 12) {
-            Text(workspace.selectedTab.localizedTitle)
-                .font(.title3.bold())
-            Text(RankDay.label(activity.today))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            if workspace.privacy != nil {
+                Button {
+                    if let back = workspace.toolBack { back() } else { workspace.privacy = nil }
+                } label: {
+                    Label(language.t("返回","Back"), systemImage: "chevron.backward")
+                }.labelStyle(.iconOnly).help(language.t("返回","Back")).disabled(workspace.toolModal)
+                Text(workspace.toolTitle).font(.title3.bold())
+            } else {
+                Text(workspace.selectedTab.localizedTitle).font(.title3.bold())
+                Text(RankDay.label(activity.today)).font(.callout).foregroundStyle(.secondary)
+            }
             Spacer()
             HStack(spacing: 6) {
                 Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
@@ -870,9 +927,10 @@ struct MainWorkspaceView: View {
             .background(statusColor.opacity(0.14), in: Capsule())
 
             Button { controller.choosePause() } label: {
-                Image(systemName: activity.status == .active ? "pause.fill" : "play.fill")
+                Image(systemName: review ? "exclamationmark.shield" : activity.status == .active ? "pause.fill" : "play.fill")
             }
-            .help(activity.status == .active ? language.t("暂停统计","Pause") : language.t("恢复统计","Resume"))
+            .disabled(workspace.toolModal)
+            .help(pauseLabel).accessibilityLabel(pauseLabel)
             Button { controller.emergencyHide() } label: {
                 Label(language.t("紧急隐藏","Hide now"), systemImage: "eye.slash")
             }
@@ -881,22 +939,23 @@ struct MainWorkspaceView: View {
                     workspace.insightDays = 30; workspace.insight = destination
                 }
             }
-            if workspace.selectedTab == .journey && workspace.insight == nil {
+            if workspace.privacy == nil && workspace.selectedTab == .journey && workspace.insight == nil {
                 Button(language.t("成长名片", "Growth card")) {
                     ShareWindow.present(ShareView(activity: activity, theme: theme.current, template: "growth"))
                 }
                 .disabled(activity.storageWarning != nil || activity.archiveWarning != nil)
             }
-            if workspace.selectedTab == .companions {
+            if workspace.privacy == nil && workspace.selectedTab == .companions {
                 CompanionDisplayControl(panel: controller.floating)
             }
-            themeMenu
+            themeMenu.disabled(workspace.toolModal)
 
             Button { controller.open(.share) } label: {
                 Label(language.t("分享中心", "Share Center"), systemImage: "square.and.arrow.up")
                     .font(.callout.weight(.medium))
             }
             .buttonStyle(.borderedProminent)
+            .disabled(workspace.toolModal)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -939,7 +998,7 @@ struct MainWorkspaceView: View {
     @ViewBuilder
     private var detailContent: some View {
         if let route = workspace.privacy {
-            PrivacyPanel(activity: activity, friends: friends, controller: controller, route: route)
+            PrivacyPanel(activity: activity, friends: friends, controller: controller, theme: theme.current, route: route)
         } else if let tab = workspace.insight {
             InsightView(store: activity, theme: theme.current, tab: tab, length: workspace.insightDays,
                         back: { workspace.insight = nil })
@@ -1029,7 +1088,9 @@ private struct SidebarFocusCard: View {
 }
 
 private struct SidebarTabButton: View {
-    let tab: MainTab
+    let label: String
+    let symbol: String
+    let companion: Bool
     let selected: Bool
     let accent: Color
     let action: () -> Void
@@ -1038,15 +1099,15 @@ private struct SidebarTabButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: tab.symbol)
+                Image(systemName: symbol)
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .white : accent)
                     .frame(width: 18)
-                Text(tab.localizedTitle)
+                Text(label)
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .white : .primary)
                 Spacer(minLength: 0)
-                if tab == .companions {
+                if companion {
                     SavedCompanionIcon()
                 }
             }
@@ -1060,6 +1121,7 @@ private struct SidebarTabButton: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovered = $0 }
     }
 }
@@ -1183,6 +1245,24 @@ private struct SidebarShortcutTipCard: View {
 
 // MARK: - Wide Desktop Homepage Dashboard
 
+// Keep navigation focus local to this window. The destination is a control ID,
+// never a search string, app name or form value.
+struct ToolReturnFocus: ViewModifier {
+    let workspace: MainWorkspaceModel?
+    let id: String
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content.focused($focused).task { @MainActor in
+            guard let workspace, workspace.returnControl == id, workspace.privacy == nil else { return }
+            await Task.yield()
+            guard !Task.isCancelled, workspace.returnControl == id, workspace.privacy == nil else { return }
+            workspace.returnControl = nil
+            focused = true
+        }
+    }
+}
+
 struct TodayDashboardView: View {
     @ObservedObject var activity: ActivityStore
     @ObservedObject var theme: ThemeStore
@@ -1234,14 +1314,27 @@ struct TodayDashboardView: View {
         return nil
     }
 
+    private func distributionCard<Content: View>(_ metric: String, source: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        Button { controller.openPrivacy("reverse", metric: metric, source:source ?? metric) } label: {
+            content().contentShape(Rectangle()).overlay(alignment: .topTrailing) {
+                Image(systemName: "chart.bar.xaxis").font(.caption).foregroundStyle(.secondary)
+                    .padding(.top, 14).padding(.trailing, 36).accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.plain)
+        .modifier(ToolReturnFocus(workspace:controller.workspace,id:source ?? metric))
+        .accessibilityHint(L10n.t("按应用查看操作分布","View distribution by app"))
+        .help(L10n.t("按应用查看操作分布","View distribution by app"))
+    }
+
     var body: some View {
         GeometryReader { viewport in
             dashboard(wide: viewport.size.width >= 804)
         }
     }
 
-    private func showKey(_ key: String) {
-        controller.openPrivacy("reverse", metric: "key:" + key)
+    private func showKey(_ key: String, from source: String) {
+        controller.openPrivacy("reverse", metric: "key:" + key, source:source)
     }
 
     private func dashboard(wide: Bool) -> some View {
@@ -1259,7 +1352,7 @@ struct TodayDashboardView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !example {
-                    PrivacyPanel(activity: activity, friends: controller.friends, controller: controller,
+                    PrivacyPanel(activity: activity, friends: controller.friends, controller: controller, theme: activeTheme,
                                  route: PrivacyRoute(page: "home", focus: controller.workspace.privacyFocus))
                 }
                 if example {
@@ -1343,20 +1436,27 @@ struct TodayDashboardView: View {
 
                 // Row 1: 4 Gradient Glass KPI Cards
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                    DashboardKPICard(
-                        title: "按键次数", value: stats.presses.formatted(),
-                        subtitle: fun.fingerWeightText ?? "今日累计敲击",
+                    let keysCard = DashboardKPICard(
+                        title: L10n.t("按键次数","Key presses"), value: stats.presses.formatted(),
+                        subtitle: fun.fingerWeightText ?? L10n.t("今日累计敲击","Today’s total"),
                         symbol: "keyboard", watermark: "keyboard.fill",
                         accent: activeTheme.primary, theme: activeTheme
                     )
-                    DashboardKPICard(
+                    if !example, let key = stats.topKeys.first?.name {
+                        distributionCard("key:"+key, source:"mostUsed") { keysCard }
+                            .help(L10n.t("查看最常用键的应用分布","View the top key by app")+" · "+LocalizedKeyName.display(key))
+                    } else { keysCard }
+
+                    let distanceCard = DashboardKPICard(
                         title: L10n.t("光标移动", "Cursor Distance"), value: CursorDistance.formatted(meters: meters),
                         subtitle: fun.trackLapsText ?? L10n.t("按显示器物理尺寸换算", "Scaled by physical display size"),
                         symbol: "cursorarrow", watermark: "cursorarrow.motionlines",
                         accent: activeTheme.secondary, theme: activeTheme
                     )
-                    .onTapGesture { if !example { controller.openPrivacy("reverse", metric: "meters") } }
-                    .help(L10n.t("屏幕上的光标移动距离按显示器物理尺寸换算。", "On-screen cursor distance scaled by physical display size."))
+                    if example { distanceCard } else {
+                        distributionCard("meters") { distanceCard }
+                            .help(L10n.t("按应用查看光标移动，距离按显示器物理尺寸换算。","View pointer distance by app, scaled by display size."))
+                    }
 
                     let scrollDetail = stats.scroll?.formattedSummary()
                     let scrollCompact = stats.scroll?.formattedSummary(compact: true)
@@ -1379,16 +1479,19 @@ struct TodayDashboardView: View {
                         accent: activeTheme.tertiary, theme: activeTheme
                     )
                     if example { mouseCard } else {
-                        Button { controller.openPrivacy("reverse", metric: "clicks") } label: { mouseCard }
-                            .buttonStyle(.plain).help(scrollDetail ?? L10n.t("按应用查看鼠标操作","Mouse activity by app"))
+                        distributionCard("clicks") { mouseCard }
+                            .help(scrollDetail ?? L10n.t("按应用查看鼠标操作","Mouse activity by app"))
                     }
-                    DashboardKPICard(
+                    let risingCard = DashboardKPICard(
                         title: L10n.t("今日黑马键", "Dark Horse Key"),
                         value: fun.darkHorseKey.map { "\(LocalizedKeyName.display($0.name)) · \($0.count.formatted())" } ?? "—",
                         subtitle: fun.backspaceSummary ?? L10n.t("排除退格与空格后的高频键", "Top key excluding Space & Backspace"),
                         symbol: "sparkles", watermark: "sparkles",
                         accent: activeTheme.highlight, theme: activeTheme
                     )
+                    if !example, let key = fun.darkHorseKey?.name {
+                        distributionCard("key:"+key, source:"rising") { risingCard }
+                    } else { risingCard }
                 }
 
                 columns {
@@ -1396,7 +1499,7 @@ struct TodayDashboardView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         dashboardCard {
                             HStack {
-                                Label("今日键盘热力图", systemImage: "keyboard.badge.ellipsis").font(.headline)
+                                Label(L10n.t("今日键盘热力图","Today’s keyboard heatmap"), systemImage: "keyboard.badge.ellipsis").font(.headline)
                                 Spacer()
                                 if let burst = fun.peakBurst {
                                     Text("最忙 15 分钟 · \(burst.summary)")
@@ -1409,7 +1512,7 @@ struct TodayDashboardView: View {
                                     .font(.callout).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, minHeight: 150)
                             } else {
-                                KeyboardHeatmapView(keys: stats.keys, theme: activeTheme, onDistribution: example ? nil : showKey)
+                                KeyboardHeatmapView(keys: stats.keys, theme: activeTheme, onDistribution: example ? nil : showKey, returnWorkspace:example ? nil : controller.workspace)
                             }
                         }
 
@@ -1446,7 +1549,7 @@ struct TodayDashboardView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         dashboardCard {
                             HStack {
-                                Label("常用按键 Top 10", systemImage: "list.number").font(.headline)
+                                Label(L10n.t("常用按键 Top 10","Top 10 keys"), systemImage: "list.number").font(.headline)
                                 Spacer()
                                 if let horse = fun.darkHorseKey {
                                     Text("黑马 \(horse.name)")
@@ -1457,10 +1560,10 @@ struct TodayDashboardView: View {
                                 }
                             }
                             if stats.topKeys.isEmpty {
-                                Text("暂无按键数据").font(.callout).foregroundStyle(.secondary)
+                                Text(L10n.t("暂无按键数据","No key counts yet")).font(.callout).foregroundStyle(.secondary)
                             } else {
                                 KeyFrequencyRows(keys: stats.topKeys, totalPresses: stats.presses,
-                                                 accentColor: activeTheme.primary, onDistribution: example ? nil : showKey)
+                                                 accentColor: activeTheme.primary, onDistribution: example ? nil : showKey, returnWorkspace:example ? nil : controller.workspace)
                             }
                         }
 
@@ -1984,7 +2087,8 @@ struct KeyFrequencyRows: View {
     var totalPresses: Int? = nil
     var limit: Int? = nil
     var accentColor: Color = .rankBlue
-    var onDistribution: ((String) -> Void)?
+    var onDistribution: ((String,String) -> Void)?
+    var returnWorkspace: MainWorkspaceModel?
 
     var body: some View {
         let maximum = keys.first?.count ?? 1
@@ -1993,11 +2097,13 @@ struct KeyFrequencyRows: View {
                 let share = totalPresses.flatMap { total in
                     total > 0 ? (Double(key.count) / Double(total)).formatted(.percent.precision(.fractionLength(1))) : nil
                 }
-                let value = "\(key.count.formatted()) 次" + (share.map { " · \($0)" } ?? "")
+                let value = key.count.formatted() + L10n.t(" 次"," times") + (share.map { " · \($0)" } ?? "")
                 HStack(spacing: 8) {
                     rankBadge(index)
                     if let onDistribution {
-                        Button { onDistribution(key.name) } label: { Image(systemName:"chart.bar") }
+                        Button { onDistribution(key.name,"top:"+key.name) } label: { Image(systemName:"chart.bar") }
+                            .modifier(ToolReturnFocus(workspace:returnWorkspace,id:"top:"+key.name))
+                            .accessibilityLabel(LocalizedKeyName.display(key.name)+L10n.t("，查看按键分布",", view distribution"))
                             .buttonStyle(.plain)
                             .help(L10n.t("查看按键分布","View key distribution"))
                     }
@@ -2098,6 +2204,9 @@ struct SettingsView: View {
     @State private var startupHint = ""
     @State private var removingPeer: ExternalDeviceSnapshot?
     @State private var settingsDiagnostic: ConnectionDiagnostic?
+    @State private var endpointDraft: String?
+    @State private var endpointNote = ""
+    private var editedEndpoint: String { endpointDraft ?? friends.endpoint }
     @State private var testingConnection = false
     @State private var pendingImportData: Data?
     @State private var pendingImportPreview: LocalHistoryBackup?
@@ -2158,7 +2267,7 @@ struct SettingsView: View {
             Label("统计", systemImage: "keyboard").font(.headline)
 
             TrackingStatusBanner(status: activity.status) {
-                activity.toggleTracking()
+                controller.toggleTrackingFromMenu()
             }
 
             if let warning = activity.permissionWarning {
@@ -2178,7 +2287,12 @@ struct SettingsView: View {
             Picker("菜单栏显示", selection: $controller.menuBarDisplayMode) {
                 ForEach(MenuBarDisplayMode.allCases) { Text($0.rawValue).tag($0) }
             }
-            Button(L10n.t("管理应用权限与快捷键…","Manage app permissions and shortcuts…")) { controller.openPrivacy() }
+            HStack {
+                Button(L10n.t("管理应用权限…","App permissions…")) { controller.openPrivacy("access", source:"access") }
+                    .modifier(ToolReturnFocus(workspace:controller.workspace,id:"access"))
+                Button(L10n.t("快捷键与时长…","Shortcuts and time…")) { controller.openPrivacy(source:"center") }
+                    .modifier(ToolReturnFocus(workspace:controller.workspace,id:"center"))
+            }
             Text("已收录 \(ShortcutCatalog.count) 个组合。每天的快捷键次数仅保存在本机。")
                 .font(.caption).foregroundStyle(.secondary)
             Picker(L10n.t("标签工种主题", "Tag Role Theme"), selection: $activity.tagTheme) {
@@ -2294,7 +2408,8 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(backupNoticeIsError ? .orange : .green)
             }
-            Button("清除本机历史…", role: .destructive) { controller.openPrivacy("local") }
+            Button(L10n.t("清除本机历史…","Clear local history…"), role: .destructive) { controller.openPrivacy("local", source:"local") }
+                .modifier(ToolReturnFocus(workspace:controller.workspace,id:"local"))
             if let warning = activity.storageWarning {
                 Text(warning).font(.caption).foregroundStyle(.orange)
             }
@@ -2457,7 +2572,8 @@ struct SettingsView: View {
                         Text("昵称：\(session.membership.nickname)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Button(L10n.t("管理共享与撤回…", "Sharing and withdrawal…")) { controller.openPrivacy("sharing") }
+                        Button(L10n.t("管理共享与撤回…", "Sharing and withdrawal…")) { controller.openPrivacy("sharing", id:session.id, source:"sharing:"+session.id) }
+                            .modifier(ToolReturnFocus(workspace:controller.workspace,id:"sharing:"+session.id))
                     }
                     .padding(10)
                     .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
@@ -2472,18 +2588,36 @@ struct SettingsView: View {
             }
             if !FriendsServiceConfig.hasOfficialEndpoint || friends.serviceMode == .custom {
                 HStack(spacing: 8) {
-                    TextField("服务地址", text: $friends.endpoint)
+                    TextField(L10n.t("服务地址","Server address"), text: Binding(
+                        get:{ editedEndpoint }, set:{ endpointDraft = $0; settingsDiagnostic = nil; endpointNote = "" }
+                    ))
                         .onAppear { activity.beginSensitive() }
-                        .onDisappear { activity.endSensitive() }
+                        .onDisappear { endpointDraft = nil; endpointNote = ""; activity.endSensitive() }
+                        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in
+                            endpointDraft = nil
+                            settingsDiagnostic = nil
+                            endpointNote = ""
+                        }
                         .textFieldStyle(.roundedBorder)
                     Button(testingConnection ? "测试中…" : "测试连接") {
                         testingConnection = true
                         Task {
-                            settingsDiagnostic = await friends.testConnection()
+                            settingsDiagnostic = await friends.testConnection(to:editedEndpoint)
                             testingConnection = false
                         }
                     }
-                    .disabled(testingConnection || friends.activeEndpointText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(testingConnection || editedEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(L10n.t("保存地址","Save address")) {
+                        if friends.saveCustomEndpoint(editedEndpoint) {
+                            endpointDraft = nil
+                            endpointNote = L10n.t("地址已保存","Address saved")
+                        } else {
+                            endpointNote = L10n.t("地址无效，请检查协议及地址。","Check the address and protocol.")
+                        }
+                    }.disabled(testingConnection || endpointDraft == nil)
+                }
+                if !endpointNote.isEmpty {
+                    Text(endpointNote).font(.caption)
                 }
                 Text("加入小组前填写好友榜服务地址。远程服务要求 HTTPS，本地联调填写 http://127.0.0.1:8765。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -2522,7 +2656,7 @@ struct SettingsView: View {
             Label("隐私与数据口径", systemImage: "lock.shield.fill").font(.headline)
             Text("• 应用统计默认关闭。主动开启后，仅在本机加密保存最少的软件身份、授权配置与每日汇总。逐键、快捷键和时长须另行授权。单独设置完全排除也会保存最少匹配规则。历史保留至手动清理，应用数据不上传、不进入个人导出。禁止保存或上传原始按键序列、逐次时间和坐标轨迹。")
             Text("• 统计日期统一按北京时间零点切分，仅计入应用运行且已授予系统「输入监控」权限的时段。")
-            Text("• 关闭好友榜共享或挑战共享时，将立即撤回服务端对应个人统计记录。")
+            Text(L10n.t("• 暂停共享会保留旧成绩。撤回后本机立即停发，服务端删除以回执为准。","• Pausing keeps past scores. Withdrawal stops sending here. Server deletion requires a receipt."))
         }
         .font(.caption)
         .foregroundStyle(.secondary)

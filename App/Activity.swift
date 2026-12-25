@@ -688,6 +688,7 @@ final class ActivityStore: ObservableObject {
     @Published private(set) var presentationPaused = false
     @Published private(set) var privacyRevision = 0
     private var sensitiveDepth = 0
+    private var taskMoveReady = false
     private var ending = false
     var conceal: (() -> Void)?
     var canSendScores: Bool { !ending && !sessionHidden && !privacy.blocked && storageWarning == nil }
@@ -707,6 +708,7 @@ final class ActivityStore: ObservableObject {
     }
     func presentPrivately(_ enabled: Bool, pause: Bool = false) {
         guard !sessionHidden || enabled else { return }
+        if enabled { privacy.interruptTask() }
         presentation = enabled
         presentationPaused = enabled && pause
         privacy.discardDrafts()
@@ -742,6 +744,11 @@ final class ActivityStore: ObservableObject {
         if covered { out["apps"] = [] }
         out["folder"] = syncFolderPath != nil
         let page = request["page"] as? String
+        if page == "tasks" {
+            out["available"] = status == .active && !collectionBlocked && !covered
+            return out
+        }
+        if page == "compare" { return out }
         let groups = friends.privacySnapshot(detailed: !covered && page == "sharing")
         if !covered && page == "local" {
             out["groups"] = zip(groups, friends.groups).map { item, g in item.merging(["title":g.membership.title]) { _, new in new } }
@@ -750,10 +757,26 @@ final class ActivityStore: ObservableObject {
         else { out["groups"] = nil }
         return out
     }
-    func privacyRequest(_ request: [String: Any], friends: FriendsStore) async throws -> [String: Any] {
+    func privacyRequest(_ request: [String: Any], friends: FriendsStore, selectedApplication: URL? = nil) async throws -> [String: Any] {
         guard !sessionHidden && !presentation else { throw PrivacyFailure.denied }
         let action = request["action"] as? String
         var extra = [String: Any]()
+        if request["page"] as? String == "tasks" {
+            guard action == "read" || action == "task" else { throw PrivacyFailure.denied }
+            if action == "task" {
+                try privacy.taskCommand(request, available:status == .active && !collectionBlocked)
+                if let op = request["op"] as? String, ["start","resume"].contains(op) {
+                    // Drop pre-start movement and pending clicks. Buffered global
+                    // counts already belong to the global ledger and stay there.
+                    taskMoveReady = false
+                    listener.resetState()
+                }
+                privacyRevision = privacy.revision
+            }
+            return privacySnapshot(request, friends:friends)
+        }
+        if action == "task" { throw PrivacyFailure.denied }
+        if request["page"] as? String == "compare", action != "read" { throw PrivacyFailure.denied }
         // Include pending motion and elapsed time in the snapshot being checked.
         if action == "check" { tick() }
         if action == "restore" && privacy.state.recovery {
@@ -776,7 +799,7 @@ final class ActivityStore: ObservableObject {
                 guard storageWarning == nil && archiveWarning == nil else { throw PrivacyFailure.incomplete }
             }
         } else {
-            extra = try privacy.command(request)
+            extra = try privacy.command(request, selectedApplication:selectedApplication)
         }
         guard !sessionHidden && !presentation else { throw PrivacyFailure.denied }
         if action != "read" && action != "check" { tick() }
@@ -1826,6 +1849,21 @@ final class ActivityStore: ObservableObject {
         try await listener.syntheticMotion(rate: rate, seconds: seconds)
     }
 
+    func fixtureMouseBurst(at now: Date) {
+        guard fileURL != Self.defaultFileURL, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+              !collectionBlocked else { return }
+        let old = status
+        status = .active
+        defer { status = old; flushPendingMove() }
+        lastPoint = nil
+        record(.move(.zero),at:now)
+        record(.move(CGPoint(x:3,y:4)),at:now)
+        record(.scroll(.init(isContinuous:0,momentumPhase:0,deltaAxis1:2,deltaAxis2:0,
+                            rawDeltaAxis1:2,rawDeltaAxis2:0,pointDeltaAxis1:0,pointDeltaAxis2:0,location:.zero)),at:now)
+        record(.click(.right),at:now)
+        record(.click(.middle),at:now)
+    }
+
     // Drive the same counter and sharing paths without installing a system event tap.
     // Available only to the debug test host with a separate activity file.
     @discardableResult
@@ -1848,11 +1886,14 @@ final class ActivityStore: ObservableObject {
     private func record(_ input: InputListener.Input, at now: Date = .now) {
         guard status == .active else { return }
         let day = dayKey(for: now)
+        let taskInput = privacy.timingTask && (fileURL != Self.defaultFileURL || NSApp?.isActive != true)
+        if !taskInput { taskMoveReady = false }
         let presses: Int
         let click: MouseButton?
         switch input {
         case .key(let press):
             flushPendingMove()
+            if taskInput { privacy.countTask { $0.keys += 1 } }
             privacy.record(day) { row, detail, combos in row.count(press, detail: detail, combinations: combos) }
             data.days[day, default: DailyActivity()].record(press, countShortcuts: countsShortcuts)
             if countsShortcuts, let id = press.shortcutID, data.unlockedShortcuts?[id] == nil {
@@ -1885,6 +1926,7 @@ final class ActivityStore: ObservableObject {
             defer {
                 lastPoint = point
                 lastPointDay = day
+                taskMoveReady = taskInput
             }
             guard let previous = lastPoint, lastPointDay == day else { return }
             let segment = hypot(point.x - previous.x, point.y - previous.y)
@@ -1893,6 +1935,7 @@ final class ActivityStore: ObservableObject {
             movement.record(from: previous, to: point, length: segment, displays: displays,
                             fallbackMetersPerPoint: estimatedMetersPerPoint)
             let stamp = RhythmDay.minuteStamp(now)
+            if taskInput && taskMoveReady { privacy.countTask { $0.meters += movement.meters } }
             privacy.record(day) { row, _, _ in row.meters += movement.meters }
             if let existing = pendingMove,
                (existing.day != day || existing.minuteStamp != stamp) {
@@ -1921,6 +1964,15 @@ final class ActivityStore: ObservableObject {
             flushPendingMove()
             presses = 0
             click = button
+            if taskInput {
+                privacy.countTask { row in
+                    switch button {
+                    case .left: row.left += 1
+                    case .right: row.right += 1
+                    case .middle: row.middle += 1
+                    }
+                }
+            }
             var clicks = data.days[day]?.mouseClicks ?? MouseClicks()
             privacy.record(day) { row, _, _ in
                 switch button {
@@ -1957,6 +2009,11 @@ final class ActivityStore: ObservableObject {
                 fallbackMetersPerPoint: estimatedMetersPerPoint
             ) else { return }
             let stamp = RhythmDay.minuteStamp(now)
+            if taskInput {
+                privacy.countTask { row in
+                    row.notches += sample.notches; row.scroll += sample.continuousPoints
+                }
+            }
             privacy.record(day) { row, _, _ in
                 row.notches += sample.notches; row.scroll += sample.continuousPoints
             }
@@ -2216,7 +2273,7 @@ final class ActivityStore: ObservableObject {
         } else if requested, !collectionBlocked {
             next = listener.start() ? .active : .unavailable
         }
-        if next != .active { listener.stop() }
+        if next != .active { privacy.interruptTask(); listener.stop() }
         let statusChanged = next != status
         if statusChanged {
             privacy.markGap()

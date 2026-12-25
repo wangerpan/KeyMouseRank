@@ -72,6 +72,10 @@ impl Vault {
 const FAILED: &str = "本次已停止，隐私保护区无法核验或保存。请检查权限和可用空间后重试。";
 const STALE: &str = "范围或状态已变化，未提交。请重新核对。";
 const CONFIRM: &str = "请先核对并确认影响范围。";
+#[path = "task_clock.rs"]
+mod task_clock;
+use task_clock::TaskReceipt;
+
 type Map<T> = BTreeMap<String, T>;
 fn id() -> String {
     Uuid::new_v4().to_string()
@@ -156,6 +160,10 @@ struct Ledger {
     conflict: Option<String>,
     wiping: Option<bool>,
     wipe_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_draft: Option<TaskReceipt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    task_history: Vec<TaskReceipt>,
     apps: Map<App>,
     changes: Map<Map<u64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -254,6 +262,7 @@ impl Ledger {
         }
     }
     fn uncertain(&mut self) {
+        if let Some(item) = &mut self.task_draft { item.interrupted = true; }
         self.recovery = true;
         self.enabled = false;
         self.logging = false;
@@ -475,6 +484,10 @@ pub(crate) struct Privacy {
     checked: Option<bool>,
     updated: bool,
     gap: bool,
+    attribution_gap: bool,
+    task_anchor: Option<std::time::Instant>,
+    task_own_window: bool,
+    task_move_ready: bool,
     day: String,
     foreground: Option<Identity>,
     target: Option<Identity>,
@@ -508,6 +521,10 @@ impl Privacy {
             checked: None,
             updated: false,
             gap: true,
+            attribution_gap: false,
+            task_anchor: None,
+            task_own_window: false,
+            task_move_ready: false,
             day: today_key(),
             foreground: None,
             target: None,
@@ -599,6 +616,7 @@ impl Privacy {
         }
     }
     pub fn changed(&mut self) {
+        if self.blocked() || self.hidden { self.interrupt_task(); }
         self.data.last_row = None;
         #[cfg(windows)]
         crate::win_identity::invalidate();
@@ -616,6 +634,7 @@ impl Privacy {
         self.foreground = None;
     }
     fn failed(&mut self) {
+        self.task_anchor = None;
         self.paused_storage = true;
         self.changed();
         self.candidates.clear();
@@ -640,6 +659,7 @@ impl Privacy {
         Ok(())
     }
     pub fn schedule_flush(&mut self) -> Result<(), String> {
+        self.checkpoint_task(std::time::Instant::now());
         self.poll_write()?;
         if self.pending.is_some() || !self.dirty { return Ok(()) }
         if self.paused_storage || self.locked || self.closed { return Err(FAILED.into()); }
@@ -690,6 +710,7 @@ impl Privacy {
         self.stop_unsaved = true;
     }
     pub fn shutdown(&mut self, clean: bool) {
+        self.interrupt_task();
         let _ = self.settle();
         if !self.closed
             && clean
@@ -707,6 +728,7 @@ impl Privacy {
         if self.locked == lock {
             return;
         }
+        self.interrupt_task();
         self.changed();
         self.candidates.clear();
         self.conflict_candidate = None;
@@ -783,6 +805,8 @@ impl Privacy {
         }
         self.data.archives.clear();
         self.data.changes.clear();
+        self.data.task_draft = None;
+        self.data.task_history.clear();
         self.data.wiping = None;
         self.changed();
         self.persist(false, false)
@@ -833,6 +857,7 @@ impl Privacy {
             self.aliases.clear();
             self.cut();
             self.gap = self.blocked() || !self.app_active();
+            self.attribution_gap = false;
         }
     }
     pub fn route(
@@ -852,6 +877,22 @@ impl Privacy {
         }
         if !self.ensure_day(day) {
             return false;
+        }
+        // Unknown attribution affects coverage, not the routing decision. Do
+        // this once per day and never create history for the missing input.
+        if self.app_active() && !self.attribution_gap && (fg.is_none() || receiver.is_none()) {
+            self.attribution_gap = true;
+            self.gap = true;
+            let mut changed = false;
+            for app in self.data.apps.values_mut() {
+                if let Some(row) = app.rows.get_mut(day) {
+                    changed |= !row.partial;
+                    row.partial = true;
+                }
+            }
+            if changed {
+                self.mark_dirty();
+            }
         }
         if self.foreground != fg || self.target != receiver {
             self.cut()
@@ -1238,7 +1279,7 @@ impl Privacy {
                 self.data.reset = true;
             }
             "enable" => {
-                if self.data.recovery || self.data.conflict.is_some() {
+                if self.data.reset || self.data.recovery || self.data.conflict.is_some() {
                     return Err(STALE.into());
                 }
                 if self.data.enabled {
@@ -1286,7 +1327,7 @@ impl Privacy {
             }
             "globalShort" => {
                 let next = value()?;
-                if next && self.data.recovery {
+                if next && (self.data.reset || self.data.recovery || self.data.conflict.is_some()) {
                     return Err("请先核对并恢复，再单独同意全局快捷键。".into());
                 }
                 self.data.global_short = next;
@@ -1406,6 +1447,8 @@ impl Privacy {
             "reset" => {
                 let mut next = Ledger::initial(self.data.collect, self.data.global_short);
                 next.paused_until = self.data.paused_until;
+                next.task_draft = self.data.task_draft.take();
+                next.task_history = std::mem::take(&mut self.data.task_history);
                 next.wipe_receipt = self.data.wipe_receipt.clone();
                 next.reset = true;
                 next.recovery = self.data.recovery;
@@ -1465,6 +1508,17 @@ impl Privacy {
         if self.paused_storage || hidden {
             return out;
         }
+        let show_tasks = self.data.conflict.is_none() && !self.data.recovery && !self.data.reset
+            && self.data.wiping.is_none() && !self.closed;
+        if page == "tasks" {
+            if show_tasks { self.task_view(req, unavailable, &mut out); }
+            return out;
+        }
+        if show_tasks && matches!(page, "home" | "center" | "local") {
+            out["taskStatus"] = json!(if self.task_anchor.is_some() { "running" }
+                else if self.data.task_draft.is_some() { "held" } else { "idle" });
+            if page == "local" { out["taskCount"] = json!(self.data.task_history.len()); }
+        }
         if page == "local" {
             if let Some(checked) = self.checked {
                 out["checked"] = json!(checked);
@@ -1479,7 +1533,23 @@ impl Privacy {
             .map(str::to_owned);
         let yesterday =
             crate::time_util::beijing_day_key(beijing_now() - chrono::Duration::days(1));
-        let (start, end) = if !matches!(page, "apps" | "detail" | "reverse") {
+        let comparing = page == "compare";
+        let mut selected = Vec::new();
+        if comparing {
+            let Some(ids) = req["compareIds"].as_array() else { return out };
+            if req["action"] != "read" || req.get("currentDay").is_some() || ids.len() > 4 {
+                return out;
+            }
+            for id in ids {
+                let Some(k) = id.as_str() else { return out };
+                if k.is_empty() || k.len() > 128 || selected.contains(&k) {
+                    return out;
+                }
+                selected.push(k);
+            }
+            selected.retain(|k| self.data.apps.contains_key(*k));
+        }
+        let (start, end) = if !matches!(page, "apps" | "detail" | "reverse" | "compare") {
             ("0001-01-01", "9999-12-31")
         } else if req["currentDay"] == true {
             (
@@ -1494,23 +1564,37 @@ impl Privacy {
             if !is_valid_day_key(a) || !is_valid_day_key(b) || a > b || b > today.as_str() {
                 return out;
             }
+            if comparing {
+                use crate::time_util::parse_day_key;
+                let (Some(low), Some(high)) = (parse_day_key(a), parse_day_key(b)) else {
+                    return out;
+                };
+                if low.to_string() != a || high.to_string() != b || a.starts_with("0000") || (high - low).num_days() >= 366 {
+                    return out;
+                }
+            }
             (a, b)
-        } else if req.get("rangeStart").is_some() || req.get("rangeEnd").is_some() {
+        } else if comparing || req.get("rangeStart").is_some() || req.get("rangeEnd").is_some() {
             return out;
         } else {
             ("0001-01-01", "9999-12-31")
         };
-        let suppress_history = matches!(page, "home" | "apps" | "reverse")
+        let suppress_history = matches!(page, "home" | "apps" | "reverse" | "compare")
             && (self.data.conflict.is_some()
                 || self.data.reset
                 || self.data.recovery
                 || self.data.wiping.is_some());
         let expanded;
         let view = if !suppress_history
-            && !self.data.archives.is_empty()
-            && matches!(page, "local" | "apps" | "detail" | "reverse")
+            && matches!(page, "local" | "apps" | "detail" | "reverse" | "compare")
+            && self.data.archives.iter().any(|(month, part)| {
+                month.as_str() >= &start[..7] && month.as_str() <= &end[..7]
+                    && (!comparing || selected.iter().any(|id| part.counts.contains_key(*id)))
+            })
         {
-            let target = if page == "detail" {
+            let target = if comparing && selected.len() == 1 {
+                Some(selected[0])
+            } else if page == "detail" {
                 Some(detail.as_deref().unwrap_or(""))
             } else {
                 None
@@ -1544,6 +1628,11 @@ impl Privacy {
         out.as_object_mut()
             .unwrap()
             .append(base.as_object_mut().unwrap());
+        if (self.data.reset || self.data.recovery) && matches!(page, "access" | "center" | "local" | "sharing") {
+            let mut exclusions: Vec<_> = apps.values().filter(|a| a.mode == 0).map(|a| &a.identity.name).collect();
+            exclusions.sort();
+            out["restoreExclusions"] = json!(exclusions);
+        }
         if matches!(page, "local" | "log") {
             out["bytes"] = json!(
                 serde_json::to_vec(&self.data).map_or(0, |b| b.len() as u64)
@@ -1559,7 +1648,7 @@ impl Privacy {
         }
         if !matches!(
             page,
-            "home" | "local" | "access" | "apps" | "detail" | "reverse" | "identity"
+            "home" | "local" | "access" | "apps" | "detail" | "reverse" | "identity" | "compare"
         ) {
             return out;
         }
@@ -1570,7 +1659,8 @@ impl Privacy {
         }
         for (k, a) in apps {
             let focused = page == "detail" && detail.as_ref() == Some(k);
-            if home && !a.rows.contains_key(&today)
+            if comparing && a.rows.is_empty() && !historical.contains_key(k)
+                || home && !a.rows.contains_key(&today)
                 || page == "detail" && !focused
                 || page == "identity" && self.data.conflict.as_ref() != Some(k)
             {
@@ -1582,7 +1672,7 @@ impl Privacy {
                 k.clone()
             };
             let mut item = json!({"id":alias,"mode":a.mode,"name":if home && req["reveal"]!=true {""}else{a.identity.name.as_str()}});
-            if !home {
+            if !home && !comparing {
                 item["short"] = json!(a.short);
                 item["category"] = json!(a.category);
                 item["star"] = json!(a.star);
@@ -1591,7 +1681,7 @@ impl Privacy {
                 item["conflict"] = json!(self.data.conflict.as_ref() == Some(k));
             }
             let mut rows = Vec::new();
-            if !matches!(page, "access" | "identity") {
+            if !matches!(page, "access" | "identity") && (!comparing || selected.contains(&k.as_str())) {
                 for (date, r) in &a.rows {
                     if (home && date != &today) || date.as_str() < start || date.as_str() > end {
                         continue;
@@ -1602,6 +1692,10 @@ impl Privacy {
                         if let Some(s) = r.focus {
                             row["focus"] = json!(s);
                             row["active"] = json!(r.active.unwrap_or_default());
+                        }
+                        if comparing {
+                            rows.push(row);
+                            continue;
                         }
                         row["hasKeys"] = json!(!r.key_counts.is_empty());
                         row["hasShort"] = json!(r.covered.is_some());

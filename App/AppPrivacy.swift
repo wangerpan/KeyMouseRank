@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 import Carbon.HIToolbox
 import CryptoKit
 import Security
@@ -72,6 +71,7 @@ struct AppDay: Codable, Equatable {
                                   "notches": notches, "meters": meters, "scroll": scroll, "partial": partial]
         guard page != "home" else { return out }
         if let focus { out["focus"] = Int(focus); out["active"] = Int(active ?? 0) }
+        if page == "compare" { return out }
         out["hasKeys"] = keyCounts != nil; out["hasShort"] = covered != nil
         if let keyCounts {
             out["keyCovered"] = keyCounts.values.reduce(0, +)
@@ -103,8 +103,36 @@ struct HistoryPart: Codable, Equatable {
     var file: String { "part-" + id.uuidString + ".sealed" }
 }
 
+// Stored only inside the encrypted policy. No per-event data, application
+// identity, timestamps, free-form text, or persistable "running" permission.
+struct TaskReceipt: Codable, Equatable {
+    let id: String
+    let kind: Int
+    let number: Int
+    let day: String
+    var end: String?
+    var seconds = 0.0
+    var keys = 0, left = 0, middle = 0, right = 0, notches = 0, pauses = 0
+    var meters = 0.0, scroll = 0.0
+    var interrupted = false
+
+    func view(detail: Bool) -> [String:Any] {
+        var value: [String:Any] = ["id":id,"kind":kind,"number":number,"day":day,"seconds":seconds,
+                                   "keys":keys,"clicks":left+middle+right,"interrupted":interrupted]
+        if let end { value["end"] = end }
+        if detail {
+            value["left"] = left; value["middle"] = middle; value["right"] = right
+            value["notches"] = notches; value["meters"] = meters; value["scroll"] = scroll
+            value["pauses"] = pauses
+        }
+        return value
+    }
+}
+
 struct AppPolicy: Codable, Equatable {
     var generation = UUID()
+    var taskDraft: TaskReceipt?
+    var taskHistory: [TaskReceipt]?
     var enabled = false, appPaused = false, duration = false, globalShort = true
     var hotkey = true, compact = false, logging = false
     var reset = false, recovery = false
@@ -141,6 +169,7 @@ struct AppPolicy: Codable, Equatable {
     }
     mutating func protectAfterInterruption() {
         generation = UUID()
+        taskDraft?.interrupted = true
         recovery = true
         enabled = false
         globalShort = false
@@ -261,6 +290,9 @@ struct LiveIdentityCache {
 @MainActor
 final class AppPrivacy {
     private(set) var state = AppPolicy()
+    // A monotonic anchor exists only while this process is actively timing.
+    private var taskAnchor: TimeInterval?
+    var timingTask: Bool { taskAnchor != nil }
     private var vault: PrivacyVault?
     // Exactly one writer may own the vault. The main actor continues to count
     // in a copy-on-write ledger. No callback ever replaces that newer ledger.
@@ -286,6 +318,7 @@ final class AppPrivacy {
         if !succeeded { fail() }
     }
     func scheduleFlush() {
+        checkpointTask()
         guard dirty, !locked, !failed, pendingCommit == nil, let vault else { return }
         // Partition changes mutate both the index and ledger. Keep the rare
         // rollover on the same barrier as withdrawal, clear, lock and exit.
@@ -371,6 +404,7 @@ final class AppPrivacy {
     private var slice: (app: AppIdentity, last: Date, active: Bool, pending: Double)?
     private var boundary = RankDay.key()
     private var gap = true
+    private var attributionGap = false
     func markGap() {
         gap = true
         guard !locked && !failed else { return }
@@ -407,6 +441,17 @@ final class AppPrivacy {
         state = try testVault.begin()
         hasExclusions = state.excluded
     }
+    // The synthetic credential is intentionally bound to a single test vault.
+    func restartFixture() throws -> AppPrivacy {
+        guard !persistent, let vault, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        else { throw PrivacyFailure.denied }
+        let fresh = AppPrivacy(persistent:false)
+        fresh.vault = vault
+        fresh.state = try vault.begin()
+        fresh.hasExclusions = fresh.state.excluded
+        self.vault = nil
+        return fresh
+    }
     func stageTestIdentity(_ identity: AppIdentity, for key: String) {
         guard !persistent, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil else { return }
         candidates[key] = identity
@@ -421,6 +466,7 @@ final class AppPrivacy {
     }
     func discardDrafts() { conflictCandidate = nil; candidates.removeAll(); preview = nil; transient.removeAll() }
     func changed() {
+        if !permitted { interruptTask() }
         checked = nil
         revision += 1
         preview = nil
@@ -435,6 +481,7 @@ final class AppPrivacy {
     }
     private func fail() {
         if persistent { UserDefaults.standard.set(true, forKey: "kmr.privacy.reviewRequired") }
+        taskAnchor = nil
         failed = true
         dirty = false
         state = AppPolicy()
@@ -445,6 +492,7 @@ final class AppPrivacy {
     }
     func lock() {
         guard !locked else { return }
+        interruptTask()
         endSegment()
         frontObservation?.invalidate()
         frontObservation = nil
@@ -470,6 +518,7 @@ final class AppPrivacy {
         do { try vault?.save(&state); dirty = false } catch { fail() }
     }
     func finish() {
+        interruptTask()
         flush()
         guard !failed, state.wipePending == nil else { return }
         do {
@@ -481,6 +530,10 @@ final class AppPrivacy {
         settle()
         guard !locked, !failed || replacing else { throw PrivacyFailure.unavailable }
         var next = pending
+        if timingTask && (next.paused || next.blocked || next.taskDraft == nil) {
+            interruptTask()
+            if next.taskDraft != nil { next.taskDraft = state.taskDraft }
+        }
         next.generation = UUID()
         if state.paused != next.paused || state.running != next.running || state.duration != next.duration || state.blocked != next.blocked {
             gap = true
@@ -509,10 +562,11 @@ final class AppPrivacy {
         let day = RankDay.key(now)
         if day != boundary {
             if day < boundary { _ = ensureCurrent(day) }
-            boundary = day; gap = !permitted || !state.running; changed()
+            boundary = day; gap = !permitted || !state.running; attributionGap = false; changed()
         }
     }
     func pause(_ minutes: Int?) throws {
+        if minutes == nil && blocked { throw PrivacyFailure.denied }
         var next = state
         next.manual = minutes == 0
         switch minutes {
@@ -598,11 +652,17 @@ final class AppPrivacy {
         if foreground != front || recipient != receiver { cut() }
         if slice?.app != front { slice = nil }
         foreground = front; recipient = receiver
+        // An unknown recipient can affect any app. Flag existing records once
+        // per day without creating a row or changing the input routing decision.
+        if state.running && !attributionGap && (front == nil || receiver == nil) {
+            attributionGap = true
+            markGap()
+        }
         guard let front, check(front) else {
             recipient = nil; slice = nil
             return front == nil && !hasExclusions
         }
-        guard let receiver else { gap = true; return !hasExclusions }
+        guard let receiver else { return !hasExclusions }
         guard receiver == front || check(receiver) else { recipient = nil; return false }
         if state.running && state.duration { time(front, now) }
         return true
@@ -699,7 +759,7 @@ final class AppPrivacy {
         expire()
         guard !locked, !failed, request["revision"] as? Int == revision else { throw PrivacyFailure.outdated }
     }
-    func command(_ request: [String: Any]) throws -> [String: Any] {
+    func command(_ request: [String: Any], selectedApplication: URL? = nil) throws -> [String: Any] {
         expire()
         guard !locked, let action = request["action"] as? String else { throw PrivacyFailure.denied }
         if action == "read" { return [:] }
@@ -738,7 +798,7 @@ final class AppPrivacy {
         let flag = request["value"] as? Bool
         guard confirmed || ["appPause","compact","hotkey","pick","preview"].contains(action) ||
                 (flag == false && ["duration","logging","globalShort"].contains(action)) else { throw PrivacyFailure.denied }
-        if state.blocked && !(action == "enable" && state.reset && !state.recovery) && !["pick","exclude","resolve","restore","rule","reset","forget","preview","delete","compact","hotkey","clearLog"].contains(action) &&
+        if state.blocked && !["pick","exclude","resolve","restore","rule","reset","forget","preview","delete","compact","hotkey","clearLog"].contains(action) &&
             !(flag == false && ["globalShort","duration","logging"].contains(action)) { throw PrivacyFailure.denied }
         let requested = request["id"] as? String ?? ""
         let id = transient[requested] ?? requested
@@ -756,12 +816,8 @@ final class AppPrivacy {
         }
         switch action {
         case "pick":
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = false
-            panel.allowedContentTypes = [.applicationBundle]
-            panel.directoryURL = URL(fileURLWithPath: "/Applications")
-            guard panel.runModal() == .OK, let url = panel.url else { return [:] }
-            try validate(request)
+            // Only the host can supply a file selected in the initiating window.
+            guard let url = selectedApplication else { return [:] }
             let identity = try AppIdentity.identify(url)
             let key = state.find(identity) ?? candidates.first { $0.value.matches(identity) }?.key ?? UUID().uuidString
             candidates[key] = identity
@@ -853,6 +909,9 @@ final class AppPrivacy {
             selection.apply(&next)
         case "reset":
             next = AppPolicy(globalShort: state.globalShort, reset: true, pauseUntil: state.pauseUntil, manual: state.manual)
+            // A healthy app-permission reset keeps independent global task totals.
+            next.taskDraft = state.taskDraft
+            next.taskHistory = state.taskHistory
             discardDrafts()
         case "restore":
             guard state.conflict == nil, state.recovery || state.reset else { throw PrivacyFailure.denied }
@@ -874,6 +933,7 @@ final class AppPrivacy {
         next.restrict()
         next.changes = [:]
         next.clearRows()
+        next.taskDraft = nil; next.taskHistory = nil
         next.wipePending = nil
         try persist(next)
     }
@@ -883,6 +943,14 @@ final class AppPrivacy {
         var out: [String: Any] = ["today":today,"revision":revision,"fault":fault,"paused":state.paused,
                                   "hotkey":state.hotkey,"compact":state.compact,"apps":[]]
         guard !locked && !failed else { return out }
+        if page == "tasks" {
+            if !blocked { taskView(request, into:&out) }
+            return out
+        }
+        if !blocked && ["home","local","center"].contains(page) {
+            out["taskStatus"] = timingTask ? "running" : (state.taskDraft == nil ? "idle" : "held")
+            if page == "local" { out["taskCount"] = state.taskHistory?.count ?? 0 }
+        }
         if page == "local", let checked { out["checked"] = checked }
         if let pending = state.wipePending { out["wipePending"] = pending }
         if let until = state.pauseUntil { out["pauseUntil"] = Int(until.timeIntervalSince1970) }
@@ -892,7 +960,22 @@ final class AppPrivacy {
         let key = transient[detail] ?? detail
         var view = state
         var start = "", end = "9999-12-31"
-        if ["apps", "detail", "reverse"].contains(page) {
+        // A comparison is an explicit bounded read. Empty selection lists only
+        // identities with history, never unmatched exclusions or daily records.
+        let comparing = page == "compare"
+        var selected = Set<String>()
+        if comparing {
+            guard !blocked, request["action"] as? String == "read", request["currentDay"] == nil,
+                  let ids = request["compareIds"] as? [String], ids.count <= 4,
+                  ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }), Set(ids).count == ids.count,
+                  let low = request["rangeStart"] as? String, let high = request["rangeEnd"] as? String,
+                  low.utf8.count == 10, high.utf8.count == 10,
+                  let a = RankDay.date(low), let b = RankDay.date(high), RankDay.key(a) == low, RankDay.key(b) == high,
+                  low <= high, high <= today, (RankDay.calendar.dateComponents([.day], from: a, to: b).day ?? 366) < 366
+            else { return out }
+            start = low; end = high
+            selected = Set(ids.filter { state.apps[$0] != nil })
+        } else if ["apps", "detail", "reverse"].contains(page) {
             if request["currentDay"] as? Bool == true {
                 start = page == "apps" ? RankDay.key(Date.now.addingTimeInterval(-86400)) : today
                 end = today
@@ -903,11 +986,15 @@ final class AppPrivacy {
                 start = low; end = high
             }
         }
-        if ["apps", "detail", "reverse", "local"].contains(page) && (!blocked || ["detail","local"].contains(page)) {
-            if let parts = view.archives, parts.keys.contains(where: { $0 >= String(start.prefix(7)) && $0 <= String(end.prefix(7)) }) {
+        if (comparing || ["apps", "detail", "reverse", "local"].contains(page)) && (!blocked || ["detail","local"].contains(page)) {
+            if let parts = view.archives, parts.contains(where: { month, part in
+                month >= String(start.prefix(7)) && month <= String(end.prefix(7)) &&
+                (!comparing || selected.contains { part.counts[$0] != nil })
+            }) {
                 settle()
                 guard !failed else { return snapshot([:]) }
-                do { try vault?.expand(&view, from: start, to: end, containing: page == "detail" ? key : nil) }
+                let target = comparing && selected.count == 1 ? selected.first : (page == "detail" ? key : nil)
+                do { try vault?.expand(&view, from: start, to: end, containing: target) }
                 catch { fail(); return snapshot([:]) }
             }
         }
@@ -920,13 +1007,16 @@ final class AppPrivacy {
         }
         out["appCount"] = view.apps.filter { !$0.value.rows.isEmpty || historical[$0.key] != nil }.count
         out["rowCount"] = apps.reduce(0) { $0 + $1.rows.count } + historical.values.reduce(0, +)
+        if (state.reset || state.recovery) && ["access","center","local","sharing"].contains(page) {
+            out["restoreExclusions"] = apps.filter { $0.mode == 0 }.map { $0.identity.name }.sorted()
+        }
         if page == "log" || page == "local" {
             out["log"] = state.changes.keys.sorted(by: >).flatMap { date in
                 state.changes[date]!.map { ["date":date, "kind":$0.key, "count":$0.value] as [String: Any] }
             }
             out["bytes"] = try? JSONEncoder().encode(state).count + (state.archives?.values.reduce(0) { $0 + $1.bytes } ?? 0)
         }
-        guard ["access","home","local","apps","reverse","detail","identity"].contains(page),
+        guard ["access","home","local","apps","reverse","detail","identity","compare"].contains(page),
               !blocked || ["detail","local","identity","access"].contains(page) else { return out }
         var items = [[String: Any]]()
         for (id, app) in view.apps.sorted(by: { $0.key < $1.key }) {
@@ -942,9 +1032,14 @@ final class AppPrivacy {
                 value["rows"] = [row.snapshot(date: today, page: page)]
             } else {
                 value["id"] = id; value["name"] = app.identity.name
-                value["category"] = app.category; value["star"] = app.star; value["short"] = app.short
-                value["recordCount"] = app.rows.count + (historical[id] ?? 0); value["conflict"] = id == state.conflict
-                value["rows"] = ["access","identity"].contains(page) ? [] : app.rows.compactMap { day, row -> [String: Any]? in
+                if comparing {
+                    guard !app.rows.isEmpty || historical[id] != nil else { continue }
+                } else {
+                    value["category"] = app.category; value["star"] = app.star; value["short"] = app.short
+                    value["recordCount"] = app.rows.count + (historical[id] ?? 0); value["conflict"] = id == state.conflict
+                }
+                let omitRows = ["access","identity"].contains(page) || (comparing && !selected.contains(id))
+                value["rows"] = omitRows ? [] : app.rows.compactMap { day, row -> [String: Any]? in
                     day >= start && day <= end ? row.snapshot(date: day, page: page) : nil
                 }
             }
@@ -952,5 +1047,88 @@ final class AppPrivacy {
         }
         out["apps"] = items
         return out
+    }
+}
+
+extension AppPrivacy {
+    private func checkpointTask(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let start = taskAnchor else { return }
+        state.taskDraft?.seconds += max(0,now-start)
+        taskAnchor = now
+        dirty = true
+    }
+    func interruptTask(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard timingTask else { return }
+        checkpointTask(at:now)
+        taskAnchor = nil
+        state.taskDraft?.interrupted = true
+        state.taskDraft?.pauses += 1
+    }
+    // Only aggregate increments reach this code, after the global input gate.
+    func countTask(_ apply: (inout TaskReceipt) -> Void) {
+        guard timingTask, permitted, state.taskDraft != nil else { return }
+        apply(&state.taskDraft!)
+        dirty = true
+    }
+    func taskCommand(_ request: [String:Any], available: Bool,
+                     at now: TimeInterval = ProcessInfo.processInfo.systemUptime) throws {
+        settle()
+        try validate(request)
+        guard !blocked, request["page"] as? String == "tasks", request["action"] as? String == "task",
+              request["confirmed"] as? Bool == true, let op = request["op"] as? String else {
+            throw PrivacyFailure.denied
+        }
+        let id = request["id"] as? String
+        let current = id != nil && id == state.taskDraft?.id
+        let canStart = permitted && available && !timingTask
+        switch op {
+        case "start" where canStart && state.taskDraft == nil:
+            guard let kind = request["kind"] as? Int, (0..<8).contains(kind) else { throw PrivacyFailure.denied }
+            state.taskDraft = TaskReceipt(id:UUID().uuidString, kind:kind,
+                number:(state.taskHistory?.last?.number ?? 0)+1, day:RankDay.key())
+            taskAnchor = now
+        case "pause" where current && timingTask:
+            checkpointTask(at:now)
+            taskAnchor = nil
+            state.taskDraft?.pauses += 1
+        case "resume" where current && canStart:
+            taskAnchor = now
+        case "finish" where current:
+            checkpointTask(at:now)
+            taskAnchor = nil
+            guard var completed = state.taskDraft else { throw PrivacyFailure.outdated }
+            completed.end = RankDay.key()
+            if state.taskHistory == nil { state.taskHistory = [] }
+            state.taskHistory?.append(completed)
+            state.taskDraft = nil
+        case "discard" where current && !timingTask:
+            state.taskDraft = nil
+        case "delete":
+            guard let id, let index = state.taskHistory?.firstIndex(where: { $0.id == id }) else { throw PrivacyFailure.outdated }
+            state.taskHistory?.remove(at:index)
+        case "clear" where state.taskHistory?.isEmpty == false:
+            state.taskHistory = nil
+        default: throw PrivacyFailure.outdated
+        }
+        dirty = true
+        flush()
+        guard !failed else { throw PrivacyFailure.unavailable }
+        revision += 1
+        preview = nil
+    }
+    private func taskView(_ request: [String:Any], into out: inout [String:Any]) {
+        out["timing"] = timingTask
+        if var item = state.taskDraft {
+            if let start = taskAnchor { item.seconds += max(0,ProcessInfo.processInfo.systemUptime-start) }
+            out["draftTask"] = item.view(detail:true)
+        }
+        let history = state.taskHistory ?? []
+        let offset = max(0,min(request["offset"] as? Int ?? 0, max(0,history.count-1)/10*10))
+        out["offset"] = offset
+        out["taskCount"] = history.count
+        out["tickets"] = history.reversed().dropFirst(offset).prefix(10).map { $0.view(detail:false) }
+        if let id = request["receiptId"] as? String, let entry = history.last(where: { $0.id == id }) {
+            out["receipt"] = entry.view(detail:true)
+        }
     }
 }

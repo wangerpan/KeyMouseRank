@@ -1,5 +1,5 @@
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager,
 };
@@ -25,13 +25,6 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         None::<&str>,
     )?;
-    let toggle_item = MenuItem::with_id(
-        app,
-        "toggle",
-        if is_en { "Pause / Resume" } else { "暂停 / 恢复统计" },
-        true,
-        None::<&str>,
-    )?;
     let quit_item = MenuItem::with_id(
         app,
         "quit",
@@ -42,6 +35,18 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, zh: &str, en: &str| {
         MenuItem::with_id(app, id, if is_en { en } else { zh }, true, None::<&str>)
     };
+    let five = item("pause5", "暂停 5 分钟", "5 minutes")?;
+    let fifteen = item("pause15", "暂停 15 分钟", "15 minutes")?;
+    let hour = item("pause60", "暂停 1 小时", "1 hour")?;
+    let midnight = item("midnight", "至北京时间明天零点", "Until midnight in Beijing")?;
+    let manual = item("manual", "直到手动恢复", "Until I resume")?;
+    let pause = Submenu::with_items(
+        app,
+        if is_en { "Pause all" } else { "暂停全部" },
+        true,
+        &[&five, &fifteen, &hour, &midnight, &manual],
+    )?;
+    let resume = item("resume", "恢复全局统计", "Resume global counting")?;
     let privacy = item("privacy", "隐私中心", "Privacy center")?;
     let conceal = item("conceal", "紧急隐藏", "Hide details now")?;
     let game = crate::worry_crusher::menu(app, is_en, "tray-crusher")?;
@@ -51,7 +56,7 @@ fn build_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let reset = item("float-reset", "重置悬浮窗位置", "Reset floating position")?;
     Menu::with_items(
         app,
-        &[&show_item, &toggle_item, &privacy, &conceal, &game, &show, &hide, &pass, &reset, &quit_item],
+        &[&show_item, &pause, &resume, &privacy, &conceal, &game, &show, &hide, &pass, &reset, &quit_item],
     )
 }
 
@@ -86,14 +91,44 @@ pub fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
                     let _ = win.set_focus();
                 }
             }
-            "toggle" => {
+            action @ ("pause5" | "pause15" | "pause60" | "midnight" | "manual" | "resume") => {
+                use tauri::Emitter;
                 let state = app.state::<AppState>();
-                if let Ok(mut eng) = state.engine.lock() {
-                    let next = !eng.settings.collect_activity || eng.privacy.timed();
-                    eng.set_collect_activity(next);
-                    use tauri::Emitter;
-                    let _ = app.emit_to("main", "privacy-changed", ());
+                let Ok(mut eng) = state.engine.lock() else { return };
+                if eng.privacy.hidden { return; }
+                let result = match action {
+                    "resume" if !eng.settings.collect_activity || eng.privacy.timed() => {
+                        eng.privacy.collect(true)
+                    }
+                    "resume" => return,
+                    "manual" => {
+                        eng.set_collect_activity(false);
+                        drop(eng);
+                        let _ = app.emit_to("main", "privacy-changed", ());
+                        return;
+                    }
+                    // A timed pause must never shorten an existing manual pause.
+                    _ if eng.privacy.blocked() => return,
+                    _ => {
+                        let minutes = match action {
+                            "pause5" => 5, "pause15" => 15, "pause60" => 60, _ => -1,
+                        };
+                        eng.privacy.command(&serde_json::json!({
+                            "action":"pause", "minutes":minutes
+                        })).map(|_| ())
+                    }
                 };
+                eng.apply_privacy();
+                drop(eng);
+                let _ = app.emit_to("main", "privacy-changed", ());
+                let _ = app.emit_to("main", "activity-tick", ());
+                if result.is_err() {
+                    let _ = app.emit_to("main", "open-privacy", ());
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
             }
             id if id.starts_with("float-") => {
                 let _ = crate::floating::floating_options(app.clone(), id[6..].into(), None);

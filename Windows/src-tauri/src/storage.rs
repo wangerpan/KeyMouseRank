@@ -333,6 +333,7 @@ impl ActivityEngine {
         } else {
             TrackingStatus::Active
         };
+        if next != TrackingStatus::Active { self.privacy.interrupt_task(); }
         if next != self.status {
             self.reset_input_state();
             self.status = next;
@@ -428,6 +429,7 @@ impl ActivityEngine {
         let key_name = vk_to_key_name(vk, is_e0);
         let shortcut = match_shortcut(vk, ctrl, shift, alt, win_key).map(|s| s.id);
         let counts_shortcuts = self.settings.counts_shortcuts;
+        self.privacy.count_task(|row| row.keys += 1);
         self.privacy.key(&day, key_name, shortcut);
 
         self.data
@@ -483,6 +485,7 @@ impl ActivityEngine {
             return;
         }
         let day = beijing_day_key(now);
+        let include_motion = self.privacy.timing_task() && self.privacy.task_motion();
         let prev = self.last_point;
         let same_day = self.last_point_day.as_deref() == Some(day.as_str());
         self.last_point = Some((x, y));
@@ -508,6 +511,7 @@ impl ActivityEngine {
         let covered_ref_points = (movement.points * WINDOWS_TO_REFERENCE_POINT_SCALE).min(ref_points);
         let fallback_meters = (ref_points - covered_ref_points).max(0.0) * self.estimated_meters_per_point;
         let segment_meters = movement.meters + fallback_meters;
+        if include_motion { self.privacy.count_task(|row| row.meters += segment_meters); }
         self.privacy.movement(&day, segment_meters);
 
         let stamp = minute_stamp(now);
@@ -544,6 +548,11 @@ impl ActivityEngine {
         let day = beijing_day_key(now);
         let record = self.data.days.entry(day.clone()).or_default();
         record.mouse_clicks.get_or_insert_with(MouseClicks::default).record(button);
+        self.privacy.count_task(|row| match button {
+            MouseButton::Left => row.left += 1,
+            MouseButton::Middle => row.middle += 1,
+            MouseButton::Right => row.right += 1,
+        });
         self.privacy.click(&day, button);
 
         if button != MouseButton::Middle {
@@ -657,6 +666,11 @@ impl ActivityEngine {
         } else {
             (0, ticks * POINTS_PER_NOTCH)
         };
+        // Same discrete / precision split as the app totals. No inherited wheel fraction.
+        self.privacy.count_task(|row| {
+            row.notches += discrete_notches;
+            row.scroll += continuous_points;
+        });
         self.privacy.wheel(&day, discrete_notches, continuous_points);
 
         let stamp = minute_stamp(now);

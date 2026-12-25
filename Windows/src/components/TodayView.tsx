@@ -6,11 +6,14 @@ import { KeyboardHeatmap, type KeyboardLayoutMode } from "./KeyboardHeatmap";
 
 const DISMISSED_RECAP_KEY = "kmr_dismissed_recap_key";
 
+function DistributionIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-9m7 9V4m7 16V8" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"/></svg>;
+}
+
 export function TodayView({
   snapshot,
   catalog,
   lang = "zh",
-  onToggleTracking,
   onDismissSedentary,
   onOpenReport,
   onOpenAtlas,
@@ -19,7 +22,6 @@ export function TodayView({
   snapshot: DashboardSnapshot;
   catalog: ShortcutDef[];
   lang?: ResolvedLang;
-  onToggleTracking: () => void;
   onDismissSedentary?: () => void;
   onOpenReport?: () => void;
   onOpenAtlas?: () => void;
@@ -37,7 +39,7 @@ export function TodayView({
   const meters = cursorMeters(stats, snapshot.estimatedMetersPerPoint);
   const scrollSummary = formatScrollDetails(stats, lang);
   const fun = computeFunSummary([stats], snapshot.estimatedMetersPerPoint);
-  const rankedKeys = topKeys(stats, 6);
+  const rankedKeys = topKeys(stats, 10);
   const maxKey = rankedKeys[0]?.count ?? 1;
   const shortcutList = topShortcuts(stats.shortcuts, catalog).slice(0, 5);
   const middle = stats.mouseClicks?.middle ?? 0;
@@ -179,58 +181,45 @@ export function TodayView({
             color: "#ef4444",
           }}
         >
-          <strong>输入监听暂不可用：</strong>
-          {snapshot.inputError ?? "未能注册系统全局输入设备，请重启应用或检查是否以受限权限运行。"}
-        </div>
-      )}
-
-      {snapshot.status === "paused" && (
-        <div
-          className="card row-bar"
-          style={{
-            background: "rgba(234, 88, 12, 0.09)",
-            borderColor: "rgba(234, 88, 12, 0.28)",
-          }}
-        >
-          <span>当前未新增统计。恢复后仍按隐私中心设置执行授权与排除。</span>
-          <button className="btn btn-primary" onClick={onToggleTracking}>
-            开启统计
-          </button>
+          <strong>{t("输入监听暂不可用。","Input unavailable. ",lang)}</strong>
+          {snapshot.inputError ?? t("请重启应用或检查是否以受限权限运行。","Restart the app or check whether it runs with restricted permissions.",lang)}
         </div>
       )}
 
       <div className="grid-4">
-        <div className="kpi-card accent-primary">
-          <div className="kpi-title">{t("按键次数", "Key Presses", lang)}</div>
-          <div className="kpi-value">{stats.presses.toLocaleString()}</div>
-          <div className="kpi-sub">{fun.fingerWeightText ?? t("今日累计敲击", "Today's total", lang)}</div>
-        </div>
-        <div className="kpi-card accent-secondary">
-          <button className="kpi-title" style={{background:"none",border:0,padding:0,cursor:"pointer"}} onClick={()=>onDistribution("meters")}>{t("屏幕光标移动", "Screen Cursor Distance", lang)} ›</button>
-          <div className="kpi-value">{formatMeters(meters)}</div>
-          <div className="kpi-sub">{fun.trackLapsText ?? t("按显示器物理 DPI 换算", "Scaled by display DPI", lang)}</div>
-        </div>
-        <div className="kpi-card accent-highlight">
-          <button className="kpi-title" style={{background:"none",border:0,padding:0,cursor:"pointer"}} onClick={()=>onDistribution("clicks")}>{t("鼠标点击与滚轮", "Clicks & Scroll", lang)} ›</button>
-          <div className="kpi-value">{stats.mouseClicks ? `${totalClicks.toLocaleString()}` : "—"}</div>
-          <div className="kpi-sub">
+        <button className="kpi-card accent-primary" data-origin="mostUsed" disabled={!rankedKeys[0]}
+          title={t("最常用键的应用分布","Top key by app",lang)} onClick={()=>rankedKeys[0] && onDistribution("key:"+rankedKeys[0].name)}>
+          <span className="kpi-title">{t("按键次数", "Key Presses", lang)} {rankedKeys[0] && <DistributionIcon/>}</span>
+          <span className="kpi-value">{stats.presses.toLocaleString()}</span>
+          <span className="kpi-sub">{fun.fingerWeightText ?? t("今日累计敲击", "Today's total", lang)}</span>
+        </button>
+        <button className="kpi-card accent-secondary" data-origin="meters" onClick={()=>onDistribution("meters")}>
+          <span className="kpi-title">{t("屏幕光标移动", "Screen Cursor Distance", lang)} <DistributionIcon/></span>
+          <span className="kpi-value">{formatMeters(meters)}</span>
+          <span className="kpi-sub">{fun.trackLapsText ?? t("按显示器物理 DPI 换算", "Scaled by display DPI", lang)}</span>
+        </button>
+        <button className="kpi-card accent-highlight" data-origin="clicks" onClick={()=>onDistribution("clicks")}>
+          <span className="kpi-title">{t("鼠标点击与滚轮", "Clicks & Scroll", lang)} <DistributionIcon/></span>
+          <span className="kpi-value">{stats.mouseClicks ? `${totalClicks.toLocaleString()}` : "—"}</span>
+          <span className="kpi-sub">
             {stats.mouseClicks
               ? `${t("左", "L", lang)} ${stats.mouseClicks.left} · ${t("右", "R", lang)} ${stats.mouseClicks.right}${middle > 0 ? ` · ${t("中", "M", lang)} ${middle}` : ""}`
               : t("暂无点击记录", "No clicks yet", lang)}
-          </div>
+          </span>
           {scrollSummary && (
-            <div className="kpi-sub" style={{ marginTop: 2, lineHeight: 1.4 }}>
+            <span className="kpi-sub" style={{ marginTop: 2, lineHeight: 1.4 }}>
               {scrollSummary}
-            </div>
+            </span>
           )}
-        </div>
-        <div className="kpi-card accent-tertiary">
-          <div className="kpi-title">{t("今日黑马键", "Dark Horse Key", lang)}</div>
-          <div className="kpi-value">
+        </button>
+        <button className="kpi-card accent-tertiary" data-origin="rising" disabled={!fun.darkHorse}
+          title={t("黑马键的应用分布","Rising key by app",lang)} onClick={()=>fun.darkHorse && onDistribution("key:"+fun.darkHorse.name)}>
+          <span className="kpi-title">{t("今日黑马键", "Dark Horse Key", lang)} {fun.darkHorse && <DistributionIcon/>}</span>
+          <span className="kpi-value">
             {fun.darkHorse ? `${displayKeyName(fun.darkHorse.name, lang)} · ${fun.darkHorse.count}` : "—"}
-          </div>
-          <div className="kpi-sub">{fun.backspaceSummary ?? t("排除退格与空格后的高频键", "Top key excluding Space & Backspace", lang)}</div>
-        </div>
+          </span>
+          <span className="kpi-sub">{fun.backspaceSummary ?? t("排除退格与空格后的高频键", "Top key excluding Space & Backspace", lang)}</span>
+        </button>
       </div>
 
       {(() => {
@@ -353,15 +342,18 @@ export function TodayView({
 
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div className="card">
-            <strong style={{ fontSize: 15 }}>常用按键 Top 6</strong>
+            <strong style={{ fontSize: 15 }}>{t("常用按键 Top 10","Top 10 keys",lang)}</strong>
             <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 9 }}>
               {rankedKeys.length === 0 ? (
-                <span style={{ color: "var(--text-muted)" }}>暂无按键记录</span>
+                <span style={{ color: "var(--text-muted)" }}>{t("暂无按键记录","No key counts yet",lang)}</span>
               ) : (
                 rankedKeys.map((item) => (
                   <div key={item.name}>
                     <div className="row-bar" style={{ fontSize: 13 }}>
-                      <button className="btn" onClick={()=>onDistribution("key:"+item.name)}>{item.name} ›</button>
+                      <button className="btn" data-origin={"top:"+item.name} onClick={()=>onDistribution("key:"+item.name)}
+                        title={t("查看按键分布","View key distribution",lang)}>
+                        <DistributionIcon/>
+                        {displayKeyName(item.name,lang)}</button>
                       <span style={{ color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
                         {item.count.toLocaleString()} 次
                       </span>

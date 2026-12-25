@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { confirmAction } from "./TaskDialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { clearProgress } from "../utils/insights";
@@ -26,7 +27,9 @@ export async function acknowledgePrivacyWipe({wipeReceipt, today}: WipeSnapshot)
 }
 
 export interface PrivacyOptions {
-  page: "home" | "center" | "access" | "local" | "sharing" | "apps" | "detail" | "reverse";
+  page: "home" | "center" | "access" | "local" | "sharing" | "apps" | "detail" | "reverse" | "tasks" | "compare" | "receipt";
+  nativeBar?: boolean;
+  platform?: "win";
   en?: boolean;
   dark?: boolean;
   id?: string;
@@ -37,29 +40,35 @@ export interface PrivacyOptions {
 }
 
 export type PrivacyAction = Partial<PrivacyOptions> & {
-  action: "navigate" | "back" | "pause" | "hide" | "friends" | "settings" | "reset";
+  action: "header" | "navigate" | "back" | "pause" | "hide" | "friends" | "settings" | "reset";
 };
 
 declare function mountKMRPrivacy(
   root: HTMLElement,
   options: PrivacyOptions,
   send: (request: {action: string}) => Promise<unknown>
-): {refresh(): void; destroy(): void; conceal(): void; update(snapshot: object): void};
+): {appearance(dark:boolean):void; back():void; clearNames():void; refresh(): void; destroy(): void; conceal(): void; update(snapshot: object): void};
 
 export function Privacy({options, onAction}: {
   options: PrivacyOptions;
   onAction: (request: PrivacyAction) => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
+  const mounted = useRef<ReturnType<typeof mountKMRPrivacy> | null>(null);
   const callback = useRef(onAction);
   callback.current = onAction;
   const {page, en, dark, id, metric, from, to, focus} = options;
   useLayoutEffect(() => {
     let disposed = false;
     let pendingRefresh: number | undefined;
-    const view = mountKMRPrivacy(element.current!, {page, en, dark, id, metric, from, to, focus}, async request => {
+    const view = mountKMRPrivacy(element.current!, {platform:"win",nativeBar:true,page, en, dark, id, metric, from, to, focus}, async request => {
       if (disposed && request.action !== "cancelPick") return;
-      if (["navigate", "back", "pause", "hide", "friends", "settings", "resetDone"].includes(request.action)) {
+      if (request.action === "confirmReveal") {
+        return confirmAction(en ? "Only for this ranking. Names disappear on metric change, navigation, concealment or loss of focus." : "仅在当前排行显示。切换指标、离页、隐藏或窗口失焦时会收起名称。",
+          en ? "Show names" : "临时显示名称", en ? "Cancel" : "取消", false,
+          {label: en ? "Hide now" : "紧急隐藏", run:()=>callback.current({action:"hide"})});
+      }
+      if (["header","navigate", "back", "pause", "hide", "friends", "settings", "resetDone"].includes(request.action)) {
         callback.current(request.action === "resetDone" ? {action:"reset"} : request as PrivacyAction);
         return;
       }
@@ -67,6 +76,9 @@ export function Privacy({options, onAction}: {
       if (snapshot.wipeReceipt) await acknowledgePrivacyWipe(snapshot);
       return snapshot;
     });
+    mounted.current=view;
+    window.addEventListener("kmr-tool-back", view.back);
+    window.addEventListener("kmr-anonymize", view.clearNames);
     const subscriptions = ["privacy-changed", "friends-updated", "privacy-hidden", "activity-tick"].map(name =>
       listen(name, () => {
         if (disposed) return;
@@ -85,11 +97,15 @@ export function Privacy({options, onAction}: {
     );
     return () => {
       disposed = true;
+      mounted.current=null;
+      window.removeEventListener("kmr-tool-back",view.back);
+      window.removeEventListener("kmr-anonymize",view.clearNames);
       window.clearTimeout(pendingRefresh);
       view.destroy();
       subscriptions.forEach(subscription => void subscription.then(stop => stop?.()));
     };
-  }, [page, en, dark, id, metric, from, to, focus]);
+  }, [page, en, id, metric, from, to, focus]);
+  useLayoutEffect(()=>{mounted.current?.appearance(!!dark)},[dark]);
   return <div ref={element} style={{minWidth: 0, width: "100%"}} />;
 }
 

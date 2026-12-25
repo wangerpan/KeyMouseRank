@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.7.0-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.0)
+[![Version](https://img.shields.io/badge/Release-v1.7.1-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.1)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,9 +17,9 @@
 
 **键鼠趣味榜（KeyMouseRank）** 是一款注重隐私的桌面应用，在 **macOS 13+**（AppKit + SwiftUI + WidgetKit）与 **Windows**（Tauri + Rust + React）上以只读方式实时汇总每天的敲击次数、鼠标移动距离、点击、滚轮与常用键帽分布，并可选择与好友组队参加每日排行榜和每周趣味挑战。
 
-**[下载 v1.7.0](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.0)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank-1.7.0-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank-1.7.0-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/KeyMouseRank_1.7.0_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.0/SHA256SUMS.txt)
+**[下载 v1.7.1](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.1)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank-1.7.1-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank-1.7.1-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/KeyMouseRank_1.7.1_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.1/SHA256SUMS.txt)
 
-**v1.7.0** 从今日概览查看隐私与安全状态。在隐私中心开启应用统计，按需排除应用。 [更新日志](CHANGELOG.md#v170)
+**v1.7.1** 用键鼠秒表记录任务、查看结算单，对比最多四款应用的趋势，按小组暂停好友榜共享。 [更新日志](CHANGELOG.md#v171)
 
 应用统计默认关闭。应用标识、排除规则、授权和按日汇总仅在本机加密保存，逐键统计需逐款同意，快捷键和时长另行授权。历史保留至手动清理。
 
@@ -28,7 +28,7 @@
 ## 核心特性
 
 - **本机即算、严守隐私红线**
-  - 不保存或上传原始按键序列、逐次事件时间或光标轨迹。应用数据不上传，不进入好友榜、同步、导出或分享卡。
+  - 不保存或上传原始按键序列、逐次事件时间或光标轨迹。应用数据和任务记录不上传，不进入好友榜、同步、导出或分享卡。
   - macOS 使用 `CGEvent.tapCreate(..., options: .listenOnly)`，并在 `IsSecureEventInputEnabled()` 开启（如密码框输入）时自动静默跳过；Windows 使用 Raw Input（`RIDEV_INPUTSINK`）并配合锁屏/睡眠状态监听暂停统计。
 - **丰富的日常洞察与年度报告**
   - 今日实时面板、历史趋势与活跃热力图、物理趣味换算（操场圈数 / 按键做功）、节律 15 分钟峰值、快捷键图鉴、个人键帽馆、年度总结以及多风格分享卡片。

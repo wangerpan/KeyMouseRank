@@ -1121,8 +1121,8 @@ impl FriendsClient {
     }
 
     pub fn force_remove_local_group(&mut self, group_id: &str) {
-        if let Some(group)=self.workspace.groups.iter().find(|g|g.membership.id==group_id) {
-            if !group.privacy.identity_verified || !group.privacy.withdrawn || !group.privacy.pending.is_empty(){
+        if self.workspace.groups.iter().any(|g|g.membership.id==group_id) {
+            if !self.confirmed_withdrawal(group_id){
                 self.workspace.unconfirmed_removals=self.workspace.unconfirmed_removals.saturating_add(1);
             }
             self.reset_local_membership(group_id);
