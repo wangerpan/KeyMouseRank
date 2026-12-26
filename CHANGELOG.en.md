@@ -2,9 +2,17 @@
 
 # Changelog
 
-Current published release [v1.7.2](#v172); latest archived source [v1.7.3](#v173) (not yet tagged or packaged).
+The latest installer release is [v1.7.2](#v172). The latest source archive is [v1.7.4](#v174).
 
 ---
+
+## [v1.7.4]
+
+**2026-12-26** · macOS build 180 · Windows x64 ([source tag](https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4), no installer release)
+
+- Reorganized the sidebar and moved dashboard, privacy, app statistics, key charts, weekly reports and stopwatch controls into SwiftUI and React components.
+- Kept the privacy strip visible while scrolling. Temporary names expire on loss of focus. A changed report selection, source revision or closed preview invalidates pending output.
+- Retained the existing input and storage contracts. See [local verification](docs/v1.7.4/implementation.md#english-summary) for platform and upgrade checks still outstanding.
 
 ## [v1.7.3]
 

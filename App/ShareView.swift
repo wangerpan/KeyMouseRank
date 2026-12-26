@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
-import WebKit
 
 // Only local aggregate data crosses this boundary. The web view has no navigation or network access.
 enum SavedBuddy {
@@ -104,7 +103,11 @@ final class ShareWindow: NSWindow, NSWindowDelegate {
     window.makeKeyAndOrderFront(nil)
   }
 
-  static func closeEditor() { editor?.performClose(nil) }
+  static func closeEditor() {
+    guard let window = editor else { return }
+    if let panel = window.attachedSheet { window.endSheet(panel, returnCode: .cancel) }
+    window.performClose(nil)
+  }
   func windowWillClose(_ notification: Notification) {
     contentViewController = nil
     if Self.editor === self { Self.editor = nil }
@@ -117,18 +120,6 @@ final class ShareWindow: NSWindow, NSWindowDelegate {
       return true
     }
     return super.performKeyEquivalent(with: event)
-  }
-}
-
-@MainActor
-private final class StudioControls: ObservableObject {
-  weak var web: WKWebView?
-  @Published var page = "loading"
-  @Published var available = false
-
-  func run(_ name: String, _ value: String = "") {
-    web?.callAsyncJavaScript("window.editor.command(name, value)",
-      arguments: ["name": name, "value": value], in: nil, in: .page, completionHandler: nil)
   }
 }
 
@@ -174,11 +165,9 @@ struct ShareView: View {
   var reportRange: [String] = []
   @Environment(\.colorScheme) private var scheme
   @AppStorage("appTheme") private var appTheme = ""
-  @StateObject private var controls = StudioControls()
-  @State private var palette: AppTheme?
   @State private var generation = UUID()
   @State private var snapshot: Data?
-  @State private var revision: String?
+  @State private var revision: [String?]?
   @State private var failed = false
   @State private var saveNotice: UUID?
 
@@ -190,24 +179,21 @@ struct ShareView: View {
     friends?.objectWillChange.eraseToAnyPublisher() ?? Empty(completeImmediately: false).eraseToAnyPublisher()
   }
 
-  private var version: String {
+  private var version: [String?] {
     let member = friends?.membership
     return [
       activity.today, String(activity.historyRevision), String(describing: activity.status),
       weeklyData == nil ? nil : String(activity.privacyRevision),
       String(activity.storageWarning != nil), String(activity.archiveWarning != nil),
-      friends?.activeSession?.url.absoluteString, member?.id, member?.nickname, member?.invite, member?.title,
+      friends?.activeSession?.url.absoluteString, friends?.activeGroupID, member?.id, member?.nickname, member?.invite, member?.title,
       friends?.challenge?.weekStart, String(friends?.challenge?.participating == true),
       friends?.pending == nil ? "" : "pending",
       String(friends?.challengeSharing == true), String(friends?.sharing == true),
       String(friends?.offline == true),
-    ].compactMap { $0 }.joined(separator: "|")
+    ]
   }
 
   private func reload() {
-    controls.page = "loading"
-    controls.available = false
-    palette = nil
     revision = version
     do {
       if let weeklyData { snapshot = weeklyData } else { snapshot = try project() }
@@ -217,44 +203,9 @@ struct ShareView: View {
   }
 
   private func finish() {
+    // A recap or invitation belongs to the original service, group and member.
+    // Never reproject a previous selection against the next group.
     if template == "closet" { reload() } else { ShareWindow.closeEditor() }
-  }
-
-  private var toolbar: some View {
-    HStack {
-      if controls.page == "detail" || controls.page == "zoom" {
-        Button { controls.run("back") } label: {
-          Label(L10n.t("返回", "Back"), systemImage: "chevron.backward")
-        }.keyboardShortcut(.cancelAction)
-        Spacer()
-      } else {
-        Picker(L10n.t("配色", "Palette"), selection: Binding(
-          get: { palette ?? theme },
-          set: { palette = $0; controls.run("palette", String(describing: $0)) }
-        )) {
-          ForEach(AppTheme.allCases) { color in Text(color.displayName).tag(color) }
-        }.fixedSize()
-        Spacer()
-        Button { controls.run("browse") } label: {
-          Label(L10n.t("全部模板", "All templates"), systemImage: "square.grid.2x2")
-        }
-      }
-    }.disabled(controls.page == "loading").padding(.horizontal, 18).padding(.vertical, 10)
-  }
-
-  private var exportControls: some View {
-    HStack(spacing: 12) {
-      Label(L10n.t("只在本机生成，不会自动发送", "Local only. Nothing is sent."),
-            systemImage: "lock").font(.callout).foregroundStyle(.secondary)
-      Spacer()
-      if controls.page == "editor" {
-        Button(L10n.t("恢复默认", "Reset")) { controls.run("default") }
-      }
-      Button(L10n.t("保存 PNG…", "Save PNG…")) { controls.run("save") }
-        .keyboardShortcut("s", modifiers: .command).disabled(!controls.available)
-      Button(L10n.t("复制图片", "Copy Image")) { controls.run("copy") }
-        .buttonStyle(.borderedProminent).disabled(!controls.available)
-    }.padding(.horizontal, 18).padding(.vertical, 12)
   }
 
   var body: some View {
@@ -265,37 +216,15 @@ struct ShareView: View {
           Button(L10n.t("重试", "Retry"), action: reload)
         }.padding()
       } else if let snapshot {
-        VStack(spacing: 0) {
-          if weeklyData != nil {
-            HStack {
-              Label(L10n.t("本机周报","Local weekly report"),systemImage:"calendar")
-              Spacer()
-              Button(L10n.t("紧急隐藏","Hide now")) { (NSApp.delegate as? AppController)?.emergencyHide() }
-              Button(L10n.t("关闭","Close"),action:finish).keyboardShortcut(.cancelAction)
-            }.padding(12)
-          } else if template != "closet" || controls.page == "detail" { toolbar }
-          LocalStudio(
-            controls: controls, isCloset: template == "closet", data: snapshot, valid: { revision == version && activity.today == RankDay.key() && weeklyValid },
-            close: finish,
-            failure: { failed = true },
-            savedOutfit: {
-              saveNotice = UUID()
-              finish()
-            },
-            openCard: { ShareWindow.present(ShareView(activity: activity, theme: theme, template: "buddy")) },
-            openCloset: {
-              if let controller = NSApp.delegate as? AppController {
-                controller.openCompanions()
-              } else {
-                NotificationCenter.default.post(name: SavedBuddy.openCompanionsNotification, object: nil)
-              }
-            })
-            .id(generation)
-          if template != "closet" && controls.page != "detail" {
-            Divider()
-            exportControls
-          }
-        }
+        StudioEditor(source: snapshot, mode: template, appearance: appearance,
+          valid: {
+            revision == version && !activity.presentation && !activity.sessionHidden
+              && activity.today == RankDay.key() && weeklyValid
+          },
+          close: finish,
+          saved: { saveNotice = UUID(); reload() },
+          openCard: { ShareWindow.present(ShareView(activity: activity, theme: theme, template: "buddy")) })
+          .id(generation)
       } else {
         ProgressView()
       }
@@ -317,10 +246,6 @@ struct ShareView: View {
     .onChange(of: version) { _ in finish() }
     .onReceive(groupChanges.receive(on: RunLoop.main)) { _ in
       if let revision, revision != version { finish() }
-    }
-    .onChange(of: appearance) { controls.run("appearance", $0) }
-    .onChange(of: controls.page) { page in
-      if page != "loading" { controls.run("appearance", appearance) }
     }
   }
 
@@ -364,40 +289,53 @@ struct ShareView: View {
     local[today] = activity.localToday
     let reliable = activity.storageWarning == nil && activity.archiveWarning == nil
     let state = JourneyState.calculate(days: reliable ? local : [:], today: today, actions: reliable ? MedalActions.earned : [:])
+    var totals: [String: Int] = [:]
+    for id in state.dates {
+      for (key, count) in local[id]?.keys ?? [:] { totals[key, default: 0] += count }
+    }
+    let tracking = activity.status == .active && (activity.goals.handCarePressCap <= 0
+      || activity.localToday.presses < activity.goals.handCarePressCap)
+    let suggestions = UserDefaults.standard.object(forKey: "buddy.suggestions.v1") as? Bool ?? true
+    var src: [String: Any] = [
+      "today": today, "en": L10n.isEnglish, "dark": scheme == .dark,
+      "theme": String(describing: theme), "template": template,
+      "reliable": reliable, "earned": state.earned, "keyTotals": totals,
+      "tracking": tracking, "suggestions": suggestions,
+    ]
+    if let outfit = UserDefaults.standard.data(forKey: SavedBuddy.key) {
+      src["outfit"] = try? JSONSerialization.jsonObject(with: outfit)
+    }
+    if template == "closet" {
+      // Recommendations only need the previous seven completed local days.
+      // Do not build a report, friend context or record index for the wardrobe.
+      src["localDays"] = (1...7).compactMap { offset -> [String:Any]? in
+        let date = HistoryTimeline.shift(today, by: -offset)
+        guard reliable, tracking, suggestions, let row = local[date] else { return nil }
+        return ["day":date, "keys":row.keys]
+      }
+      return try JSONSerialization.data(withJSONObject: src)
+    }
     let days = reportDays ?? local
     var extras = highlights(activity.current)
     extras["tags"] = activity.tags(for: today).confirmed.map {
       ["label": $0.title, "reason": $0.reason]
     }
-    var totals: [String: Int] = [:]
-    for id in state.dates {
-      for (key, count) in local[id]?.keys ?? [:] { totals[key, default: 0] += count }
-    }
-    var src: [String: Any] = [
-      "today": today, "en": L10n.isEnglish, "dark": scheme == .dark,
-      "gameLink": WorryCrusher.linked, "gameInvite": UserDefaults.standard.bool(forKey: WorryCrusher.inviteKey),
-      "theme": String(describing: theme), "template": template, "platform": "mac", "nativeControls": true,
-      "current": day(today, activity.current), "days": days.filter { $0.key <= today }.map(day),
-      "reliable": reliable, "level": state.level, "dates": state.dates, "earned": state.earned,
-      "levelTitle": JourneyState.title(state.level), "pins": JourneyState.pins,
-      "unlocks": Array(activity.unlockedShortcuts.values), "selected": selected,
-      "extras": extras, "keyTotals": totals,
-      "tracking": activity.status == .active && (activity.goals.handCarePressCap <= 0
-          || activity.localToday.presses < activity.goals.handCarePressCap),
-      "suggestions": UserDefaults.standard.object(forKey: "buddy.suggestions.v1") as? Bool ?? true,
-      "localDays": local.filter { $0.key < today && $0.key >= HistoryTimeline.shift(today, by: -7) }
-        .map(day), "merged": reportDays != nil && !activity.externalDevices.isEmpty,
-      "deviceName": activity.deviceLabel,
-    ]
+    src["current"] = day(today, activity.current)
+    src["days"] = days.filter { $0.key <= today }.map(day)
+    src["level"] = state.level
+    src["dates"] = state.dates
+    src["levelTitle"] = JourneyState.title(state.level)
+    src["pins"] = JourneyState.pins
+    src["unlocks"] = Array(activity.unlockedShortcuts.values)
+    src["selected"] = selected
+    src["extras"] = extras
+    src["merged"] = reportDays != nil && !activity.externalDevices.isEmpty
+    src["deviceName"] = activity.deviceLabel
     if let first = reportRange.first, let end = reportRange.last {
       src["periodRange"] = ["template": template, "first": first, "last": min(end, today)]
     }
     if reliable {
-      src["records"] = PersonalRecord.build(InsightSource(activity).index(scope: "local")).map(
-        \.day)
-    }
-    if let outfit = UserDefaults.standard.data(forKey: SavedBuddy.key) {
-      src["outfit"] = try? JSONSerialization.jsonObject(with: outfit)
+      src["records"] = PersonalRecord.build(InsightSource(activity).index(scope: "local")).map(\.day)
     }
     if let card {
       var details: [String: Any] = [
@@ -433,7 +371,9 @@ struct ShareView: View {
         ]
         team["code"] = friends.invitation?.code
         team["match"] = group.keyMatch(on: today)?.keys.joined(separator: " · ")
-        if let week = recap ?? group.recaps?.first {
+        // Only resolve the requested week inside the current, verified group.
+        let week = recap.map { requested in group.recaps?.first { $0.id == requested.id } } ?? group.recaps?.first
+        if let week {
           team["when"] = week.weekStart + " – " + week.weekEnd
           team["amount"] = week.meters
           team["target"] = 1000
@@ -452,164 +392,6 @@ struct ShareView: View {
       }
     }
     return try JSONSerialization.data(withJSONObject: src)
-  }
-}
-
-private struct LocalStudio: NSViewRepresentable {
-  let controls: StudioControls
-  let isCloset: Bool
-  let data: Data
-  let valid: () -> Bool
-  let close: () -> Void
-  let failure: () -> Void
-  let savedOutfit: () -> Void
-  var openCard: () -> Void = {}
-  var openCloset: () -> Void = {}
-
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
-  func makeNSView(context: Context) -> WKWebView {
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
-    config.userContentController.add(context.coordinator, name: "studio")
-    let web = WKWebView(frame: .zero, configuration: config)
-    controls.web = web
-    web.navigationDelegate = context.coordinator
-    func file(_ name: String, _ type: String) -> String? {
-      guard let url = Bundle.main.url(forResource: name, withExtension: type) else { return nil }
-      return try? String(contentsOf: url, encoding: .utf8)
-    }
-    guard let css = file("studio", "css"), let art = file("art", "js"),
-      let studio = file("studio", "js")
-    else {
-      DispatchQueue.main.async { failure() }
-      return web
-    }
-    let cover = file("crusherArt", "js") ?? ""
-    let source = [art, cover, studio].joined(separator: "\n;\n")
-    config.userContentController.addUserScript(
-      WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-    web.loadHTMLString(
-      """
-      <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-      <style>\(css)</style><body><div id="studio"></div></body>
-      """, baseURL: nil)
-    return web
-  }
-  func updateNSView(_ web: WKWebView, context: Context) { context.coordinator.owner = self }
-  static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
-    web.configuration.userContentController.removeScriptMessageHandler(forName: "studio")
-    web.navigationDelegate = nil
-    web.stopLoading()
-  }
-
-  @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    var owner: LocalStudio
-    init(_ owner: LocalStudio) { self.owner = owner }
-
-    func webView(
-      _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
-    ) {
-      decisionHandler(
-        navigationAction.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-      guard let json = String(data: owner.data, encoding: .utf8) else {
-        owner.failure()
-        return
-      }
-      webView.callAsyncJavaScript(
-        """
-        const send = (action,png='',extra='') => window.webkit.messageHandlers.studio.postMessage({action,png,extra});
-        window.editor = mountKMRStudio(document.getElementById('studio'),JSON.parse(json),send);
-        """, arguments: ["json": json], in: nil, in: .page
-      ) { [weak self] result in
-        if case .failure = result { self?.owner.failure() }
-      }
-    }
-
-    func userContentController(
-      _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
-    ) {
-      guard message.frameInfo.isMainFrame, let fields = message.body as? [String: Any],
-        let action = fields["action"] as? String
-      else { return }
-      if owner.isCloset && action == "playCrusher" {
-        (NSApp.delegate as? AppController)?.openGame()
-        return
-      }
-      if owner.isCloset && ["gameLink", "gameInvite"].contains(action), let value = fields["png"] as? String,
-         ["on", "off"].contains(value) {
-        UserDefaults.standard.set(value == "on", forKey: action == "gameLink" ? WorryCrusher.linkKey : WorryCrusher.inviteKey)
-        if action == "gameLink" && value == "off" { (NSApp.delegate as? AppController)?.floating.gameCue("start") }
-        return
-      }
-      if action == "close" || !owner.valid() {
-        owner.close()
-        return
-      }
-      if action == "controls", let page = fields["extra"] as? String {
-        owner.controls.page = page
-        owner.controls.available = (fields["png"] as? String) == "ready"
-        return
-      }
-      if action == "openCard" { owner.openCard(); return }
-      if action == "openCloset" { owner.openCloset(); return }
-      if action == "viewBuddy" { MedalActions.mark(42, day: RankDay.key()); return }
-      let prefix = "data:image/png;base64,"
-      guard let raw = fields["png"] as? String, raw.hasPrefix(prefix), raw.utf8.count < 48_000_000,
-        let png = Data(base64Encoded: String(raw.dropFirst(prefix.count))),
-        png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
-      else { return }
-      let notice: String?
-      switch action {
-      case "outfit":
-        guard let text = fields["extra"] as? String, text.utf8.count < 1_000_000, png.count < 1_000_000,
-          let values = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-          let gear = values["gear"] as? [String: Any], let gearID = gear["id"] as? String, !gearID.isEmpty,
-          let encoded = try? JSONSerialization.data(withJSONObject: gear), encoded.count < 1024,
-          let hello = values["hello"] as? [String], hello.count == 2,
-          let legend = values["legend"] as? String,
-          let url = values["joy"] as? String, url.hasPrefix(prefix),
-          let joy = Data(base64Encoded: String(url.dropFirst(prefix.count))),
-          joy.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
-        else { return }
-        let keepBuddyOnly = (UserDefaults.standard.object(forKey: SavedBuddy.modeKey) as? Bool == true)
-          && (UserDefaults.standard.object(forKey: SavedBuddy.visibleKey) as? Bool != false)
-        UserDefaults.standard.set(encoded, forKey: SavedBuddy.key)
-        UserDefaults.standard.set(joy, forKey: SavedBuddy.joyKey)
-        UserDefaults.standard.set(hello, forKey: SavedBuddy.helloKey)
-        UserDefaults.standard.set(legend, forKey: SavedBuddy.legendKey)
-        UserDefaults.standard.set(png, forKey: SavedBuddy.imageKey)
-        UserDefaults.standard.set(true, forKey: SavedBuddy.visibleKey)
-        UserDefaults.standard.set(keepBuddyOnly, forKey: SavedBuddy.modeKey)
-        MedalActions.outfit(gear, day: RankDay.key())
-        NotificationCenter.default.post(name: SavedBuddy.didSaveNotification, object: nil)
-        owner.savedOutfit()
-        return
-      case "save":
-        guard let web = message.webView, let parent = web.window, parent.attachedSheet == nil else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "KeyMouseRank.png"
-        panel.beginSheetModal(for: parent) { [weak self, weak web] response in
-          guard response == .OK, let url = panel.url, self?.owner.valid() == true else { return }
-          let result = CardImage.save(png, to: url)
-          web?.callAsyncJavaScript("window.editor.feedback(text)", arguments: ["text": result],
-            in: nil, in: .page, completionHandler: nil)
-        }
-        return
-      case "copy": notice = CardImage.copy(png)
-      default: return
-      }
-      if let notice {
-        message.webView?.callAsyncJavaScript(
-          "window.editor.feedback(text)", arguments: ["text": notice],
-          in: nil, in: .page, completionHandler: nil)
-      }
-    }
   }
 }
 

@@ -27,7 +27,7 @@
 | --- | --- |
 | macOS | [事件入口](../../App/Activity.swift)、[应用规则](../../App/AppPrivacy.swift)、[保护库](../../App/PrivacyVault.swift)、[隐私界面](../../App/PrivacyView.swift)、[好友共享](../../App/Friends.swift)。SwiftUI 与非持久化 WKWebView 接入本机控制层。使用密钥串的非同步密钥、独占写入与加密文件。 |
 | Windows | [输入处理](../../Windows/src-tauri/src/win_input.rs)、[应用规则](../../Windows/src-tauri/src/privacy.rs)、[身份判断](../../Windows/src-tauri/src/win_identity.rs)、[发布者验证](../../Windows/src-tauri/src/publisher.rs)、[保护库](../../Windows/src-tauri/src/win_vault.rs)、[主窗口接口](../../Windows/src-tauri/src/privacy_api.rs)、[共享](../../Windows/src-tauri/src/friends_privacy.rs)。当前用户 DPAPI 保护随机密钥，通过凭据管理器保存。原生层处理目录权限、写入与解密。 |
-| 共同界面 | [交互](../../Windows/src/studio/privacy.js)和[样式](../../Windows/src/studio/privacy.css)由两端共用。应用主页使用会话内匿名引用。日期查询与删除确认的范围分开传递。 |
+| 共同界面 | [交互](../../Tests/fixtures/v173/privacy.js)和[样式](../../Tests/fixtures/v173/privacy.css)由两端共用。应用主页使用会话内匿名引用。日期查询与删除确认的范围分开传递。 |
 | 联调服务 | [本地服务](../../Server/server.py)与[协议测试](../../Server/test_privacy.py)。核对角色与授权版本，区分退出、转让和解散，按请求查询回执。 |
 
 两端采用 AES-GCM 加密主文件与历史分区。日常写入保留本月和跨月昨日，较早月份独立加密。启动只检查主文件、索引和分区文件的权限、长度，历史内容在读取时核实。手动核对会逐月验证。文件名不包含软件名或日期。清理成功后移除不再引用的分区。

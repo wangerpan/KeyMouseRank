@@ -1,0 +1,1860 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>键鼠趣味榜 · V1.7.4 · Windows · R2</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --brand:#2e70f0;--brand2:#1ab3a8;--brand3:#f0703d;
+  --bg:#f4f5f8;--face:#ffffff;--pane:#eceef3;--slot:#f1f2f6;
+  --ink:#1b1c22;--sub:#62646f;--muted:#8a8d98;
+  --line:rgba(24,26,38,.10);--line-strong:rgba(24,26,38,.16);
+  --hover:rgba(24,26,38,.055);--control:#e6e8ee;
+  --ok:#147a46;--ok-bg:rgba(20,122,70,.11);
+  --warn:#a15308;--warn-bg:rgba(161,83,8,.11);
+  --bad:#c12438;--bad-bg:rgba(193,36,56,.10);
+  --a:color-mix(in srgb,var(--brand) 78%,#12131c);
+  --tint:color-mix(in srgb,var(--brand) 11%,transparent);
+  --tint-strong:color-mix(in srgb,var(--brand) 18%,transparent);
+  --radius:13px;--r:8px;--r-sm:6px;
+  --shadow-sm:0 1px 2px rgba(15,18,32,.05);
+  --shadow-card:0 1px 3px rgba(15,18,32,.04),0 1px 2px rgba(15,18,32,.03);
+  --shadow-lg:0 20px 60px rgba(10,12,24,.22),0 4px 12px rgba(10,12,24,.10);
+  font:13.5px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+}
+body.win{
+  --bg:#f3f5f9;--face:#ffffff;--pane:#eaeef5;--slot:#f0f3f8;
+  --radius:8px;--r:5px;--r-sm:4px;
+  font-family:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  font-size:14px;
+}
+body.dark{
+  color-scheme:dark;
+  --bg:#18191d;--face:#222328;--pane:#1c1d22;--slot:#2a2c33;
+  --ink:#f2f3f7;--sub:#b0b3be;--muted:#7e8291;
+  --line:rgba(235,238,255,.10);--line-strong:rgba(235,238,255,.18);
+  --hover:rgba(235,238,255,.07);--control:#30323a;
+  --ok:#5fd798;--ok-bg:rgba(95,215,152,.14);
+  --warn:#ffbe64;--warn-bg:rgba(255,190,100,.14);
+  --bad:#ff7f8d;--bad-bg:rgba(255,127,141,.14);
+  --a:color-mix(in srgb,var(--brand) 62%,white);
+  --tint:color-mix(in srgb,var(--brand) 18%,transparent);
+  --tint-strong:color-mix(in srgb,var(--brand) 28%,transparent);
+  --shadow-sm:0 1px 2px rgba(0,0,0,.22);
+  --shadow-card:0 1px 3px rgba(0,0,0,.20);
+  --shadow-lg:0 24px 64px rgba(0,0,0,.55),0 4px 16px rgba(0,0,0,.35);
+}
+body.win.dark{--bg:#1e1f23;--face:#282a2f;--pane:#1a1b1f;--slot:#31333a}
+body[data-theme="ocean"]{--brand:#2e70f0;--brand2:#1ab3a8;--brand3:#f0703d}
+body[data-theme="cyber"]{--brand:#8f4df5;--brand2:#14c2e0;--brand3:#f53d9e}
+body[data-theme="matcha"]{--brand:#29a370;--brand2:#70bd57;--brand3:#db8f33}
+body[data-theme="amber"]{--brand:#e67a24;--brand2:#ebb32e;--brand3:#e0424d}
+body[data-theme="sakura"]{--brand:#e66194;--brand2:#9470eb;--brand3:#f58f5c}
+
+html,body{margin:0;height:100%;background:var(--pane);color:var(--ink);font-variant-numeric:tabular-nums;overflow:hidden}
+#root{height:100dvh;display:flex;flex-direction:column}
+svg{flex:none;display:inline-block;vertical-align:middle}
+h1,h2,h3,h4,p{margin:0}
+h1{font-size:18px;letter-spacing:-.02em;font-weight:700}
+h2{font-size:15px;letter-spacing:-.01em;font-weight:650}
+h3{font-size:13.5px;font-weight:650}
+small,.sub{font-size:12px;color:var(--sub);line-height:1.45}
+button,input,select{
+  font:inherit;color:inherit;background:var(--face);border:1px solid var(--line-strong);
+  border-radius:var(--r);padding:5px 11px;min-height:30px;max-width:100%;
+  transition:background-color .14s,border-color .14s,box-shadow .14s,filter .12s;
+}
+body.win button,body.win input,body.win select{min-height:32px}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:550;box-shadow:var(--shadow-sm)}
+button:hover:not(:disabled),select:hover{background:color-mix(in srgb,var(--ink) 5%,var(--face))}
+button:active:not(:disabled){filter:brightness(.94)}
+button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+body.win :focus-visible{outline-color:var(--ink)}
+.ghost,.link,.icon-btn{border-color:transparent;background:transparent;box-shadow:none}
+.ghost:hover:not(:disabled),.icon-btn:hover:not(:disabled){background:var(--hover)}
+.link{color:var(--a);padding:3px 6px;min-height:26px;font-weight:600}
+.link:hover:not(:disabled){background:var(--tint)}
+.icon-btn{padding:5px;min-width:30px;min-height:30px}
+.primary,.primary:hover:not(:disabled){background:var(--a);border-color:transparent;color:#fff;font-weight:600}
+.primary:hover:not(:disabled){filter:brightness(1.07)}
+.danger,.danger:hover:not(:disabled){background:var(--bad);border-color:transparent;color:#fff;font-weight:600}
+.danger-outline{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 38%,transparent);background:transparent}
+.danger-outline:hover:not(:disabled){background:var(--bad-bg)}
+
+/* Review Bar (distinct from product chrome) */
+.review-bar{
+  flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;
+  padding:7px 14px;background:color-mix(in srgb,var(--ink) 4%,var(--face));
+  border-bottom:1px solid var(--line-strong);font-size:12px;z-index:20;
+}
+.review-bar .badge{background:var(--warn-bg);color:var(--warn);padding:2px 8px;border-radius:99px;font-weight:650;font-size:11.5px;white-space:nowrap}
+.review-bar .sep{width:1px;height:16px;background:var(--line-strong)}
+.review-bar select,.review-bar button{min-height:26px;padding:2px 8px;font-size:12px}
+.theme-dots{display:inline-flex;align-items:center;gap:5px}
+.theme-dot{
+  width:18px!important;height:18px!important;min-height:18px!important;padding:0!important;
+  border-radius:50%!important;border:2px solid transparent!important;box-shadow:none!important;
+}
+.theme-dot[aria-pressed="true"]{border-color:var(--ink)!important;transform:scale(1.1)}
+.review-seg{display:inline-flex;background:var(--control);padding:2px;border-radius:6px;gap:2px}
+.review-seg button{border:0;background:transparent;box-shadow:none;padding:2px 8px;min-height:22px;color:var(--sub)}
+.review-seg button[aria-pressed="true"]{background:var(--face);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+
+/* Window Wrapper (supports wide/narrow preview) */
+.stage{flex:1;min-height:0;display:flex;justify-content:center;align-items:stretch;background:var(--pane);overflow:hidden}
+.stage.narrow{padding:14px 10px;background:repeating-linear-gradient(135deg,transparent 0 12px,var(--hover) 12px 24px),var(--pane)}
+.app-window{
+  flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;
+  background:var(--bg);position:relative;overflow:hidden;
+}
+.stage.narrow .app-window{
+  flex:0 0 min(430px,100%);border:1px solid var(--line-strong);border-radius:14px;box-shadow:var(--shadow-lg);
+}
+
+/* System Window Chrome */
+.chrome{
+  flex:none;height:36px;display:flex;align-items:center;gap:10px;padding:0 14px;
+  background:color-mix(in srgb,var(--pane) 92%,var(--brand) 3%);
+  border-bottom:1px solid var(--line);font-size:12px;color:var(--sub);user-select:none;
+}
+body.win .chrome{padding-right:0;height:38px;border-bottom:0;background:var(--pane)}
+.lights{display:inline-flex;gap:7px;margin-right:4px}
+.lights i{width:12px;height:12px;border-radius:50%;display:block;border:1px solid rgba(0,0,0,.12)}
+.win-ctl{margin-left:auto;display:inline-flex;height:100%}
+.win-ctl span{width:44px;display:grid;place-items:center;font-size:12px;color:var(--sub)}
+.win-ctl span:last-child:hover{background:#c42b1c;color:#fff}
+
+/* Main Split Layout */
+.shell{flex:1;min-height:0;display:flex;overflow:hidden}
+aside{
+  flex:0 0 218px;display:flex;flex-direction:column;min-height:0;
+  background:var(--pane);border-right:1px solid var(--line);padding:12px 10px 10px;
+}
+body.win aside{flex-basis:226px;border-right:0}
+.stage.narrow aside{
+  flex:0 0 64px;padding:10px 6px;align-items:center;
+}
+.brand-row{display:flex;align-items:center;gap:10px;padding:4px 8px 14px}
+.brand-icon{
+  width:28px;height:28px;border-radius:8px;flex:none;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(135deg,var(--brand),var(--brand2));box-shadow:0 3px 10px color-mix(in srgb,var(--brand) 32%,transparent);
+}
+.brand-meta strong{display:block;font-size:13.5px;line-height:1.2}
+.brand-meta span{font-size:11px;color:var(--sub)}
+.stage.narrow .brand-meta,.stage.narrow .nav-label,.stage.narrow .nav-group-label,.stage.narrow .footer-text,.stage.narrow .footer-note{display:none}
+.stage.narrow .brand-row{padding:4px 0 12px}
+
+.nav-scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:14px;width:100%}
+.nav-group{display:flex;flex-direction:column;gap:2px}
+.nav-group-label{font-size:11px;font-weight:650;color:var(--muted);padding:0 10px 4px;letter-spacing:.03em;text-transform:uppercase}
+.nav-item{
+  width:100%;justify-content:flex-start;border:0;background:transparent;box-shadow:none;
+  padding:7px 10px;min-height:34px;border-radius:var(--r);color:var(--ink);font-weight:500;
+  position:relative;gap:9px;
+}
+body.win .nav-item{min-height:37px}
+.nav-item svg{color:var(--sub)}
+.nav-item:hover:not(:disabled){background:var(--hover)}
+.nav-item[aria-current="page"]{background:var(--tint-strong);color:var(--a);font-weight:650}
+.nav-item[aria-current="page"] svg{color:var(--a)}
+body.win .nav-item[aria-current="page"]{background:var(--hover);color:var(--ink)}
+body.win .nav-item[aria-current="page"]::before{
+  content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:99px;background:var(--brand);
+}
+body.win .nav-item[aria-current="page"] svg{color:var(--brand)}
+.stage.narrow .nav-item{justify-content:center;padding:8px 0}
+.risk-dot{
+  margin-left:auto;width:8px;height:8px;border-radius:50%;background:var(--warn);
+  box-shadow:0 0 0 2px var(--pane);flex:none;
+}
+.stage.narrow .risk-dot{position:absolute;top:7px;right:12px;margin:0}
+
+/* Slim 1-strip live sidebar footer */
+.sidebar-footer{
+  margin-top:10px;padding-top:10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;width:100%;
+}
+.live-strip{
+  display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--r);
+  background:var(--face);border:1px solid var(--line);font-size:12px;
+}
+.stage.narrow .live-strip{justify-content:center;padding:7px}
+.status-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ok)}
+.status-dot.warn{background:var(--warn)}
+.status-dot.bad{background:var(--bad)}
+.footer-text{min-width:0;display:flex;flex-direction:column;line-height:1.28}
+.footer-text strong{font-size:12px;font-weight:650}
+.footer-text span{font-size:11px;color:var(--sub)}
+.footer-note{font-size:10.5px;color:var(--muted);text-align:center;padding:0 4px}
+
+/* Content Area + Unified Page Shell */
+.workspace{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;position:relative;
+  background:
+    radial-gradient(620px 320px at 0% 0%,color-mix(in srgb,var(--brand) 7%,transparent),transparent 70%),
+    radial-gradient(520px 300px at 100% 100%,color-mix(in srgb,var(--brand2) 6%,transparent),transparent 70%),
+    var(--bg);
+}
+.topbar{
+  flex:none;min-height:56px;display:flex;align-items:center;gap:10px;padding:10px 22px;flex-wrap:wrap;
+  background:color-mix(in srgb,var(--face) 62%,var(--bg));border-bottom:1px solid var(--line);
+}
+body.win .topbar{background:var(--bg);border-bottom-color:var(--line)}
+.stage.narrow .topbar{padding:10px 14px;gap:8px}
+.topbar-title{display:flex;align-items:baseline;gap:10px;min-width:0;flex:1}
+.topbar-title h1{font-size:17px;white-space:nowrap}
+body.win .topbar-title h1{font-size:19px}
+.topbar-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.status-pill{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;
+  font-size:12px;font-weight:600;background:var(--ok-bg);color:var(--ok);white-space:nowrap;
+}
+.status-pill.warn{background:var(--warn-bg);color:var(--warn)}
+.status-pill.bad{background:var(--bad-bg);color:var(--bad)}
+.guard-btn{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 26%,transparent);background:color-mix(in srgb,var(--bad) 5%,var(--face))}
+.guard-btn:hover:not(:disabled){background:var(--bad-bg)}
+
+/* Unified Secondary Navigation (Segmented / Pivot) */
+.subnav-bar{
+  flex:none;padding:12px 22px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+.stage.narrow .subnav-bar{padding:10px 14px 0}
+.seg{
+  display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px;padding:3px;
+  background:var(--control);border-radius:calc(var(--r) + 1px);max-width:100%;
+}
+.seg button{
+  border:0;background:transparent;box-shadow:none;padding:4px 14px;min-height:26px;
+  font-size:12.5px;color:var(--sub);border-radius:calc(var(--r) - 1px);font-weight:550;
+}
+.seg button:hover:not(:disabled){color:var(--ink);background:var(--hover)}
+.seg button[aria-pressed="true"]{background:var(--face);color:var(--ink);font-weight:650;box-shadow:0 1px 3px rgba(0,0,0,.13)}
+body.win .seg{background:transparent;padding:0;gap:4px;border-bottom:1px solid var(--line);border-radius:0;width:100%}
+body.win .seg button{border-radius:4px 4px 0 0;min-height:34px;padding:6px 13px;position:relative;color:var(--sub)}
+body.win .seg button[aria-pressed="true"]{background:transparent;box-shadow:none;color:var(--ink)}
+body.win .seg button[aria-pressed="true"]::after{
+  content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2.5px;border-radius:2px;background:var(--brand);
+}
+
+/* Scrollable Page Body */
+.view-scroll{flex:1;min-height:0;overflow:auto;padding:16px 22px 28px;container-type:inline-size}
+.stage.narrow .view-scroll{padding:12px 14px 24px}
+.view-inner{max-width:1160px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+
+/* Cards & Grids */
+.card{
+  background:var(--face);border:1px solid var(--line);border-radius:var(--radius);
+  padding:16px 18px;box-shadow:var(--shadow-card);min-width:0;
+}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.card-head h2{display:flex;align-items:center;gap:7px;font-size:14px}
+.card-head h2 svg{color:var(--a)}
+.grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.grid-main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px}
+@container (max-width:740px){
+  .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-2,.grid-3,.grid-main{grid-template-columns:1fr}
+}
+
+.kpi{
+  background:var(--face);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;
+  display:flex;flex-direction:column;gap:4px;box-shadow:var(--shadow-card);
+}
+.kpi .kpi-label{font-size:12px;color:var(--sub);display:flex;align-items:center;gap:6px}
+.kpi .kpi-val{font-size:24px;font-weight:700;letter-spacing:-.025em;line-height:1.2}
+.kpi .kpi-sub{font-size:11.5px;color:var(--muted)}
+
+/* Strip Banners */
+.strip{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:10px 14px;border-radius:var(--radius);background:var(--face);border:1px solid var(--line);font-size:12.5px;
+}
+.strip.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 28%,transparent);color:var(--ink)}
+.strip.ok{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 22%,transparent)}
+.strip .lead{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;
+  font-size:11.5px;font-weight:600;background:var(--tint);color:var(--a);white-space:nowrap;
+}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.pill.neutral{background:var(--slot);color:var(--sub)}
+
+/* List Rows */
+.list-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;
+  border-top:1px solid var(--line);width:100%;min-width:0;
+}
+.list-row:first-child{border-top:0;padding-top:2px}
+.list-row:last-child{padding-bottom:2px}
+.list-row.clickable{
+  background:transparent;border-left:0;border-right:0;border-bottom:0;box-shadow:none;
+  border-radius:var(--r-sm);padding:10px 8px;margin-inline:-8px;width:calc(100% + 16px);text-align:left;
+}
+.list-row.clickable:hover{background:var(--hover)}
+.row-left{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.row-right{display:flex;align-items:center;gap:8px;flex-shrink:0;font-weight:600}
+.meter-bar{height:6px;background:var(--slot);border-radius:99px;overflow:hidden;margin-top:5px}
+.meter-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--brand),var(--brand2))}
+
+/* Charts */
+.bar-chart{display:flex;align-items:flex-end;gap:6px;height:132px;padding-top:12px}
+.bar-col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%;background:transparent;border:0;box-shadow:none;padding:0}
+.bar-col i{display:block;width:min(36px,82%);border-radius:5px 5px 2px 2px;background:color-mix(in srgb,var(--brand) 78%,var(--face));min-height:4px;transition:background .15s}
+.bar-col:hover i,.bar-col.active i{background:var(--brand)}
+.bar-col small{font-size:10.5px;color:var(--muted)}
+.ring-wrap{display:flex;align-items:center;gap:18px;flex-wrap:wrap;justify-content:center}
+.ring{width:136px;height:136px;border-radius:50%;display:grid;place-items:center;flex:none}
+.ring b{width:70%;height:70%;border-radius:50%;background:var(--face);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:18px}
+.ring b small{font-size:11px;font-weight:500}
+.legend{flex:1;min-width:150px;display:flex;flex-direction:column;gap:6px}
+.legend-item{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.swatch{width:10px;height:10px;border-radius:3px;flex:none}
+
+/* Keycaps & Medals */
+.keycap{
+  display:inline-grid;place-items:center;min-width:34px;height:30px;padding:0 8px;
+  border:1px solid var(--line-strong);border-bottom-width:2.5px;border-radius:7px;
+  background:var(--slot);font-weight:700;font-size:12.5px;
+}
+.medal{
+  padding:12px;border-radius:var(--r);border:1px solid var(--line);background:var(--slot);
+  display:flex;flex-direction:column;gap:4px;
+}
+.medal.locked{opacity:.52}
+
+/* Companion Stage */
+.buddy-stage{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  padding:20px;border-radius:var(--radius);
+  background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--brand) 16%,transparent),transparent 70%),var(--slot);
+  border:1px solid var(--line);min-height:190px;
+}
+.buddy-avatar{
+  width:96px;height:86px;border-radius:24px;background:var(--face);
+  border:2.5px solid var(--ink);box-shadow:0 8px 0 color-mix(in srgb,var(--brand) 28%,transparent),0 14px 26px rgba(0,0,0,.14);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;position:relative;
+  transition:transform .2s;
+}
+.buddy-avatar:hover{transform:translateY(-4px) rotate(-2deg)}
+.buddy-eyes{display:flex;gap:18px}
+.buddy-eyes i{width:9px;height:11px;border-radius:99px;background:var(--ink);display:block}
+.buddy-mouth{width:18px;height:8px;border-bottom:2.5px solid var(--ink);border-radius:0 0 12px 12px}
+.buddy-cap{position:absolute;top:-12px;width:44px;height:16px;border-radius:10px 10px 4px 4px;border:2px solid var(--ink)}
+
+/* Stopwatch Dial */
+.watch-box{display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px 8px;text-align:center}
+.watch-dial{width:196px;height:196px;position:relative;display:grid;place-items:center}
+.watch-dial svg{position:absolute;inset:0;width:100%;height:100%}
+.watch-time{font-size:30px;font-weight:700;letter-spacing:-.02em}
+
+/* Switch */
+.switch{
+  width:38px;min-height:22px!important;height:22px;padding:2px;border-radius:99px;
+  border:1px solid var(--line-strong);background:var(--control);justify-content:flex-start;box-shadow:none;flex:none;
+}
+.switch::before{content:"";width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22)}
+.switch[aria-checked="true"]{background:var(--a);border-color:transparent;justify-content:flex-end}
+body.win .switch{width:42px;padding:3px}
+body.win .switch::before{width:14px;height:14px}
+
+/* Dual-line comparison badges */
+.dual-tag{font-size:11px;color:var(--sub);background:var(--slot);padding:2px 7px;border-radius:99px}
+
+/* Dialog / Sheet */
+dialog{
+  border:1px solid var(--line-strong);border-radius:var(--radius);padding:0;
+  background:var(--face);color:var(--ink);width:min(440px,92vw);box-shadow:var(--shadow-lg);
+}
+dialog::backdrop{background:rgba(10,12,24,.42);backdrop-filter:blur(3px)}
+.dlg-head{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.dlg-body{padding:16px 18px;display:flex;flex-direction:column;gap:10px;line-height:1.55}
+.dlg-foot{padding:12px 18px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:flex-end;gap:8px;background:var(--slot)}
+body.win .dlg-foot{justify-content:flex-end}
+
+/* Emergency Hide Curtain */
+.curtain{
+  position:absolute;inset:0;z-index:50;background:var(--bg);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;
+}
+.curtain h2{font-size:22px}
+.toast{
+  position:fixed;bottom:18px;right:18px;z-index:60;
+  background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:var(--r);
+  font-size:12.5px;box-shadow:var(--shadow-lg);
+}
+.hidden{display:none!important}
+.note{font-size:12px;color:var(--sub);line-height:1.55}
+.note.warn{color:var(--warn)}
+.flex-between{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.flex-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.muted-box{background:var(--slot);border:1px solid var(--line);border-radius:var(--r);padding:11px 13px}
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--sub);font-weight:600;background:var(--slot)}
+tr:last-child td{border-bottom:0}
+/* R2 · persistent privacy status and relocated sidebar controls */
+body,.kpi-val,.watch-time,table{font-variant-numeric:tabular-nums}
+button,select{max-width:100%}
+.pinned{flex:none;padding:14px 22px 0}
+.pinned .strip{max-width:1160px;margin:auto;gap:8px;padding:9px 14px}
+.pinned .sub{padding-inline-start:12px}
+.pinned .lead svg{flex:none;color:var(--ok)}
+.pinned .warn .lead svg,.pinned .warn button{color:var(--warn)}
+.strip.ok strong{color:var(--ok)}
+.pinned .link{white-space:nowrap}
+.pinned .ok .link{color:var(--ok)}
+.focus-kpi{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.focus-kpi svg{width:clamp(32px,6cqw,52px);height:auto;flex-shrink:0}
+.focus-kpi .kpi-val{white-space:nowrap}
+.metrics{margin-bottom:8px}
+.metrics .seg{width:auto}
+.metrics small{color:var(--sub)}
+.list-row{flex-wrap:wrap}
+.list-row>div>small{display:block;color:var(--sub)}
+.guidance,.group-tools:not(:empty){margin-top:12px}
+.group-tools:empty{display:none}
+.streak,.shortcut{margin:0 0 14px;width:100%;background:var(--tint);border-color:var(--tint-strong);color:var(--a)}
+.highlight{border-radius:var(--r);background:var(--tint);padding:10px}
+.curtain{overflow:auto;justify-content:safe center;gap:16px}
+.curtain p{color:var(--sub);max-width:min(450px,100%);white-space:normal}
+.curtain .shield{display:grid;place-items:center;background:var(--tint);color:var(--a);border-radius:16px;width:62px;height:62px}
+.curtain .flex-row{justify-content:center}
+.dlg-head h2{flex:1}
+.dlg-head .icon-btn[data-act=hide]{color:var(--bad)}
+.topbar-title h1{white-space:normal;overflow-wrap:anywhere;outline:0}
+.topbar-title{flex:1 1 155px;flex-wrap:wrap;gap:2px 10px}
+.topbar-actions{max-width:100%}
+.stage.narrow .pinned{padding:9px 14px 0}
+.stage.narrow .pinned .strip{padding:7px 9px;font-size:12px}
+.stage.narrow .pinned .sub,.stage.narrow .topbar-title .sub{display:none}
+.stage.narrow .topbar-actions{gap:4px;justify-content:space-between;width:100%}
+.stage.narrow .topbar-actions button,.stage.narrow .status-pill{padding:4px 6px;font-size:11.5px}
+.stage.narrow .subnav-bar .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+.stage.narrow .subnav-bar button{padding:3px 5px;font-size:12px}
+.stage.narrow .subnav-bar .seg:has(button:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+.stage.narrow .footer-text{display:flex;align-items:center}
+.stage.narrow .footer-text>strong,.stage.narrow .footer-text>span{font-size:10px;text-align:center}
+.stage.narrow .live-strip{padding:6px 2px;flex-direction:column}
+.stage.narrow .kpi{padding:10px}
+.stage.narrow .kpi-val{font-size:18px}
+.stage.narrow .kpi-sub{overflow-wrap:anywhere}
+.stage.narrow .focus-kpi svg{width:25px}
+.stage.narrow .card{padding:12px}
+@container(max-width:360px){
+ .flex-row>.muted-box{max-width:100%}
+ .card-head,.list-row,.flex-row{min-width:0;overflow-wrap:anywhere}
+ .row-left{flex-wrap:wrap}
+}
+@media(max-width:760px){
+ .review-bar{max-height:21vh;overflow:auto;gap:4px;padding:4px 8px}
+ .review-bar select{max-width:160px}
+ .stage:not(.narrow) aside{flex-basis:66px;padding:8px 6px}
+ .stage:not(.narrow) aside :is(.nav-label,.nav-group-label,.brand-meta,.footer-note,.footer-text){display:none}
+ .stage:not(.narrow) .nav-item{padding:8px;justify-content:center}
+ .pinned .sub,.topbar-title .sub{display:none}
+ .pinned,.view-scroll,.topbar,.subnav-bar{padding-inline:10px}
+}
+
+.focus-kpi{flex-direction:row}
+.focus-kpi>div{display:flex;flex-direction:column;gap:4px}
+.focus-kpi svg{width:clamp(32px,5cqw,46px)}
+.view-inner .kpi-sub{color:var(--sub)}
+.view-inner .kpi-val{font-size:clamp(18px,2.45cqw,24px)}
+.view-inner .grid-main .flex-row:has(>[data-detail^="key:"]){display:grid;grid-template-columns:1fr 1fr}
+.view-inner [data-detail^="key:"].muted-box{min-width:0!important}
+.stage.narrow .strip .dual-tag{display:none}
+.stage.narrow .strip .lead{flex-wrap:wrap}
+.stage.narrow .pinned .lead{flex-wrap:nowrap}
+.stage.narrow .status-dot{width:6px;height:6px}
+.stage.narrow .kpi.focus-kpi{position:relative}
+.stage.narrow .focus-kpi svg{position:absolute;right:6px;top:6px;width:20px}
+.stage.narrow .live-strip{padding-block:4px}
+.stage.narrow .topbar-actions .guard-btn span{font-size:11px}
+@container(max-width:320px){.kpi.focus-kpi svg{width:18px}}
+@container(min-width:741px) and (max-width:850px){.focus-kpi svg{width:32px}}
+body.dark :is(.primary,.danger){color:#11151d}
+body.dark .primary:hover:not(:disabled){color:#11151d}
+.stage.narrow .strip .lead:has(svg){flex-wrap:nowrap}
+.stage.narrow .topbar-title h1{font-size:16px}
+.stage.narrow .card-head>h2{overflow-wrap:anywhere}
+.stage.narrow .strip .lead{overflow-wrap:anywhere}
+.stage.narrow .card :is(.flex-row, .row-left){max-width:100%}
+@media(max-height:550px){.review-bar{max-height:60px;overflow:auto}.stage.narrow{padding-block:0}.chrome{display:none}.topbar{min-height:40px;padding-block:4px}}
+
+</style>
+</head>
+<body class="win" data-theme="ocean">
+<div id="root"></div>
+<dialog id="modal" aria-modal="true" aria-labelledby="dlg-title"></dialog>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<script>
+(() => {
+"use strict";
+const PLATFORM = "win";
+const THEMES = [
+  {id:"ocean",zh:"深海极客",en:"Ocean",hex:"#2e70f0"},
+  {id:"cyber",zh:"赛博霓虹",en:"Cyber",hex:"#8f4df5"},
+  {id:"matcha",zh:"森系抹茶",en:"Matcha",hex:"#29a370"},
+  {id:"amber",zh:"暖阳琥珀",en:"Amber",hex:"#e67a24"},
+  {id:"sakura",zh:"樱花物语",en:"Sakura",hex:"#e66194"}
+];
+const ICONS = {
+  brand:'<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8"/>',
+  today:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 10h18M9 10v10"/>',
+  insights:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  stopwatch:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M19 5l1.5 1.5"/>',
+  companion:'<rect x="4" y="6" width="16" height="14" rx="5"/><path d="M9 11v1.5M15 11v1.5M9.5 15.5q2.5 2 5 0M12 6V3"/>',
+  friends:'<circle cx="9" cy="8" r="3.2"/><path d="M3 19v-1.5a5 5 0 0 1 10 0V19"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 19v-1a4.2 4.2 0 0 1 5.5-3"/>',
+  privacy:'<path d="M12 2.5 4 6v6c0 5.2 3.4 8.5 8 9.8 4.6-1.3 8-4.6 8-9.8V6l-8-3.5z"/><path d="M8.5 12.2 11 14.7l4.8-5.2"/>',
+  settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/>',
+  back:'<path d="M15 5l-7 7 7 7"/>',
+  right:'<path d="M9 5l7 7-7 7"/>',
+  hide:'<path d="M3 3l18 18M9.5 5.2A9.8 9.8 0 0 1 21 12c-.7 1.4-1.7 2.8-3 3.9M6 6.8C4.4 8.1 3.3 9.9 3 12a9.8 9.8 0 0 0 14.4 5.5"/>',
+  pause:'<path d="M8 5v14M16 5v14"/>',
+  play:'<path d="M7 5l12 7-12 7z"/>',
+  share:'<path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>',
+  warn:'<path d="M12 3.5 2.8 19.5h18.4L12 3.5z"/><path d="M12 9.5v4.5M12 17h.01"/>',
+  check:'<path d="M5 12.5 9.5 17 19 7"/>',
+  spark:'<path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z"/>'
+};
+const svg = (name, size=16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const DATA = {
+  apps: [
+    {id:"app1",name:"Visual Studio Code",keys:6840,clicks:1024,meters:18.6,active:"148m",focus:"182m",delta:"+14%"},
+    {id:"app2",name:"Google Chrome",keys:3120,clicks:1480,meters:26.4,active:"92m",focus:"124m",delta:"-6%"},
+    {id:"app3",name:"Terminal",keys:2410,clicks:212,meters:4.2,active:"46m",focus:"58m",delta:"+22%"},
+    {id:"app4",name:"Obsidian",keys:1960,clicks:388,meters:7.1,active:"38m",focus:"44m",delta:"+9%"}
+  ],
+  keys: [
+    {k:"Space",c:2840,delta:"+12%",streak:14,tag:"冠军"},
+    {k:"Enter",c:1420,delta:"+8%",streak:9,tag:"连冠"},
+    {k:"Backspace",c:1185,delta:"-4%",streak:0,tag:"回落"},
+    {k:"⌘/Ctrl+S",c:412,delta:"+35%",streak:5,tag:"飙升"},
+    {k:"Tab",c:690,delta:"+18%",streak:3,tag:"新晋"}
+  ],
+  rhythm: [18,42,74,95,82,66,30,12,58,88,92,70,54,46,24],
+  weekDays: [
+    {d:"周一",dm:"Mon",keys:12400,time:162},
+    {d:"周二",dm:"Tue",keys:14100,time:187},
+    {d:"周三",dm:"Wed",keys:16800,time:222},
+    {d:"周四",dm:"Thu",keys:11900,time:129},
+    {d:"周五",dm:"Fri",keys:15260,time:194},
+    {d:"周六",dm:"Sat",keys:5400,time:64},
+    {d:"周日",dm:"Sun",keys:3200,time:38}
+  ],
+  receipts: [
+    {id:"r124",num:124,cat:1,day:"2026-12-25",end:"2026-12-25",sec:3420,keys:4120,clicks:582,meters:11.4,interrupted:false},
+    {id:"r123",num:123,cat:2,day:"2026-12-24",end:"2026-12-24",sec:2280,keys:2940,clicks:318,meters:7.2,interrupted:false},
+    {id:"r122",num:122,cat:1,day:"2026-12-23",end:"2026-12-24",sec:4560,keys:5210,clicks:740,meters:14.8,interrupted:true},
+    {id:"r121",num:121,cat:4,day:"2026-12-23",end:"2026-12-23",sec:1800,keys:1620,clicks:290,meters:5.9,interrupted:false},
+    {id:"r120",num:120,cat:3,day:"2026-12-22",end:"2026-12-22",sec:2700,keys:1890,clicks:642,meters:18.2,interrupted:false}
+  ],
+  cats: [
+    {zh:"专注",en:"Focus",c:"#16857a"},
+    {zh:"编程",en:"Coding",c:"#3577ea"},
+    {zh:"写作",en:"Writing",c:"#cc691b"},
+    {zh:"设计",en:"Design",c:"#9458cf"},
+    {zh:"学习",en:"Study",c:"#39914b"}
+  ],
+  medals: [
+    {zh:"首日破万",en:"First 10K",d:"单日按键突破 10,000 次",de:"10,000 presses in a day",ok:true},
+    {zh:"七日连击",en:"7-Day Streak",d:"连续 7 个北京工作日达标",de:"7 consecutive workdays",ok:true},
+    {zh:"光标长跑",en:"Cursor Runner",d:"累计光标里程突破 1 公里",de:"1 km total cursor travel",ok:true},
+    {zh:"快捷键达人",en:"Shortcut Pro",d:"解锁 40 个跨平台快捷键",de:"40 shortcuts unlocked",ok:true},
+    {zh:"周榜常客",en:"Weekly Regular",d:"服务端确认周参与",de:"Server-confirmed weekly join",ok:true},
+    {zh:"百日同行",en:"100 Days",d:"累计记录 100 天",de:"100 logged days",ok:false}
+  ],
+  friends: [
+    {nick:"阿杰 · Mac",keys:18420,meters:42.1,platform:"macOS",you:false},
+    {nick:"你（当前）",keys:15260,meters:38.4,platform:PLATFORM==="mac"?"macOS":"Windows",you:true},
+    {nick:"小周 · Win",keys:12980,meters:31.5,platform:"Windows",you:false},
+    {nick:"林溪 · Mac",keys:10450,meters:27.8,platform:"macOS",you:false}
+  ],
+  shortcuts: [
+    {combo:PLATFORM==="mac"?"⌘ + Shift + P":"Ctrl + Shift + P",zh:"命令面板",en:"Command Palette",ok:true},
+    {combo:PLATFORM==="mac"?"⌘ + K":"Ctrl + K",zh:"快速跳转 / 清屏",en:"Quick Jump / Clear",ok:true},
+    {combo:PLATFORM==="mac"?"⌥ + Shift + H":"Alt + Shift + H",zh:"紧急隐藏（演示保护）",en:"Emergency Hide",ok:true},
+    {combo:PLATFORM==="mac"?"⌘ + Option + I":"Ctrl + Shift + I",zh:"开发者工具",en:"DevTools",ok:false}
+  ],
+  buddyColors: ["#2e70f0","#1ab3a8","#e66194","#e67a24","#8f4df5"]
+};
+
+const initialState = () => ({
+  scenario: "normal",
+  en: false,
+  dark: false,
+  theme: "ocean",
+  narrow: false,
+  hidden: false,
+  paused: false,
+  nav: "today",
+  sub: {insights:"rhythm", stopwatch:"timer", companions:"buddy", privacy:"overview"},
+  detail: null,
+  revealNames: false,
+  insightFilter: "week",
+  reportPeriod: "week",
+  stopwatch: {status:"idle", cat:1, sec:0, keys:0, clicks:0, meters:0, favs:[1,2]},
+  selectedReceipts: [],
+  floating: true,
+  buddyColor: 0,
+  groupIdx: 0,
+  groups:["active","paused"], originGroup:null, unverified:false,
+  appsOn:true,appsPaused:false,perKey:true,shortcutsOn:true,timeOn:true,excluded:[],metric:"keys",
+  hotkey:true,locked:false,noInput:false,pauseWithHide:false,comparisonBase:null,
+  toast: ""
+});
+let st = initialState();
+let lastFocus = null;
+let watchTimer = null;
+let toastTimer = null;
+
+const t = (zh, en) => st.en ? en : zh;
+const fmtNum = n => Number(n).toLocaleString(st.en ? "en-US" : "zh-CN");
+const fmtTime = sec => {
+  const s = Math.floor(sec), h = Math.floor(s/3600), m = Math.floor((s%3600)/60), r = s%60;
+  return [h,m,r].map(x=>String(x).padStart(2,"0")).join(":");
+};
+
+function notify(msg){
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>el.classList.add("hidden"), 2400);
+}
+
+const trail = [];
+const isReadonly = () => st.paused || st.noInput || st.hidden || st.locked;
+const groupName = i => i===0 ? t("早起搬砖小队","Morning Builders") : t("周末设计小组","Weekend Designers");
+function attention(){
+  const risks=[];
+  if(st.noInput) risks.push([t("监听不可用","Input unavailable"),"overview"]);
+  if(st.unverified) risks.push([t("共享状态待核对","Sharing needs review"),"sharing"]);
+  if(st.groups.includes("unsaved")) risks.push([t("已停发，暂停设置未保存","Sharing stopped · pause not saved"),"sharing"]);
+  const waiting=st.groups.filter(g=>g==="pending").length;
+  if(waiting) risks.push([t(`有 ${waiting} 项共享撤回待确认`,`${waiting} pending withdrawal${waiting===1?"":"s"}`),"sharing"]);
+  return risks;
+}
+function hasRisk(){return attention().length>0}
+function riskText(){return attention().map(r=>r[0]).join(" · ")}
+function interrupt(){
+  clearInterval(watchTimer); watchTimer=null;
+  if(st.stopwatch.status==="running") st.stopwatch.status="paused";
+}
+function applyScenario(name){
+  if(st.hidden || st.locked)return;
+  closeModal(false);
+  // Scenarios are independent synthetic fixtures. Switching back from an input outage preserves restrictions.
+  if(name==="normal" && st.noInput){
+    st.noInput=false;st.scenario="normal";render();return;
+  }
+  clearNavigation(); st.revealNames=false;
+  st.selectedReceipts=[]; st.comparisonBase=null;
+  st.scenario=name;
+  if(name==="readonly"){ interrupt(); st.noInput=true; render();return; }
+  const {nav,sub,en,dark,narrow,theme,hotkey}=st;
+  interrupt();
+  st={...initialState(),nav,sub,en,dark,narrow,theme,hotkey,scenario:name};
+  if(name==="risk" || name==="mixed") st.groups[0]="pending";
+  if(name==="unsaved" || name==="mixed") st.groups[name==="mixed"?1:0]="unsaved";
+  if(name==="unchecked") st.unverified=true;
+  if(name==="running"){
+    st.stopwatch={status:"running",cat:1,sec:1842,keys:1920,clicks:248,meters:6.4,favs:[1,2]};
+    startTick();
+  }
+  render();
+}
+function startTick(){
+  clearInterval(watchTimer);
+  if(isReadonly())return;
+  watchTimer=setInterval(()=>{
+    if(isReadonly() || st.stopwatch.status!=="running")return;
+    st.stopwatch.sec++;
+    const clock=document.querySelector(".watch-time, [data-live-time]");
+    if(clock)clock.textContent=fmtTime(st.stopwatch.sec);
+  },1000);
+}
+function clearNavigation(){trail.length=0;st.detail=null;st.originGroup=null}
+function controlId(el){
+  if(!el)return null;
+  const a=[...el.attributes].find(attr=>attr.name.startsWith("data-"));
+  return a ? [a.name,a.value] : null;
+}
+function focusControl(id){
+  const btn=id && [...document.querySelectorAll("["+id[0]+"]")].find(b=>b.getAttribute(id[0])===id[1]&&!b.disabled);
+  (btn || document.querySelector(".topbar-title h1"))?.focus({preventScroll:true});
+}
+function remember(el){
+  const {nav,detail,sub,groupIdx,originGroup,reportPeriod,insightFilter}=st;
+  const sc=document.querySelector(".view-scroll");
+  trail.push({nav,detail,sub:{...sub},groupIdx,originGroup,reportPeriod,insightFilter,
+    pos:sc.scrollTop,focus:controlId(el),tables:[...sc.querySelectorAll("*")].filter(x=>x.scrollWidth>x.clientWidth&&x.clientWidth>0).map(x=>x.scrollLeft)});
+}
+function goBack(){
+  if(!trail.length || st.hidden || st.locked || modal.open)return;
+  const {pos,focus,tables,...route}=trail.pop();
+  Object.assign(st,route,{revealNames:false});
+  render(pos);
+  [...document.querySelectorAll(".view-scroll *")].filter(x=>x.scrollWidth>x.clientWidth&&x.clientWidth>0).forEach((x,i)=>x.scrollLeft=tables[i]||0);
+  focusControl(focus);
+}
+function navigate(nav,sub,origin){
+  if(origin && nav!==st.nav) remember(origin);
+  else if(!origin) clearNavigation();
+  st.detail=null;st.revealNames=false;
+  st.originGroup=origin && st.nav==="friends" && nav==="privacy" && sub==="sharing"?st.groupIdx:null;
+  if(nav!==st.nav && !sub && SUB_TABS[nav])sub=SUB_TABS[nav][0].id;
+  if(sub)st.sub[nav]=sub;
+  st.nav=nav;render(0);focusControl(null);
+}
+function openDetail(type,id,el){
+  remember(el); st.revealNames=false;
+  st.detail={type,id};render(0);focusControl(null);
+}
+function clearPrivateUI(){
+  clearTimeout(toastTimer);
+  const toast=document.getElementById("toast");toast.classList.add("hidden");toast.textContent="";
+  closeModal(false);clearNavigation();interrupt();
+  const clean=initialState();
+  Object.assign(st,{revealNames:false,selectedReceipts:[],comparisonBase:null,groupIdx:0,
+    nav:"today",sub:clean.sub,reportPeriod:"week",insightFilter:"week",metric:"keys"});
+}
+function enterHide(){
+  if(st.hidden || st.locked)return;
+  st.hidden=true;clearPrivateUI();render();
+}
+function exitHide(){
+  if(st.locked || !st.hidden)return;
+  st.hidden=false;st.pauseWithHide=false;
+  render(0);focusControl(null);
+}
+function clearNames(){
+  if(st.revealNames){
+    st.revealNames=false;
+    document.querySelectorAll("[data-anon]").forEach(x=>x.textContent=x.dataset.anon);
+    const button=document.querySelector('[data-act="reveal-names"]');
+    if(button)button.textContent=t("临时显示名称","Show names");
+  }
+  if(modal.open && lastFocus?.dataset.act==="reveal-names")closeModal(false);
+}
+window.addEventListener("blur",clearNames);
+document.addEventListener("visibilitychange",()=>{ if(document.hidden)clearNames() });
+
+
+const modal = document.getElementById("modal");
+let modalConfirmCb = null, modalOrigin=null;
+function openModal({title, body, primaryText, danger=false, cancelOnly=false, onConfirm}){
+  lastFocus = modalOrigin?.isConnected ? modalOrigin : document.activeElement;
+  modalOrigin=null;
+  modalConfirmCb = onConfirm || null;
+  const cancelBtn = `<button type="button" data-dlg="cancel">${t("取消","Cancel")}</button>`;
+  const closeBtn = `<button type="button" class="primary" data-dlg="cancel">${t("关闭","Close")}</button>`;
+  const okBtn = `<button type="button" class="${danger?"danger":"primary"}" data-dlg="ok">${esc(primaryText || t("确认","Confirm"))}</button>`;
+  const footer = cancelOnly ? closeBtn : (PLATFORM === "mac" ? `${cancelBtn}${okBtn}` : `${okBtn}${cancelBtn}`);
+  modal.innerHTML = `
+    <div class="dlg-head">${st.hidden?"":`<button type="button" class="icon-btn" data-act="hide" aria-label="${t("紧急隐藏","Hide now")}" title="${t("紧急隐藏","Hide now")}">${svg("hide",16)}</button>`}<h2 id="dlg-title">${esc(title)}</h2><button type="button" class="icon-btn" data-dlg="cancel" aria-label="${t("关闭","Close")}">✕</button></div>
+    <div class="dlg-body">${body}</div>
+    <div class="dlg-foot">${footer}</div>`;
+  modal.showModal();
+  const focusEl = modal.querySelector('.dlg-foot [data-dlg="cancel"]');
+  focusEl?.focus();
+}
+function closeModal(restore=true){
+  if(modal.open) modal.close();
+  modalConfirmCb = null;
+  if(restore && lastFocus && document.body.contains(lastFocus)) lastFocus.focus();
+  lastFocus = modalOrigin = null;
+  modal.replaceChildren();
+}
+modal.addEventListener("click", e=>{
+  const b = e.target.closest("[data-dlg]");
+  if(!b) return;
+  if(b.dataset.dlg === "ok"){
+    const cb = modalConfirmCb;
+    closeModal(true);
+    cb?.();
+  } else {
+    closeModal(true);
+  }
+});
+modal.addEventListener("cancel", e=>{ e.preventDefault(); closeModal(true); });
+modal.addEventListener("keydown", e=>{
+  if(e.key === "Enter" && e.target.classList?.contains("danger")){ e.preventDefault(); }
+  if(e.key === "Tab"){
+    const list = [...modal.querySelectorAll("button:not(:disabled),input:not(:disabled),select:not(:disabled)")];
+    if(!list.length) return;
+    const first = list[0], last = list[list.length-1];
+    if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+    else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+  }
+});
+
+// Page metadata for 3 Groups / 7 Primary Items
+const NAV_GROUPS = [
+  {zh:"工作与数据",en:"Work & Data",items:[
+    {id:"today",zh:"今日概览",en:"Today",icon:"today"},
+    {id:"insights",zh:"统计洞察",en:"Insights",icon:"insights"},
+    {id:"stopwatch",zh:"键鼠秒表",en:"Stopwatch",icon:"stopwatch"}
+  ]},
+  {zh:"趣味与社交",en:"Fun & Social",items:[
+    {id:"companions",zh:"伙伴与收藏",en:"Companions",icon:"companion"},
+    {id:"friends",zh:"好友榜",en:"Friends",icon:"friends"}
+  ]},
+  {zh:"隐私与系统",en:"Privacy & System",items:[
+    {id:"privacy",zh:"隐私中心",en:"Privacy Center",icon:"privacy"},
+    {id:"settings",zh:"设置",en:"Settings",icon:"settings"}
+  ]}
+];
+const SUB_TABS = {
+  insights:[
+    {id:"rhythm",zh:"节奏与趋势",en:"Rhythm & Trends"},
+    {id:"keys",zh:"键帽风云榜",en:"Key Charts"},
+    {id:"apps",zh:"应用统计",en:"App Stats"},
+    {id:"reports",zh:"周期报告",en:"Reports"}
+  ],
+  stopwatch:[
+    {id:"timer",zh:"计时",en:"Timer"},
+    {id:"history",zh:"任务记录",en:"History"},
+    {id:"review",zh:"复盘",en:"Review"}
+  ],
+  companions:[
+    {id:"buddy",zh:"桌面伙伴",en:"Desktop Companion"},
+    {id:"medals",zh:"成长与徽章",en:"Growth & Medals"},
+    {id:"atlas",zh:"快捷键图鉴",en:"Shortcut Atlas"}
+  ],
+  privacy:[
+    {id:"overview",zh:"隐私概览",en:"Overview"},
+    {id:"access",zh:"应用权限",en:"App Permissions"},
+    {id:"sharing",zh:"数据共享",en:"Sharing"},
+    {id:"local",zh:"本机数据",en:"Local Data"}
+  ]
+};
+
+function renderReviewBar(){
+  const dots = THEMES.map(th=>`<button type="button" class="theme-dot" data-theme-set="${th.id}" style="background:${th.hex}" aria-label="${t(th.zh,th.en)}" title="${t(th.zh,th.en)}" aria-pressed="${st.theme===th.id}"></button>`).join("");
+  return `<div class="review-bar" aria-label="Prototype review bar">
+    <span class="badge">V1.7.4 R2 · ${t("原型评审","Prototype")}</span>
+    <span class="sep"></span>
+    <label class="flex-row" style="gap:5px"><span class="sub">${t("场景","Scenario")}</span>
+      <select id="sc-select">
+        <option value="normal" ${st.scenario==="normal"?"selected":""}>${t("正常日常态","Normal daily")}</option>
+        <option value="risk" ${st.scenario==="risk"?"selected":""}>${t("共享撤回待确认","Pending withdrawal")}</option>
+        <option value="unsaved" ${st.scenario==="unsaved"?"selected":""}>${t("暂停共享未保存","Unsaved pause")}</option>
+        <option value="mixed" ${st.scenario==="mixed"?"selected":""}>${t("待回执与未保存并存","Two pending issues")}</option>
+        <option value="unchecked" ${st.scenario==="unchecked"?"selected":""}>${t("共享状态待核对","Sharing unverified")}</option>
+        <option value="running" ${st.scenario==="running"?"selected":""}>${t("秒表计时运行中","Stopwatch running")}</option>
+        <option value="readonly" ${st.noInput?"selected":""}>${t("权限不可用只读态","Read-only (no input)")}</option>
+      </select>
+    </label>
+    <div class="review-seg">
+      <button type="button" data-lang="zh" aria-pressed="${!st.en}">中文</button>
+      <button type="button" data-lang="en" aria-pressed="${st.en}">EN</button>
+    </div>
+    <div class="review-seg">
+      <button type="button" data-mode="light" aria-pressed="${!st.dark}">${t("浅色","Light")}</button>
+      <button type="button" data-mode="dark" aria-pressed="${st.dark}">${t("深色","Dark")}</button>
+    </div>
+    <div class="theme-dots">${dots}</div>
+    <div class="review-seg">
+      <button type="button" data-width="wide" aria-pressed="${!st.narrow}">${t("宽窗","Wide")}</button>
+      <button type="button" data-width="narrow" aria-pressed="${st.narrow}">${t("窄窗","Narrow")}</button>
+    </div>
+    <button type="button" data-act="lock" style="margin-left:auto">${t("模拟锁屏","Simulate lock")}</button>
+    <button type="button" data-act="reset">${t("重置","Reset")}</button>
+  </div>`;
+}
+
+function renderChrome(){
+  if(PLATFORM === "mac"){
+    return `<div class="chrome"><span class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></span>
+      <strong>${t("键鼠趣味榜","KeyMouseRank")}</strong><span>· v1.7.4</span>
+      <span style="margin-left:auto;font-size:11px">${t("3 组 7 项导航原型","3-group / 7-item nav")}</span></div>`;
+  }
+  return `<div class="chrome"><span style="color:var(--brand)">${svg("brand",15)}</span>
+    <strong>${t("键鼠趣味榜","KeyMouseRank")}</strong><span>· v1.7.4</span>
+    <span class="win-ctl"><span>—</span><span>▢</span><span>✕</span></span></div>`;
+}
+
+function renderSidebar(){
+  const groups = NAV_GROUPS.map(g=>`
+    <div class="nav-group">
+      <div class="nav-group-label">${t(g.zh,g.en)}</div>
+      ${g.items.map(it=>{
+        const dot = it.id==="privacy" && hasRisk() ? `<span class="risk-dot" title="${t("有待核对项目","Attention needed")}"></span>` : "";
+        return `<button type="button" class="nav-item" aria-label="${t(it.zh,it.en)}${dot?t("，有待核对项目",", needs attention"):""}" data-nav="${it.id}" aria-current="${st.nav===it.id?"page":"false"}" title="${t(it.zh,it.en)}">
+          ${svg(it.icon,16)}<span class="nav-label">${t(it.zh,it.en)}</span>${dot}
+        </button>`;
+      }).join("")}
+    </div>`).join("");
+
+  const dotCls = st.noInput ? "bad" : (st.paused ? "warn" : "");
+  const statusText = st.noInput ? t("暂不可用","Unavailable") : st.paused ? t("已暂停","Paused") : t("统计中","Active");
+  return `<aside>
+    <div class="brand-row">
+      <div class="brand-icon">${svg("brand",16)}</div>
+      <div class="brand-meta"><strong>${t("键鼠趣味榜","KeyMouseRank")}</strong><span>${PLATFORM==="mac"?"macOS":"Windows"} · v1.7.4</span></div>
+    </div>
+    <nav class="nav-scroll" aria-label="${t("主导航","Main navigation")}">${groups}</nav>
+    <div class="sidebar-footer">
+      <div class="live-strip" role="status" aria-label="${statusText} · 15,260 ${t("键","keys")} · 38.4 m" title="${statusText}">
+        <span class="status-dot ${dotCls}"></span>
+        <div class="footer-text">
+          <strong>${statusText} · 15,260 ${t("键","keys")}</strong>
+          <span>${t("光标估距","Cursor")} ~38.4 m</span>
+        </div>
+      </div>
+      <div class="footer-note">${t("仅统计运行且已授权的时段","Counts only active, authorized periods")}</div>
+    </div>
+  </aside>`;
+}
+
+function topTitle(){
+  if(st.detail){
+    if(st.detail.type==="comparison") return t("结算单对比","Compare receipts");
+    if(st.detail.type==="key") return `${t("键帽详情","Key Detail")} · ${st.detail.id}`;
+    if(st.detail.type==="app"){
+      const a = DATA.apps.find(x=>x.id===st.detail.id);
+      return `${t("应用详情","App Detail")} · ${a?a.name:""}`;
+    }
+    if(st.detail.type==="receipt"){
+      const r = DATA.receipts.find(x=>x.id===st.detail.id);
+      return `${t("任务结算单","Receipt")} #${r?r.num:""}`;
+    }
+  }
+  const found = NAV_GROUPS.flatMap(g=>g.items).find(i=>i.id===st.nav);
+  return found ? t(found.zh,found.en) : "";
+}
+
+function renderTopbar(){
+  const dotCls = st.noInput ? "bad" : (st.paused ? "warn" : "");
+  const statusText = st.noInput ? t("权限不可用","Unavailable") : st.paused ? t("已暂停","Paused") : t("统计中","Active");
+  const backBtn = trail.length ? `<button type="button" class="icon-btn" data-act="back" aria-label="${t("返回","Back")}">${svg("back",17)}</button>` : "";
+  const pauseBtn = st.noInput
+    ? `<button type="button" data-go="privacy:overview">${t("检查权限","Check access")}</button>`
+    : `<button type="button" data-act="toggle-pause">${svg(st.paused?"play":"pause",14)}<span>${st.paused?t("恢复","Resume"):t("暂停全部","Pause")}</span></button>`;
+  return `<header class="topbar">
+    ${backBtn}
+    <div class="topbar-title">
+      <h1 tabindex="-1">${esc(topTitle())}</h1>
+      ${!st.detail && st.nav==="today" ? `<span class="sub">${t("2026 年 12 月 25 日 · 北京时间","Dec 25, 2026 · Beijing")}</span>` : ""}
+    </div>
+    <div class="topbar-actions">
+      <span class="status-pill ${dotCls}"><span class="status-dot ${dotCls}"></span>${statusText}</span>
+      ${pauseBtn}
+      <button type="button" class="icon-btn" data-act="share-center" title="${t("分享中心","Share Center")}" aria-label="${t("分享中心","Share Center")}">${svg("share",15)}</button>
+      <button type="button" class="guard-btn" data-act="hide">${svg("hide",14)}<span>${t("紧急隐藏","Hide now")}</span></button>
+    </div>
+  </header>`;
+}
+
+function renderSubnav(){
+  if(st.detail) return "";
+  const list = SUB_TABS[st.nav];
+  if(!list) return "";
+  const cur = st.sub[st.nav];
+  return `<div class="subnav-bar">
+    <div class="seg" role="tablist">
+      ${list.map(it=>`<button type="button" role="tab" data-sub="${it.id}" aria-selected="${cur===it.id}" aria-pressed="${cur===it.id}">${t(it.zh,it.en)}</button>`).join("")}
+    </div>
+  </div>`;
+}
+
+// === PAGE VIEWS ===
+function viewToday(){
+  const swStatus = st.stopwatch.status==="running"
+    ? `${t("秒表计时中","Running")} · <span data-live-time>${fmtTime(st.stopwatch.sec)}</span>`
+    : st.stopwatch.status==="paused" ? `${t("秒表已暂停","Paused")} · ${fmtTime(st.stopwatch.sec)}` : isReadonly()?t("秒表只读 · 可查看历史","Read-only · View history"):t("秒表空闲","Timer idle");
+
+  const ranking=[...DATA.apps].sort((a,b)=>b[st.metric]-a[st.metric]);
+  const appsList = ranking.map((a,i)=>{
+    const nm = st.revealNames ? a.name : `${t("应用","App")} #${i+1}`;
+    const pct = Math.round(a[st.metric]/ranking[0][st.metric]*100);
+    return `<button type="button" class="list-row clickable" data-detail="app:${a.id}">
+      <div class="row-left" style="flex-direction:column;align-items:stretch;gap:2px">
+        <div class="flex-between"><strong data-anon="${t("应用","App")} #${i+1}">${esc(nm)}</strong><span class="sub">${fmtNum(a[st.metric])} ${st.metric==="keys"?t("键","keys"):st.metric==="clicks"?t("次","clicks"):"m"}</span></div>
+        <div class="meter-bar"><i style="width:${pct}%"></i></div>
+      </div>${svg("right",14)}
+    </button>`;
+  }).join("");
+
+  return `
+    <div class="grid-4">
+      <div class="kpi"><div class="kpi-label">${t("今日按键","Keys Today")}</div><div class="kpi-val">15,260</div><div class="kpi-sub">+12% ${t("较上周同日","vs last Fri")}</div></div>
+      <div class="kpi"><div class="kpi-label">${t("光标里程（估）","Cursor (est.)")}</div><div class="kpi-val">38.4 m</div><div class="kpi-sub">${t("按屏幕估算 · 约 0.1 圈","Est. · ~0.1 laps")}</div></div>
+      <div class="kpi"><div class="kpi-label">${t("鼠标点击","Clicks")}</div><div class="kpi-val">3,104</div><div class="kpi-sub">${t("左 2,612 · 右 410 · 中 82","L 2,612 · R 410 · M 82")}</div></div>
+      <div class="kpi focus-kpi" title="${t("今日活跃 324 分钟，已达 240 分钟目标","324 active minutes · 240-minute goal reached")}"><div><div class="kpi-label">${t("今日专注环","Focus ring")}</div><div class="kpi-val">${t("324 分钟","324 min")}</div><div class="kpi-sub">${t("快捷键 39 / 186","Shortcuts 39 / 186")}</div></div>
+        <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true" fill="none" stroke-width="5" stroke-linecap="round">
+          <circle cx="26" cy="26" r="22" stroke="var(--a)"/>
+          <path d="M17 26l6 6 12-13" stroke-width="3.5" stroke="var(--a)" stroke-linejoin="round"/>
+        </svg>
+      </div>
+    </div>
+    <div class="strip">
+      <span class="lead">${svg("stopwatch",16)}<strong>${swStatus}</strong><span class="dual-tag">${t("工作与数据","Work & Data")}</span></span>
+      <button type="button" class="primary" data-go="stopwatch:timer">${t("打开键鼠秒表","Open timer")}</button>
+    </div>
+    <div class="grid-main">
+      <section class="card">
+        <div class="card-head">
+          <h2>${svg("insights",15)}${t("今日应用速览","Top Apps")}</h2>
+          <div class="flex-row">
+            <button type="button" class="link" data-act="reveal-names">${st.revealNames?t("收起名称","Hide names"):t("临时显示名称","Show names")}</button>
+            <button type="button" class="link" data-go="insights:apps">${t("查看全部","View all")}${svg("right",13)}</button>
+          </div>
+        </div>
+        <div class="flex-between metrics">
+          <div class="seg">${[["keys",t("按键","Keys")],["clicks",t("点击","Clicks")],["meters",t("光标估距","Cursor")]].map(([id,label])=>`<button data-metric="${id}" aria-pressed="${st.metric===id}">${label}</button>`).join("")}</div>
+          <small>${t("进入详情会显示名称","Details show app names")}</small>
+        </div>
+        ${appsList}
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>${svg("brand",15)}${t("今日常用键","Top Keys Today")}</h2>
+          <button type="button" class="link" data-go="insights:keys">${t("键帽风云榜","Key Charts")}${svg("right",13)}</button>
+        </div>
+        <div class="flex-row" style="gap:10px;margin-bottom:12px">
+          ${DATA.keys.slice(0,4).map(x=>`<button type="button" class="muted-box" style="flex:1;min-width:105px;flex-direction:column;align-items:flex-start;gap:4px" data-detail="key:${esc(x.k)}">
+            <span class="keycap">${esc(x.k)}</span><strong>${fmtNum(x.c)}</strong><small>${x.delta}</small>
+          </button>`).join("")}
+        </div>
+        <p class="note">${t("点击任意键帽可直接下钻查看近 7 / 30 / 90 天趋势。","Select any keycap to drill into 7 / 30 / 90-day trends.")}</p>
+      </section>
+    </div>
+    <div class="grid-2">
+      <section class="card">
+        <div class="card-head">
+          <h2>${svg("companion",15)}${t("桌面伙伴与成长","Companion & Growth")}</h2>
+          <span class="dual-tag">${t("趣味与社交","Fun & Social")}</span>
+        </div>
+        <div class="flex-between">
+          <div>
+            <strong>Lv.12 · ${t("已解锁 5 / 6 枚精选徽章","5 / 6 featured medals")}</strong>
+            <p class="note" style="margin-top:4px">${t("当前伙伴：云朵鲸 · 悬浮窗","Current buddy: Cloud Whale · Floating")}${st.floating?t("已开启","On"):t("已关闭","Off")}</p>
+          </div>
+          <button type="button" data-go="companions:buddy">${t("进入伙伴与收藏","Open")}${svg("right",13)}</button>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>${svg("friends",15)}${t("好友榜动态","Friends Leaderboard")}</h2>
+          <span class="dual-tag">${t("趣味与社交","Fun & Social")}</span>
+        </div>
+        <div class="flex-between">
+          <div>
+            <strong>${t("早起搬砖小队 · 今日第 2 名","Morning Builders · #2 Today")}</strong>
+            <p class="note" style="margin-top:4px">${groupStatus(0)}</p>
+          </div>
+          <button type="button" data-go="friends:main">${t("进入好友榜","Open")}${svg("right",13)}</button>
+        </div>
+      </section>
+    </div>`;
+}
+
+function viewInsights(){
+  const tab = st.sub.insights;
+  if(tab === "rhythm"){
+    const maxR = Math.max(...DATA.rhythm);
+    return `
+      <div class="grid-main">
+        <section class="card">
+          <div class="card-head">
+            <h2>${svg("insights",15)}${t("15 分钟使用节奏","15-min Rhythm")}</h2>
+            <span class="pill neutral">${t("合并自原「使用节奏」","Merged from Rhythm")}</span>
+          </div>
+          <div class="bar-chart">
+            ${DATA.rhythm.map((v,i)=>`<button type="button" class="bar-col ${v===maxR?"active":""}" title="${9+Math.floor(i/2)}:${i%2?"30":"00"} · ${v}">
+              <i style="height:${Math.max(6,Math.round(v/maxR*100))}%"></i>
+              <small>${i%3===0?(9+Math.floor(i/2))+"h":""}</small>
+            </button>`).join("")}
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2>${t("双区间对比","Range Compare")}</h2>
+            <button type="button" class="link" data-act="compare-ranges">${t("切换区间","Change")}</button>
+          </div>
+          <div class="list-row"><span>${t("本周 vs 上周按键","Keys vs last week")}</span><strong style="color:var(--ok)">+14.2%</strong></div>
+          <div class="list-row"><span>${t("本周光标里程","Cursor distance")}</span><strong>214.6 m</strong></div>
+          <div class="list-row"><span>${t("日均活跃时长","Avg active / day")}</span><strong>4h 12m</strong></div>
+          <p class="note" style="margin-top:10px">${t("合并原「历史趋势」与双区间对比入口，保留全部计算口径。","Combines History and dual-range comparison with unchanged formulas.")}</p>
+        </section>
+      </div>
+      <section class="card">
+        <div class="card-head"><h2>${t("近 7 天趋势","Last 7 Days")}</h2><span class="sub">${t("按北京自然日切分","Beijing calendar days")}</span></div>
+        <div class="bar-chart" style="height:120px">
+          ${DATA.weekDays.map((w,i)=>`<button type="button" class="bar-col ${i===4?"active":""}">
+            <small>${(w.keys/1000).toFixed(1)}k</small>
+            <i style="height:${Math.round(w.keys/16800*86)}%"></i>
+            <small>${t(w.d,w.dm)}</small>
+          </button>`).join("")}
+        </div>
+      </section>`;
+  }
+  if(tab === "keys"){
+    return `<section class="card">
+      <div class="card-head">
+        <h2>${svg("brand",15)}${t("键帽风云榜","Key Charts")}</h2>
+        <span class="pill">${t("冠军 · 飙升 · 新晋 · 连冠","Top · Rising · New · Streaks")}</span>
+      </div>
+      ${DATA.keys.map(x=>`<button type="button" class="list-row clickable" data-detail="key:${esc(x.k)}">
+        <div class="row-left"><span class="keycap">${esc(x.k)}</span><div><strong>${fmtNum(x.c)} ${t("次","presses")}</strong><small>${t("较上周","vs last week")} ${x.delta}${x.streak?` · ${t("连冠","Streak")} ${x.streak} ${t("天","d")}`:""}</small></div></div>
+        <div class="row-right"><span class="pill neutral">${esc(x.tag)}</span>${svg("right",14)}</div>
+      </button>`).join("")}
+    </section>`;
+  }
+  if(tab === "apps"){
+    return `<section class="card">
+      <div class="card-head">
+        <h2>${t("应用统计与两周变化","App Stats & Weekly Changes")}</h2>
+        <span class="pill ok">${t("仅本机加密 · 不上传","Encrypted local only")}</span>
+      </div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>${t("应用","App")}</th><th>${t("按键","Keys")}</th><th>${t("点击","Clicks")}</th><th>${t("光标估距","Cursor")}</th><th>${t("活跃","Active")}</th><th>${t("两周变化","2-wk Δ")}</th><th></th></tr></thead>
+        <tbody>
+          ${DATA.apps.map(a=>`<tr>
+            <td><strong>${esc(a.name)}</strong></td>
+            <td>${fmtNum(a.keys)}</td><td>${fmtNum(a.clicks)}</td><td>${a.meters} m</td><td>${a.active}</td>
+            <td><span class="pill ${a.delta.startsWith("+")?"ok":"neutral"}">${a.delta}</span></td>
+            <td><button type="button" class="link" data-detail="app:${a.id}">${t("详情","Detail")}${svg("right",12)}</button></td>
+          </tr>`).join("")}
+        </tbody>
+      </table></div>
+    </section>`;
+  }
+  // reports
+  return `
+    <div class="grid-main">
+      <section class="card">
+        <div class="card-head">
+          <h2>${t("本机周期报告","Local Periodic Report")}</h2>
+          <div class="review-seg">
+            ${[["week",t("周报","Weekly")],["month",t("月报","Monthly")],["year",t("年报","Annual")]].map(([k,l])=>`<button type="button" data-report="${k}" aria-pressed="${st.reportPeriod===k}">${l}</button>`).join("")}
+          </div>
+        </div>
+        <div class="grid-3" style="margin-bottom:12px">
+          <div class="muted-box"><small>${t("按键总量","Keys")}</small><strong style="font-size:20px">${st.reportPeriod==="week"?"79,060":st.reportPeriod==="month"?"312,480":"2,940,120"}</strong></div>
+          <div class="muted-box"><small>${t("光标里程","Cursor")}</small><strong style="font-size:20px">${st.reportPeriod==="week"?"214.6 m":st.reportPeriod==="month"?"842.0 m":"8.4 km"}</strong></div>
+          <div class="muted-box"><small>${t("峰值日","Peak day")}</small><strong style="font-size:18px">${st.reportPeriod==="week"?t("周三","Wed"):st.reportPeriod==="month"?"12-18":"2026-10-24"}</strong></div>
+        </div>
+        <p class="note">${t("周报分享默认仅勾选按键总数，不包含具体按键、应用或任务记录。","Weekly share defaults to total keys only — never key names, apps, or tasks.")}</p>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>${t("个人键鼠档案","Personal Profile")}</h2><span class="pill neutral">${t("本地派生","Derived locally")}</span></div>
+        <div class="list-row"><span>${t("节奏类型","Style")}</span><strong>${t("上午冲刺型","Morning Sprinter")}</strong></div>
+        <div class="list-row"><span>${t("键盘 / 鼠标比","Key : Mouse")}</span><strong>82% : 18%</strong></div>
+        <div class="list-row"><span>${t("分享周报卡片","Weekly card")}</span><button type="button" data-act="share-center">${svg("share",13)}${t("打开预览","Preview")}</button></div>
+      </section>
+    </div>`;
+}
+
+function readOnlyTaskNotice(){
+  return isReadonly() ? `<div class="strip warn"><span class="lead">${svg("warn",16)}${t("秒表只读。可以查看与对比记录，恢复统计后请手动继续任务。","Read-only. You can review and compare receipts. Resume tasks manually when counting is available.")}</span></div>` : "";
+}
+
+function viewStopwatch(){
+  const tab = st.sub.stopwatch;
+  const ro = isReadonly();
+  if(tab === "timer"){
+    const sw = st.stopwatch;
+    const cat = DATA.cats[sw.cat];
+    const dash = Math.round(((sw.sec%60)/60)*520);
+    return `
+      ${readOnlyTaskNotice()}
+      <div class="grid-main">
+        <section class="card watch-box">
+          <div class="watch-dial">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+              <circle cx="100" cy="100" r="83" fill="none" stroke="var(--slot)" stroke-width="11"/>
+              <circle cx="100" cy="100" r="83" fill="none" stroke="var(--brand)" stroke-width="11" stroke-linecap="round"
+                transform="rotate(-90 100 100)" stroke-dasharray="${dash} 522"/>
+            </svg>
+            <div>
+              <small>${sw.status==="running"?t("计时中","Running"):sw.status==="paused"?t("已暂停","Paused"):t("准备开始","Ready")}</small>
+              <div class="watch-time">${fmtTime(sw.sec)}</div>
+              <span class="pill" style="background:${cat.c}22;color:${cat.c}">${t(cat.zh,cat.en)}</span>
+            </div>
+          </div>
+          <div class="flex-row" style="justify-content:center">
+            ${sw.status==="idle"
+              ? `<button type="button" class="primary" data-sw="start" ${ro?"disabled":""}>${svg("play",14)}${t("开始计时","Start")}</button>`
+              : `${sw.status==="running"
+                  ? `<button type="button" class="primary" data-sw="pause" ${ro?"disabled":""}>${svg("pause",14)}${t("暂停","Pause")}</button>`
+                  : `<button type="button" class="primary" data-sw="resume" ${ro?"disabled":""}>${svg("play",14)}${t("继续","Resume")}</button>`}
+                 <button type="button" data-sw="sim" ${ro||sw.status!=="running"?"disabled":""}>${t("模拟一组输入","Simulate input")}</button>
+                 <button type="button" data-sw="finish" ${ro?"disabled":""}>${t("结束并结算","Finish")}</button>`}
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>${t("本次任务统计","Current Task")}</h2><span class="pill ok">${t("仅本机加密","Encrypted local")}</span></div>
+          <div class="grid-2">
+            <div class="muted-box"><small>${t("按键","Keys")}</small><strong style="font-size:20px">${fmtNum(sw.keys)}</strong></div>
+            <div class="muted-box"><small>${t("点击","Clicks")}</small><strong style="font-size:20px">${fmtNum(sw.clicks)}</strong></div>
+            <div class="muted-box"><small>${t("光标估距","Cursor")}</small><strong style="font-size:20px">${sw.meters.toFixed(1)} m</strong></div>
+            <div class="muted-box"><small>${t("常用类别","Favorites")}</small><strong>${sw.favs.map(i=>t(DATA.cats[i].zh,DATA.cats[i].en)).join("、")}</strong></div>
+          </div>
+          <p class="note" style="margin-top:12px">${t("从原先「系统 → 设置」下方提级至「工作与数据」组。净时长扣除暂停，任务数据不进入共享或导出。","Promoted from System into Work & Data. Net time excludes pauses; tasks never leave this device.")}</p>
+        </section>
+      </div>`;
+  }
+  if(tab === "history"){
+    return `${readOnlyTaskNotice()}<section class="card">
+      <div class="card-head">
+        <h2>${t("任务结算单（近 5 条样例）","Receipts (5 sample items)")}</h2>
+        <div class="flex-row">
+          <span class="sub">${t("已选","Selected")} ${st.selectedReceipts.length}/4</span>
+          <button type="button" class="primary" data-act="compare-receipts" ${st.selectedReceipts.length<2?"disabled":""}>${t("对比选中","Compare")}</button>
+        </div>
+      </div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th></th><th>${t("编号","No.")}</th><th>${t("类别","Category")}</th><th>${t("结算日（北京）","End Date")}</th><th>${t("净时长","Net Time")}</th><th>${t("按键","Keys")}</th><th></th></tr></thead>
+        <tbody>
+          ${DATA.receipts.map(r=>{
+            const c = DATA.cats[r.cat];
+            const ck = st.selectedReceipts.includes(r.id);
+            return `<tr>
+              <td><input type="checkbox" data-pick="${r.id}" ${ck?"checked":""} aria-label="#${r.num}"></td>
+              <td><strong>#${r.num}</strong>${r.interrupted?` <span class="pill warn">${t("曾中断","Interrupted")}</span>`:""}</td>
+              <td><span class="pill" style="background:${c.c}22;color:${c.c}">${t(c.zh,c.en)}</span></td>
+              <td>${r.end}${r.day!==r.end?` <small class="sub">(${t("跨日","Overnight")})</small>`:""}</td>
+              <td>${fmtTime(r.sec)}</td><td>${fmtNum(r.keys)}</td>
+              <td><button type="button" class="link" data-detail="receipt:${r.id}">${t("查看","Open")}${svg("right",12)}</button></td>
+            </tr>`;
+          }).join("")}
+        </tbody>
+      </table></div>
+    </section>`;
+  }
+  // review
+  return `
+    ${readOnlyTaskNotice()}<div class="grid-4">
+      <div class="kpi"><div class="kpi-label">${t("本周完成","Completed")}</div><div class="kpi-val">12</div><div class="kpi-sub">${t("按结算日","By end date")}</div></div>
+      <div class="kpi"><div class="kpi-label">${t("累计净计时","Net Time")}</div><div class="kpi-val">11h 40m</div><div class="kpi-sub">${t("均值 58m 20s","Avg 58m 20s")}</div></div>
+      <div class="kpi"><div class="kpi-label">${t("任务按键","Task Keys")}</div><div class="kpi-val">20,967</div><div class="kpi-sub">${t("不重复加回全局","Separate from daily")}</div></div>
+      <div class="kpi"><div class="kpi-label">${t("任务点击","Task Clicks")}</div><div class="kpi-val">3,488</div><div class="kpi-sub">${t("左+中+右","L+M+R")}</div></div>
+    </div>
+    <div class="grid-main">
+      <section class="card">
+        <div class="card-head"><h2>${t("每日净时长","Daily Net Time")}</h2></div>
+        <div class="bar-chart">
+          ${[{d:"12-21",m:162},{d:"12-22",m:187},{d:"12-23",m:222},{d:"12-24",m:129}].map(x=>`<div class="bar-col">
+            <small>${x.m}m</small><i style="height:${Math.round(x.m/222*88)}%"></i><small>${x.d}</small>
+          </div>`).join("")}
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>${t("分类时长占比","Category Share")}</h2></div>
+        <div class="ring-wrap">
+          <div class="ring" style="background:conic-gradient(#3577ea 0 46%,#cc691b 46% 68%,#9458cf 68% 84%,#39914b 84% 100%)">
+            <b>4<small>${t("类别","Cats")}</small></b>
+          </div>
+          <div class="legend">
+            <div class="legend-item"><span class="swatch" style="background:#3577ea"></span><span>${t("编程","Coding")}</span><strong style="margin-left:auto">45.9%</strong></div>
+            <div class="legend-item"><span class="swatch" style="background:#cc691b"></span><span>${t("写作","Writing")}</span><strong style="margin-left:auto">22.1%</strong></div>
+            <div class="legend-item"><span class="swatch" style="background:#9458cf"></span><span>${t("设计","Design")}</span><strong style="margin-left:auto">16.0%</strong></div>
+            <div class="legend-item"><span class="swatch" style="background:#39914b"></span><span>${t("学习","Study")}</span><strong style="margin-left:auto">16.0%</strong></div>
+          </div>
+        </div>
+      </section>
+    </div>`;
+}
+
+function viewCompanions(){
+  const tab = st.sub.companions;
+  if(tab === "buddy"){
+    const col = DATA.buddyColors[st.buddyColor];
+    return `<div class="grid-main">
+      <section class="card">
+        <div class="card-head"><h2>${svg("companion",15)}${t("云朵鲸 · 键帽伙伴","Cloud Whale · Companion")}</h2><span class="pill neutral">${t("102 位原创角色","102 characters")}</span></div>
+        <div class="buddy-stage">
+          <div class="buddy-avatar">
+            <span class="buddy-cap" style="background:${col}"></span>
+            <div class="buddy-eyes"><i></i><i></i></div>
+            <div class="buddy-mouth"></div>
+          </div>
+          <strong>${t("今天也很稳，记得活动下手腕","Steady pace today — stretch your wrists")}</strong>
+          <div class="theme-dots">${DATA.buddyColors.map((hex,i)=>`<button type="button" class="theme-dot" data-buddy="${i}" style="background:${hex}" aria-pressed="${st.buddyColor===i}" aria-label="Color ${i+1}"></button>`).join("")}</div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>${t("桌面互动与小游戏","Floating & Mini-game")}</h2></div>
+        <div class="list-row"><div><strong>${t("桌面悬浮窗","Floating Window")}</strong><small>${t("透明区域可穿透，默认关闭","Click-through transparent area")}</small></div>
+          <button type="button" class="switch" data-act="toggle-float" role="switch" aria-checked="${st.floating}" aria-label="${t("桌面悬浮窗","Floating Window")}"></button></div>
+        <div class="list-row"><div><strong>${t("烦恼粉碎机","Worry Crusher")}</strong><small>${t("轻度减压小游戏，独立排除输入统计","Excluded from input counts")}</small></div>
+          <button type="button" data-act="open-game">${t("打开","Play")}</button></div>
+        <p class="note" style="margin-top:10px">${t("原先分散的「桌面伙伴」「成长与收藏」「图鉴成就」已统一收敛至本模块。","Consolidates Companions, Growth & Medals, and Shortcut Atlas under one home.")}</p>
+      </section>
+    </div>`;
+  }
+  if(tab === "medals"){
+    return `<section class="card">
+      <div class="card-head"><h2>${svg("spark",15)}${t("成长等级 Lv.12 · 48 枚徽章","Level 12 · 48 Medals")}</h2><span class="pill">1,240 / 1,500 XP</span></div>
+      <div class="strip streak"><span class="lead">${svg("spark",17)}<strong>${t("工作日连胜 14 天","14-day work streak")}</strong></span><span>${t("最长 21 天","Best 21 days")}</span></div>
+      <div class="meter-bar" style="height:8px;margin-bottom:14px"><i style="width:82%"></i></div>
+      <div class="grid-3">
+        ${DATA.medals.map(m=>`<div class="medal ${m.ok?"":"locked"}">
+          <div class="flex-between"><strong>${t(m.zh,m.en)}</strong><span class="pill ${m.ok?"ok":"neutral"}">${m.ok?t("已解锁","Unlocked"):t("未解锁","Locked")}</span></div>
+          <small>${t(m.d,m.de)}</small>
+        </div>`).join("")}
+      </div>
+    </section>`;
+  }
+  return `<section class="card">
+    <div class="card-head"><h2>${t("快捷键图鉴与养成计划","Shortcut Atlas & Practice")}</h2><span class="pill neutral">${t("已解锁 3 / 4 样例","3 / 4 sample unlocked")}</span></div>
+    <button class="strip shortcut" data-act="recommend"><span class="lead">${svg("spark",16)}<strong>${t("本周推荐快捷键","Weekly shortcut")}</strong></span><span class="keycap">${esc(DATA.shortcuts[3].combo)}</span>${svg("right",14)}</button>
+    ${DATA.shortcuts.map((s,i)=>`<div class="list-row ${st.tip && i===3?"highlight":""}" ${i===3?'tabindex="-1" id="tip"':""}>
+      <div class="row-left"><span class="keycap">${esc(s.combo)}</span><strong>${t(s.zh,s.en)}</strong></div>
+      <span class="pill ${s.ok?"ok":"neutral"}">${s.ok?t("已掌握","Unlocked"):t("待解锁","To try")}</span>
+    </div>`).join("")}
+  </section>`;
+}
+
+function viewFriends(){
+  const groups = [t("早起搬砖小队","Morning Builders"),t("周末设计小组","Weekend Designers")];
+  return `
+    <div class="strip">
+      <div class="flex-row">
+        ${groups.map((g,i)=>`<button type="button" class="${st.groupIdx===i?"primary":""}" data-grp="${i}">${g}</button>`).join("")}
+      </div>
+      <button type="button" class="link" data-go="privacy:sharing">${t("管理本组共享与撤回","Manage sharing & withdrawal")}${svg("right",13)}</button>
+    </div>
+    <div class="grid-main">
+      <section class="card">
+        <div class="card-head"><h2>${svg("friends",15)}${t("今日排行榜","Daily Leaderboard")}</h2><span class="pill neutral">${groupName(st.groupIdx)} · ${groupStatus(st.groupIdx)}</span></div>
+        ${DATA.friends.map((f,i)=>`<div class="list-row">
+          <div class="row-left"><strong style="width:22px">#${i+1}</strong><div><strong>${esc(f.nick)}</strong><small>${f.platform} · ${f.meters} m</small></div></div>
+          <div class="row-right"><span>${fmtNum(f.keys)} ${t("键","keys")}</span>${f.you?`<span class="pill ok">${t("本人","You")}</span>`:""}</div>
+        </div>`).join("")}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>${t("双人猜默契","Pair Guess")}</h2><span class="pill neutral">${t("逐局确认","Per-match consent")}</span></div>
+        <p class="note" style="margin-bottom:12px">${t("需双方单独同意才展示对应字段，第三人不可见。应用统计和秒表任务始终不会进入好友榜。","Requires per-match consent. App & task records never enter leaderboards.")}</p>
+        <button type="button" class="primary" data-act="pair-info">${t("查看本局说明","View rules")}</button>
+      </section>
+    </div>`;
+}
+
+function groupStatus(i){
+  const code=st.groups[i];
+  if(st.unverified && code==="active")return t("已停发，待核对","Stopped · checking");
+  return {
+    active:t("共享中","Sharing"), paused:t("已暂停","Paused"), pending:t("撤回待确认","Pending withdrawal"),
+    unsaved:t("停发未保存","Pause not saved"), revoked:t("已撤回","Withdrawn")
+  }[code];
+}
+function groupControls(i){
+  const code=st.groups[i];
+  const desc={
+    active:t("仅共享北京日期、按键总量和光标距离。","Beijing date, total key presses and cursor distance only."),
+    paused:t("保留授权与已有成绩，不再发送新成绩。","Consent and past scores kept. New sharing stopped."),
+    pending:t("本机已停发，正在等待匹配的服务回执。","Sending stopped here. Waiting for the matching receipt."),
+    unsaved:t("本次已停发。退出前请重试保存，已有成绩保留。","Sending stopped for this session. Retry saving before you quit."),
+    revoked:t("已收到匹配回执，停发状态保持不变。","Matching receipt received. Sharing stays off.")
+  }[code];
+  const button=(act,title,cls="")=>`<button class="${cls}" data-act="${act}" data-group="${i}" ${st.unverified&&act==="resolve-withdraw"?"disabled":""}>${title}</button>`;
+  return `<section class="card" data-group-card="${i}">
+    <div class="card-head"><h2>${svg("friends",16)}${groupName(i)}</h2>
+    <span class="pill ${["pending","unsaved"].includes(code)?"warn":code==="active"?"ok":"neutral"}">${groupStatus(i)}</span></div>
+    <p class="note">${desc}</p>
+    <div class="flex-row group-tools">
+      ${code==="active"?button("pause-sharing",t("暂停共享","Pause sharing")):""}
+      ${code==="pending"?button("resolve-withdraw",t("模拟收到匹配回执","Simulate matching receipt"),"primary")+button("mismatch",t("模拟错组回执","Simulate wrong group")):""}
+      ${code==="unsaved"?button("retry-save",t("重试保存","Retry save"),"primary"):""}
+      ${["active","paused"].includes(code)?button("withdraw",t("撤回我的共享…","Withdraw my sharing…"),"danger-outline"):""}
+    </div>
+  </section>`;
+}
+function viewPrivacy(){
+  const tab=st.sub.privacy;
+  const status=attention();
+  const banner=status.length?`<div class="strip warn" role="status"><span class="lead">${svg("warn",17)}${riskText()}</span>
+    ${status[0][1]!==tab?`<button data-go="privacy:${status[0][1]}">${t("查看","Review")}</button>`:""}</div>`:"";
+  if(tab==="overview"){
+    return `${banner}<div class="grid-2">
+      <section class="card">
+        <div class="card-head"><h2>${svg("privacy",16)}${t("保护状态","Protection")}</h2></div>
+        <div class="list-row"><span>${t("输入监听","Input monitoring")}</span>
+        ${st.noInput?`<button data-act="recover-input">${t("模拟恢复监听","Restore input (demo)")}</button>`:`<span class="pill ${st.paused?"neutral":"ok"}">${st.paused?t("已暂停","Paused"):t("可用","Available")}</span>`}</div>
+        <div class="list-row"><span>${t("应用统计","App statistics")}</span><button class="link" data-go="privacy:access">${st.appsOn?t("管理授权","Manage access"):t("已关闭","Off")}${svg("right",14)}</button></div>
+        <div class="list-row"><span>${t("共享与撤回","Sharing")}</span><button class="link" data-go="privacy:sharing">${st.groups.includes("pending")?t("等待回执","Awaiting receipt"):t("查看状态","View status")}${svg("right",14)}</button></div>
+        <div class="list-row"><div><strong>${t("紧急隐藏快捷键","Hide shortcut")}</strong><small>${PLATFORM==="mac"?"⌥ + Shift + H":"Alt + Shift + H"} · ${t("仅用于开启","Hide only")}</small></div>
+          <button class="switch" role="switch" data-act="hotkey" aria-label="${t("紧急隐藏快捷键","Hide shortcut")}" aria-checked="${st.hotkey}"></button></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>${t("本机数据保护","Local privacy")}</h2></div>
+        <p class="note">${t("应用数据、任务记录、常用类别与复盘结果只在本机保存，不进入好友榜、同步、备份、分享或日志。","App and task records stay on this device, outside sharing, sync, backups and logs.")}</p>
+        <p class="note guidance">${t("暂停统计后仍可收紧授权。紧急隐藏只遮挡界面并中断秒表，也可另选暂停全部统计。","You can restrict access while paused. Hiding interrupts the timer. Pausing all counting is optional.")}</p>
+      </section>
+    </div>`;
+  }
+  if(tab==="access"){
+    return `${banner}<section class="card">
+      <div class="card-head"><h2>${svg("privacy",16)}${t("应用权限与排除规则","App permissions and exclusions")}</h2>
+      ${st.appsOn?`<button data-act="off-apps" class="danger-outline">${t("关闭应用统计…","Turn off app statistics…")}</button>`:`<span class="pill neutral">${t("已关闭 · 历史保留","Off · history retained")}</span>`}</div>
+      <p class="note guidance">${isReadonly()?t("可查看可信历史，仍可关闭统计、撤销授权和添加排除。恢复监听不会恢复已撤销的权限。","Review history, revoke access or exclude apps. Restoring input does not restore permissions."):t("完全排除后，该应用的新输入将从所有统计中排除。历史保留至手动清理。","Full exclusion stops counting new activity everywhere. History is kept until cleared.")}</p>
+      <div class="flex-row guidance">
+        ${st.appsOn ? st.appsPaused?`<span class="pill neutral">${t("应用统计已暂停","App statistics paused")}</span>`:`<button data-act="pause-apps">${t("暂停应用统计","Pause app statistics")}</button>`:""}
+        ${st.timeOn?`<button data-act="stop-time">${t("停止时长统计…","Stop duration tracking…")}</button>`:`<span class="pill neutral">${t("时长已关","Duration off")}</span>`}
+        ${st.shortcutsOn?`<button data-act="revoke-shortcuts">${t("撤销快捷键授权…","Revoke shortcuts…")}</button>`:`<span class="pill neutral">${t("快捷键已关","Shortcuts off")}</span>`}
+      </div>
+      ${DATA.apps.map((a,i)=>{
+        const excluded=st.excluded.includes(a.id),keys=st.appsOn&&i===0&&st.perKey&&!excluded;
+        const desc=excluded?t("已完全排除","Fully excluded"):!st.appsOn||i===2?t("仅全局统计","Global only"):keys?t("基础汇总及逐键次数","Totals and per-key counts"):t("基础汇总","Totals");
+        return `<div class="list-row"><div><strong>${esc(a.name)}</strong><small>${desc}</small></div><div class="flex-row">
+          ${keys?`<button data-act="revoke-key">${t("撤销逐键授权…","Revoke per-key access…")}</button>`:""}
+          ${!excluded?`<button data-exclude="${a.id}">${t("完全排除…","Exclude…")}</button>`:`<span class="pill neutral">${t("已排除","Excluded")}</span>`}
+        </div></div>`;
+      }).join("")}</section>`;
+  }
+  if(tab==="sharing"){
+    const ids=st.originGroup===null?[0,1]:[st.originGroup];
+    return `${banner}${st.unverified?`<div class="strip"><span class="lead">${t("暂时无法核实授权，保持停发。","Permissions unverified. Sending remains stopped.")}</span><button data-act="verify">${t("模拟核对成功","Simulate verification")}</button></div>`:""}
+      ${ids.map(groupControls).join("")}
+      ${ids.length===1?`<div><button data-act="all-groups" class="link">${t("查看全部小组","View all groups")}</button></div>`:""}`;
+  }
+
+  return `<section class="card">
+    <div class="card-head"><h2>${t("本机数据与清理","Local Data & Cleanup")}</h2></div>
+    <p class="note" style="margin-bottom:12px">${t("删除前会说明对象、范围与不可逆后果。演示保护下无法执行清理。","Deletion previews exact scope and irreversible effects. Cancel is focused by default.")}</p>
+    ${readOnlyTaskNotice()}<div class="flex-row">
+      <button type="button" class="danger-outline" data-act="clear-local" ${isReadonly()?"disabled":""}>${t("清理全部结算单…","Clear all receipts…")}</button>
+      <button type="button" class="danger-outline" data-act="wipe-local" ${isReadonly()?"disabled":""}>${t("清空本机全部历史…","Wipe local history…")}</button>
+    </div>
+  </section>`;
+}
+
+function viewSettings(){
+  return `<div class="grid-2">
+    <section class="card">
+      <div class="card-head"><h2>${t("外观与主题（5 套内置）","Appearance & Themes")}</h2></div>
+      <div class="flex-row" style="margin-bottom:12px">
+        ${THEMES.map(th=>`<button type="button" data-theme-set="${th.id}" class="${st.theme===th.id?"primary":""}"><span class="swatch" style="background:${th.hex};border-radius:50%"></span>${t(th.zh,th.en)}</button>`).join("")}
+      </div>
+      <div class="list-row"><span>${t("深浅外观","Appearance")}</span>
+        <div class="review-seg">
+          <button type="button" data-mode="light" aria-pressed="${!st.dark}">${t("浅色","Light")}</button>
+          <button type="button" data-mode="dark" aria-pressed="${st.dark}">${t("深色","Dark")}</button>
+        </div>
+      </div>
+      <div class="list-row"><span>${t("界面语言","Language")}</span>
+        <div class="review-seg">
+          <button type="button" data-lang="zh" aria-pressed="${!st.en}">中文</button>
+          <button type="button" data-lang="en" aria-pressed="${st.en}">EN</button>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>${t("隐私与安全","Privacy & security")}</h2></div>
+      ${[["access",t("管理应用权限","Manage app permissions")],["sharing",t("共享与撤回","Sharing & withdrawal")],["local",t("本机数据清理","Clean up local data")]].map(([id,label])=>`<button class="list-row clickable" data-go="privacy:${id}"><span>${label}</span>${svg("right",14)}</button>`).join("")}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>${t("数据与分享","Data & Sharing Tools")}</h2></div>
+      <div class="list-row"><div><strong>${t("个人备份与同步目录","Backup & Sync Folder")}</strong><small>${t("仅包含全局统计，不含应用与任务数据","Global totals only")}</small></div><button type="button" data-act="backup-info">${t("查看","View")}</button></div>
+      <div class="list-row"><div><strong>${t("多设备合并视图","Multi-Device View")}</strong><small>${t("按北京日期与设备去重","Deduplicated by device & day")}</small></div><span class="pill neutral">${t("2 台设备","2 devices")}</span></div>
+      <div class="list-row"><div><strong>${t("分享中心（独立窗口）","Share Center Window")}</strong><small>${t("关闭分享窗口不退出主程序","Closing does not quit app")}</small></div><button type="button" data-act="share-center">${svg("share",13)}${t("打开","Open")}</button></div>
+    </section>
+  </div>`;
+}
+
+function receiptComparison(){
+  const rows = st.selectedReceipts.map(id=>DATA.receipts.find(r=>r.id===id)).filter(Boolean);
+  if(rows.length<2 || rows.length>4) return `<div class="strip warn">${t("请返回任务记录，重新选择 2 至 4 张结算单。","Return to task history to select 2–4 receipts.")}</div>`;
+  const base = rows.find(r=>r.id===st.comparisonBase) || rows[0];
+  const metrics = [
+    ["sec",t("净时长","Net time"),fmtTime],
+    ["keys",t("按键","Keys"),fmtNum],
+    ["clicks",t("点击","Clicks"),fmtNum],
+    ["meters",t("光标估距","Cursor"),v=>v.toFixed(1)+" m"]
+  ];
+  return `${readOnlyTaskNotice()}
+    <section class="card">
+      <div class="card-head">
+        <h2>${t(`对比 ${rows.length} 张结算单`,`Comparing ${rows.length} receipts`)}</h2>
+        <label class="flex-row">${t("对比基准","Baseline")}
+          <select data-comparison-base>${rows.map(r=>`<option value="${r.id}" ${r===base?"selected":""}>#${r.num} · ${t(DATA.cats[r.cat].zh,DATA.cats[r.cat].en)}</option>`).join("")}</select>
+        </label>
+      </div>
+      <p class="note">${t("差值为本单减去基准。查看原单后返回，保留所选基准。","Differences are relative to the baseline. Opening a receipt preserves your choice.")}</p>
+    </section>
+    <div class="grid-2">${rows.map(r=>`<section class="card" ${r===base?'style="border-color:var(--brand)"':""}>
+      <div class="card-head">
+        <h2>#${r.num} · ${t(DATA.cats[r.cat].zh,DATA.cats[r.cat].en)}${r===base?`<span class="pill">${t("基准","Baseline")}</span>`:""}</h2>
+        <button type="button" class="link" data-detail="receipt:${r.id}" aria-label="${t("查看原单","Open receipt")} #${r.num}">${t("查看原单","Open receipt")}${svg("right",12)}</button>
+      </div>
+      ${metrics.map(([key,label,format])=>{
+        const diff = Number((r[key]-base[key]).toFixed(1));
+        const delta = (diff>0?"+":diff<0?"−":"")+format(Math.abs(diff));
+        return `<div class="list-row"><span>${label}</span><div class="flex-row"><strong>${format(r[key])}</strong>${r===base?"":`<span class="pill neutral">${delta}</span>`}</div></div>`;
+      }).join("")}
+    </section>`).join("")}</div>`;
+}
+
+function viewDetail(){
+  if(st.detail.type==="comparison") return receiptComparison();
+  if(st.detail.type === "key"){
+    const item = DATA.keys.find(x=>x.k===st.detail.id) || DATA.keys[0];
+    return `<section class="card">
+      <div class="card-head"><h2><span class="keycap">${esc(item.k)}</span>${t("近 7 / 30 / 90 天趋势样例","7 / 30 / 90-day Sample Trend")}</h2><span class="pill ok">${item.delta}</span></div>
+      <p class="note" style="margin-bottom:12px">${t("点击左上角「返回」将回到「统计洞察」中你原来的分段位置。","Clicking Back returns to your exact parent segment in Insights.")}</p>
+      <div class="bar-chart">
+        ${[52,68,80,71,94,62,88].map((v,i)=>`<div class="bar-col ${i===4?"active":""}"><i style="height:${v}%"></i><small>D-${6-i}</small></div>`).join("")}
+      </div>
+    </section>`;
+  }
+  if(st.detail.type === "app"){
+    const a = DATA.apps.find(x=>x.id===st.detail.id) || DATA.apps[0];
+    return `<section class="card">
+      <div class="card-head"><h2>${esc(a.name)}</h2><span class="pill ok">${t("仅本机加密","Local encrypted")}</span></div>
+      <div class="grid-4" style="margin-bottom:12px">
+        <div class="muted-box"><small>${t("按键","Keys")}</small><strong>${fmtNum(a.keys)}</strong></div>
+        <div class="muted-box"><small>${t("点击","Clicks")}</small><strong>${fmtNum(a.clicks)}</strong></div>
+        <div class="muted-box"><small>${t("活跃时长","Active")}</small><strong>${a.active}</strong></div>
+        <div class="muted-box"><small>${t("前台停留","Foreground")}</small><strong>${a.focus}</strong></div>
+      </div>
+      <p class="note">${t("授权与排除可在「隐私中心 → 应用权限」统一管理。左上角「返回」将回到发起页面。","Manage permissions under Privacy Center → App Permissions.")}</p>
+    </section>`;
+  }
+  const r = DATA.receipts.find(x=>x.id===st.detail.id);
+  if(!r) return `<div class="strip warn">${t("原单不可用，请返回重选。","Receipt unavailable. Go back and choose again.")}</div>`;
+  const c = DATA.cats[r.cat];
+  return `${readOnlyTaskNotice()}<section class="card">
+    <div class="card-head"><h2>${t("任务结算单","Receipt")} #${r.num}</h2><span class="pill" style="background:${c.c}22;color:${c.c}">${t(c.zh,c.en)}</span></div>
+    <div class="grid-4" style="margin-bottom:12px">
+      <div class="muted-box"><small>${t("净计时","Net time")}</small><strong>${fmtTime(r.sec)}</strong></div>
+      <div class="muted-box"><small>${t("按键","Keys")}</small><strong>${fmtNum(r.keys)}</strong></div>
+      <div class="muted-box"><small>${t("点击","Clicks")}</small><strong>${fmtNum(r.clicks)}</strong></div>
+      <div class="muted-box"><small>${t("光标估距","Cursor")}</small><strong>${r.meters} m</strong></div>
+    </div>
+    ${r.interrupted?`<div class="strip warn" style="margin-bottom:10px">${t("此任务曾因保护或会话切换中断，仅结算已保存量。","Interrupted by protection or session change. Recorded progress only.")}</div>`:""}
+    <div class="flex-row">
+      ${st.stopwatch.status==="idle"
+        ? `<button type="button" class="primary" data-act="repeat-receipt" ${isReadonly()?"disabled":""}>${t("再来一次（仅带入类别）","Repeat (category only)")}</button>`
+        : `<button type="button" class="primary" data-go="stopwatch:timer">${t("查看当前任务","View current task")}</button>`}
+      <button type="button" class="danger-outline" data-act="delete-receipt" ${isReadonly()?"disabled":""}>${t("删除此结算单…","Delete receipt…")}</button>
+    </div>
+  </section>`;
+}
+
+function renderContent(){
+  if(st.detail) return viewDetail();
+  switch(st.nav){
+    case "today": return viewToday();
+    case "insights": return viewInsights();
+    case "stopwatch": return viewStopwatch();
+    case "companions": return viewCompanions();
+    case "friends": return viewFriends();
+    case "privacy": return viewPrivacy();
+    case "settings": return viewSettings();
+  }
+}
+
+function renderCurtain(){
+  const stopped=st.paused||st.pauseWithHide||st.noInput;
+  if(st.locked)return `<main class="curtain" aria-labelledby="locked-title">
+    ${svg("privacy",44)}<h2 id="locked-title">${t("模拟锁屏中","Simulated lock")}</h2>
+    <p>${t("会话中断，统计已停止。","Session interrupted. Counting stopped.")}</p>
+    <button class="primary" data-act="unlock">${t("模拟解锁","Simulate unlock")}</button></main>`;
+  return `<main class="curtain" role="alertdialog" aria-modal="true" aria-labelledby="curtain-title">
+    <div class="shield">${svg("hide",29)}</div><h2 id="curtain-title">${t("紧急隐藏已开启","Emergency hide is on")}</h2>
+    <div class="status-pill"><i class="status-dot ${stopped?"warn":""}"></i>${stopped?t("当前未新增统计","Counting paused"):t("全局统计仍在继续","Global counting continues")}</div>
+    <p>${t("页面与弹框已收起。中断的秒表需要手动继续。","Views and dialogs closed. Resume interrupted timers manually.")}</p>
+    ${hasRisk()?`<p role="status" class="pill warn">${riskText()}</p>`:""}
+    <div class="flex-row">
+      ${stopped?"":`<button data-act="pause-hidden">${svg("pause",14)}${t("同时暂停全部","Pause counting too")}</button>`}
+      <button data-act="exit-hide" class="primary">${t("退出保护…","End protection…")}</button>
+    </div>
+    <button data-act="lock" class="link">${t("模拟锁屏","Simulate lock")}</button>
+  </main>`;
+}
+function safetyBar(){
+  const risks=attention();
+  const title=risks.length?riskText():st.paused?t("已暂停全部统计","All counting paused"):t("隐私与安全","Privacy & security");
+  const help=risks.length?"":st.paused?t("仍可收紧授权，秒表需手动继续。","You can restrict access. Resume tasks manually."):t("应用与任务数据仅保存在本机","App and task records stay on this device");
+  return `<div class="pinned"><div class="strip ${risks.length?"warn":"ok"}" role="status">
+    <span class="lead">${svg(risks.length?"warn":"privacy",20)}<span><strong>${title}</strong>${help?`<span class="sub">${help}</span>`:""}</span></span>
+    <button type="button" class="link" data-go="privacy:${risks[0]?.[1]||"overview"}">${risks.length?t("前往处理","Review"):t("隐私中心","Privacy center")}${svg("right",13)}</button>
+  </div></div>`;
+}
+function render(position){
+  document.documentElement.lang=st.en?"en":"zh-CN";
+  document.body.dataset.theme=st.theme;
+  document.body.classList.toggle("dark",st.dark);
+  const root=document.getElementById("root");
+  const prev=controlId(document.activeElement);
+  const y=position??document.querySelector(".view-scroll")?.scrollTop??0;
+  if(st.hidden || st.locked){
+    root.innerHTML=renderCurtain();
+    root.querySelector("button")?.focus();
+    return;
+  }
+  root.innerHTML=`${renderReviewBar()}
+    <div class="stage ${st.narrow?"narrow":""}"><div class="app-window">
+      ${renderChrome()}
+      <div class="shell">
+        ${renderSidebar()}
+        <main class="workspace">
+          ${renderTopbar()}${renderSubnav()}
+          ${st.nav==="today"&&!st.detail?safetyBar():""}
+          <div class="view-scroll"><div class="view-inner">${renderContent()}</div></div>
+        </main>
+      </div>
+    </div></div>`;
+  document.querySelector(".view-scroll").scrollTop=y;
+  if(prev)focusControl(prev);
+}
+
+
+document.addEventListener("change", e=>{
+  if(e.target.id === "sc-select"){ applyScenario(e.target.value); return; }
+  if(e.target.hasAttribute("data-comparison-base") && st.detail?.type==="comparison"){
+    if(st.selectedReceipts.includes(e.target.value)){
+      st.comparisonBase=e.target.value;
+      render();
+      document.querySelector("[data-comparison-base]")?.focus({preventScroll:true});
+    }
+    return;
+  }
+  if(e.target.dataset.pick){
+    const id = e.target.dataset.pick;
+    if(e.target.checked){
+      if(st.selectedReceipts.length >= 4){ e.target.checked = false; notify(t("最多同时对比 4 张结算单","Up to 4 receipts")); return; }
+      if(!st.selectedReceipts.includes(id)) st.selectedReceipts.push(id);
+    } else {
+      st.selectedReceipts = st.selectedReceipts.filter(x=>x!==id);
+    }
+    render();
+    document.querySelector(`[data-pick="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+  }
+});
+
+document.addEventListener("click", e=>{
+  const el = e.target.closest("button,[data-detail]");
+  if(!el || !el.isConnected || el.disabled) return;
+  if((st.hidden || st.locked) && !el.closest(".curtain"))return;
+  if(modal.open && el.dataset.act!=="hide")return;
+  modalOrigin=el;
+  if(el.dataset.metric){
+    clearNames();st.metric=el.dataset.metric;render();return;
+  }
+  if(el.dataset.exclude)el.dataset.act="exclude";
+  if(el.dataset.themeSet){ st.theme = el.dataset.themeSet; render(); return; }
+  if(el.dataset.lang){ st.en = el.dataset.lang === "en"; render(); return; }
+  if(el.dataset.mode){ st.dark = el.dataset.mode === "dark"; render(); return; }
+  if(el.dataset.width){ st.narrow = el.dataset.width === "narrow"; render(); return; }
+  if(el.dataset.nav){
+    const same=el.dataset.nav===st.nav && !st.detail;
+    navigate(el.dataset.nav);
+    if(same)focusControl(controlId(el));return;
+  }
+  if(el.dataset.sub){
+    if(st.sub[st.nav]===el.dataset.sub)return;
+    st.sub[st.nav]=el.dataset.sub;st.detail=null;st.originGroup=null;render(0);return;
+  }
+  if(el.dataset.go){ const [n,s] = el.dataset.go.split(":"); navigate(n,s==="main"?undefined:s,el); return; }
+  if(el.dataset.detail){ const [type,id] = el.dataset.detail.split(":"); openDetail(type,id,el); return; }
+  if(el.dataset.report){ st.reportPeriod = el.dataset.report; render(); return; }
+  if(el.dataset.buddy != null){ st.buddyColor = Number(el.dataset.buddy); render(); return; }
+  if(el.dataset.grp != null){ st.groupIdx = Number(el.dataset.grp); render(); return; }
+
+  if(isReadonly() && (el.dataset.sw || ["repeat-receipt","delete-receipt","clear-local","wipe-local"].includes(el.dataset.act))) return;
+  if(el.dataset.sw){
+    const op = el.dataset.sw;
+    const status=st.stopwatch.status;
+    if(op==="start" && status!=="idle" || op==="resume" && status!=="paused" ||
+       (op==="pause" || op==="sim") && status!=="running" || op==="finish" && status==="idle") return;
+    if(op==="start"){ st.stopwatch = {...st.stopwatch, status:"running", sec:0, keys:0, clicks:0, meters:0}; startTick(); }
+    if(op==="pause"){ st.stopwatch.status = "paused"; clearInterval(watchTimer); watchTimer = null; }
+    if(op==="resume"){ st.stopwatch.status = "running"; startTick(); }
+    if(op==="sim"){ st.stopwatch.keys+=60; st.stopwatch.clicks+=12; st.stopwatch.meters+=8.0; }
+    if(op==="finish"){
+      clearInterval(watchTimer); watchTimer = null;
+      st.stopwatch.status = "idle";
+      notify(t("模拟结算完成，正在展示样例结算单","Demo finished. Showing a sample receipt."));
+      clearNavigation();
+      st.nav="stopwatch";
+      st.sub.stopwatch="history";
+      openDetail("receipt","r124",el);
+      return;
+    }
+    render(); return;
+  }
+
+  switch(el.dataset.act){
+    case "reset": clearPrivateUI();st=initialState();render(0);break;
+    case "back":goBack();break;
+    case "hide":enterHide();break;
+    case "exit-hide":
+      openModal({
+        title:t("退出保护并返回匿名首页？","End protection and return to Today?"),
+        body:`<p>${st.paused||st.noInput?t("当前暂停或监听限制仍然有效。","Counting restrictions will remain in effect."):st.pauseWithHide?t("将解除本次隐藏附加的暂停。","Counting paused by hiding will resume."):t("全局统计将继续。","Global counting will continue.")} ${t("秒表不会自动继续。","Timers stay paused.")}</p>`,
+        primaryText:t("确认退出","End protection"),danger:true,onConfirm:exitHide
+      });break;
+    case "pause-hidden":st.pauseWithHide=true;render();break;
+    case "lock":st.locked=true;clearPrivateUI();render();break;
+    case "unlock":st.locked=false;render(0);if(!st.hidden)focusControl(null);break;
+    case "hotkey":st.hotkey=!st.hotkey;render();break;
+    case "toggle-pause":
+      if(st.noInput)break;
+      st.paused=!st.paused;
+      if(st.paused)interrupt();
+      clearNames();render();break;
+    case "toggle-float":st.floating=!st.floating;render();break;
+    case "recover-input":st.noInput=false;st.scenario="normal";render();break;
+    case "pause-apps":st.appsPaused=true;render();break;
+    case "revoke-shortcuts":
+    case "stop-time":{
+      const shortcut=el.dataset.act==="revoke-shortcuts";
+      openModal({title:shortcut?t("撤销快捷键统计授权？","Revoke shortcut access?"):t("停止应用时长统计？","Stop app duration tracking?"),
+        body:`<p>${shortcut?t("停止全局及各应用的快捷键统计，逐键授权不变。","Stop global and per-app shortcut tracking. Per-key access is unchanged."):t("不再累计各应用的活跃及前台时长。","Stop counting active and foreground time for all apps.")} ${t("保留已有记录。","Existing records are kept.")}</p>`,
+        primaryText:shortcut?t("撤销授权","Revoke"):t("停止统计","Stop"),danger:true,
+        onConfirm:()=>{if(shortcut)st.shortcutsOn=false;else st.timeOn=false;render();}});
+      break;
+    }
+    case "off-apps":
+    case "revoke-key":
+    case "exclude":{
+      const a=DATA.apps.find(item=>item.id===el.dataset.exclude);
+      const off=el.dataset.act==="off-apps";
+      const title=off?t("关闭全部应用统计？","Turn off all app statistics?"):a?t(`完全排除 ${a.name}？`,`Fully exclude ${a.name}?`):t("撤销 Visual Studio Code 的逐键授权？","Revoke per-key access for Visual Studio Code?");
+      const body=off?t("停止新增应用记录，保留排除规则。全局统计按原设置运行。","Stop app recording and keep exclusions. Global settings stay unchanged."):a?t("该应用的新输入将不计入全局、应用、任务、成长和共享。","Exclude new activity from all counts, tasks, progress and sharing."):t("停止记录该应用的逐键次数，其他授权保持不变。","Stop per-key counts for this app. Other permissions stay unchanged.");
+      openModal({title,body:`<p>${body} ${t("已有历史保留。","Past records are retained.")}</p>`,danger:true,primaryText:off?t("关闭统计","Turn off"):a?t("完全排除","Exclude"):t("撤销授权","Revoke"),
+        onConfirm:()=>{
+          if(off){st.appsOn=false;st.timeOn=false;}
+          if(a)st.excluded.push(a.id);
+          if(!a || a.id==="app1")st.perKey=false;
+          render();notify(t("已收紧权限，历史保留","Access restricted. History retained."));
+        }});
+      break;
+    }
+    case "all-groups":st.originGroup=null;render(0);break;
+    case "verify":st.unverified=false;st.groups=st.groups.map(g=>g==="active"?"paused":g);render();break;
+    case "pause-sharing":
+    case "withdraw":{
+      const i=Number(el.dataset.group), pause=el.dataset.act==="pause-sharing";
+      if(!["active","paused"].includes(st.groups[i]))break;
+      openModal({title:pause?t(`暂停向「${groupName(i)}」共享？`,`Pause sharing with ${groupName(i)}?`):t(`撤回我在「${groupName(i)}」的共享？`,`Withdraw my sharing in ${groupName(i)}?`),
+        body:`<p>${pause?t("暂停后保留授权和已有成绩。未发批次作废，在途请求仍可能送达。","Keep consent and past scores. Unsent batches expire. In-flight requests may arrive."):t("立即停止本机发送，申请删除本人的共享成绩。删除无法撤销，需等待服务回执。其他成员的授权不变。","Stop sending from this device and request permanent deletion of your shared scores. Wait for a matching receipt. Other members’ consent is unchanged.")}</p>`,
+        primaryText:pause?t("暂停共享","Pause sharing"):t("确认撤回","Withdraw"),danger:true,
+        onConfirm:()=>{st.groups[i]=pause?"paused":"pending";render();}});
+      break;
+    }
+    case "mismatch":
+      notify(t("回执不匹配，继续等待确认","Receipt did not match. Still pending."));break;
+    case "retry-save":
+    case "resolve-withdraw":{
+      const i=Number(el.dataset.group), retry=el.dataset.act==="retry-save";
+      if(st.groups[i] !== (retry?"unsaved":"pending") || st.unverified)break;
+      st.groups[i]=retry?"paused":"revoked";render();
+      notify(retry?t("暂停设置已保存，仍保持停发","Pause saved. Sharing stays paused."):t("模拟回执匹配，撤回已完成","Simulated receipt matched. Sharing withdrawn."));break;
+    }
+
+    case "recommend":st.tip=true; render(); document.getElementById("tip")?.focus();break;
+    case "reveal-names":
+      if(st.revealNames){ st.revealNames = false; render(); return; }
+      openModal({
+        title:t("临时显示应用名称？","Show app names temporarily?"),
+        body:`<p>${t("仅在当前排行显示。切换页面、失焦或紧急隐藏后会立即恢复匿名。","Names appear here only until you navigate away, blur, or hide.")}</p>`,
+        primaryText:t("临时显示","Show names"),
+        onConfirm:()=>{ st.revealNames = true; render(); }
+      });
+      break;
+    case "share-center":
+      openModal({
+        title:t("分享中心预览（独立窗口）","Share Center (Standalone Window)"),
+        body:`<p>${t("默认仅包含日期与按键总量，不包含具体按键、应用明细或任务记录。","Defaults to date and key totals only — no keys, apps, or tasks.")}</p><div class="muted-box"><strong>${t("本周累计 79,060 键 · 214.6 m","79,060 keys · 214.6 m")}</strong></div>`,
+        cancelOnly:true
+      });
+      break;
+    case "compare-ranges":
+      openModal({title:t("双区间对比（原型示意）","Dual-Range Compare"),body:`<p>${t("完整客户端支持任意两段北京自然日区间对比，统计口径与 V1.7.3 一致。","Compare any two Beijing date ranges using existing formulas.")}</p>`,cancelOnly:true});
+      break;
+    case "compare-receipts":
+      if(st.selectedReceipts.length<2 || st.selectedReceipts.length>4) return;
+      st.comparisonBase=st.selectedReceipts[0];
+      openDetail("comparison","compare",el);
+      break;
+    case "repeat-receipt":{
+      const receipt=DATA.receipts.find(r=>r.id===st.detail?.id);
+      if(!receipt || st.stopwatch.status!=="idle") return;
+      clearNavigation();
+      st.detail=null; st.nav="stopwatch"; st.sub.stopwatch="timer";
+      st.stopwatch={...st.stopwatch,cat:receipt.cat,status:"running",sec:0,keys:0,clicks:0,meters:0};
+      startTick(); notify(t("已仅带入类别开始新任务","Started new task (category only)")); render(); break;
+    }
+    case "delete-receipt":{
+      const receipt=DATA.receipts.find(r=>r.id===st.detail?.id);
+      if(!receipt) return;
+      openModal({
+        title:t(`删除结算单 #${receipt.num}？`,`Delete receipt #${receipt.num}?`),
+        body:`<p>${t("仅删除当前这一张本机结算单，不影响全局统计、应用记录或好友榜。此操作不可撤销。","Removes only this receipt locally. Global, app, and group scores are unaffected.")}</p>`,
+        primaryText:t("永久删除","Delete"), danger:true,
+        onConfirm:()=>{
+          if(isReadonly() || st.detail?.type!=="receipt" || st.detail.id!==receipt.id) return;
+          goBack();
+          notify(t("已演示删除流程，样例数据保持不变","Delete preview complete. Samples are unchanged."));
+        }
+      });
+      break;
+    }
+    case "clear-local":
+      openModal({
+        title:t("清空全部结算单？","Clear all receipts?"),
+        body:`<p>${t("将删除全部已结算单据，未结算草稿与常用类别保留。","Removes all completed receipts. Draft and favorite categories stay.")}</p>`,
+        primaryText:t("确认清空","Clear all"), danger:true,
+        onConfirm:()=>{ if(!isReadonly()) notify(t("已演示清空流程，样例数据保持不变","Clear preview complete. Samples are unchanged.")); }
+      });
+      break;
+    case "wipe-local":
+      openModal({
+        title:t("清空本机全部历史？","Wipe local history?"),
+        body:`<p>${t("将清除本机历史、草稿、全部结算单与常用类别。默认焦点在「取消」，回车不会直接删除。","Clears local history, draft, receipts, and favorites. Focus defaults to Cancel.")}</p>`,
+        primaryText:t("确认清空","Wipe"), danger:true,
+        onConfirm:()=>{ if(!isReadonly()) notify(t("已演示清空流程，样例数据保持不变","Clear preview complete. Samples are unchanged.")); }
+      });
+      break;
+    case "open-game":
+      openModal({title:t("烦恼粉碎机","Worry Crusher"),body:`<p>${t("独立轻量减压小游戏窗口，游戏期间自动排除键鼠统计。","Runs in its own window with input counting paused.")}</p>`,cancelOnly:true});
+      break;
+    case "pair-info":
+      openModal({title:t("双人猜默契规则","Pair Guess Rules"),body:`<p>${t("每局单独确认授权字段，第三人不可见。撤回或解散互不影响。","Each match requires separate consent and is hidden from third parties.")}</p>`,cancelOnly:true});
+      break;
+    case "backup-info":
+      openModal({title:t("备份与同步目录","Backup & Sync Folder"),body:`<p>${t("沿用 V1.7.3 格式与校验机制，仅同步全局历史，不含应用与任务数据。","Uses existing verified format — global history only.")}</p>`,cancelOnly:true});
+      break;
+  }
+});
+
+document.addEventListener("keydown",e=>{
+  if(e.code==="KeyH" && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && st.hotkey){
+    e.preventDefault();
+    if(!e.repeat)enterHide();
+    return;
+  }
+  if(modal.open)return;
+  if(st.hidden || st.locked){
+    if(e.key==="Tab"){
+      const list=[...document.querySelectorAll(".curtain button")];
+      const index=list.indexOf(document.activeElement);
+      e.preventDefault();list[(index+(e.shiftKey?-1:1)+list.length)%list.length].focus();
+    }
+    return;
+  }
+  if(e.key==="Escape" && !e.repeat && !e.target.matches("select,input") && trail.length){
+    e.preventDefault();goBack();
+  }
+});
+
+render();
+})();
+</script>
+</body>
+</html>

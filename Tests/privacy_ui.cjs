@@ -779,7 +779,7 @@ async function main(){
     p.on("pageerror",e=>errors.push(e.message));
     await p.setContent('<!doctype html><html><body><div id="app"></div></body></html>');
     for(const file of ["css","js"]){
-      const source=path.join(root,"Windows/src/studio/privacy."+file);
+      const source=path.join(root,"Tests/fixtures/v173/privacy."+file);
       if(file==="css")await p.addStyleTag({path:source});else await p.addScriptTag({path:source});
     }
     const results=await p.evaluate(runShared);
@@ -809,7 +809,7 @@ async function runWindowsHost(p, results) {
         return guard.state.protected ? <PrivacyCover guard={guard} total={55} en={false}/> : <main>匿名首页</main>;
       }
       window.sessionTest=()=>root.render(<Session/>);
-      window.tool=opts=>root.render(<Privacy options={opts} onAction={q=>log.push(q)}/>);
+      window.tool=opts=>root.render(<Privacy key={opts.page} options={opts} onAction={q=>log.push(q)}/>);
       window.gate=show=>root.render(<Gate show={show}/>);
       window.cover=(total,groups)=>root.render(<PrivacyCover guard={{
         state:{groups,unconfirmedRemovals:1},run:(action,args)=>window.log.push({action,...args})
@@ -913,27 +913,30 @@ async function runWindowsHost(p, results) {
       apps:[{id:"idX",name:"Synthetic-X",mode:2,rows:[{date:"2026-12-20",keys:5}]}]};
     tool({page:"home"});
   });
-  const find=key=>p.locator(`[data-do="${key}"]`);
-  await find("appPause").click();
-  await p.waitForFunction(()=>hostData.appPaused===false && !document.querySelector('[data-do="appPause"]'));
-  await find("more").click();
-  await p.getByRole("menuitem",{name:"仅暂停应用统计"}).click();
-  await find("appPause").waitFor();
-  await find("reveal").click();
+  const find=name=>p.getByRole("button",{name,exact:true});
+  const more=()=>p.locator("summary").click();
+  await more();
+  await find("恢复应用统计").click();
+  await p.waitForFunction(()=>hostData.appPaused===false);
+  await more();
+  await find("仅暂停应用统计").click();
+  await p.waitForFunction(()=>hostData.appPaused===true);
+  await find("临时显示名称").click();
   await p.keyboard.press("Escape");
   if((await p.locator("body").innerText()).includes("Synthetic-X"))throw Error("cancelled reveal");
-  await find("reveal").click();
-  await p.getByRole("dialog").getByRole("button",{name:"临时显示名称"}).click();
+  await find("临时显示名称").click();
+  await p.getByRole("dialog").getByRole("button",{name:"确认",exact:true}).click();
   await p.getByText("Synthetic-X",{exact:true}).waitFor();
   await p.evaluate(()=>window.dispatchEvent(new Event("kmr-anonymize")));
   if((await p.locator("body").innerText()).includes("Synthetic-X"))throw Error("stale reveal");
-  await find("reveal").click();
-  await p.getByRole("dialog").getByRole("button",{name:"临时显示名称"}).click();
+  await find("临时显示名称").click();
+  await p.getByRole("dialog").getByRole("button",{name:"确认",exact:true}).click();
   await p.getByText("Synthetic-X",{exact:true}).waitFor();
   await p.evaluate(()=>hostEvents["privacy-session-locked"]());
+  await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   if((await p.locator("body").innerText()).includes("Synthetic-X"))throw Error("session left a visible app name");
   await p.evaluate(()=>tool({page:"center"}));
-  await find("appPause").click();
+  await find("恢复应用统计").click();
   await p.waitForFunction(()=>hostData.appPaused===false);
   if(!await p.evaluate(()=>log.filter(q=>q.action==="appPause").map(q=>q.value).join()==="false,true,false"))throw Error("pause directions");
   await p.evaluate(()=>{
@@ -942,11 +945,11 @@ async function runWindowsHost(p, results) {
     },apps:[]};
     tool({page:"board",en:true});
   });
-  await find("wkKey:A").first().click();
-  await find("wkSize:30").click();
-  if(await p.locator(".wk-stick").count()!==30) throw Error("weekly host trend");
+  await p.locator('[data-insight="rankA"]').first().click();
+  await p.getByText("30 days",{exact:true}).click();
+  if(await p.getByRole("slider",{name:"Inspect date"}).getAttribute("max")!=="29") throw Error("weekly host trend");
   await p.evaluate(()=>tool({page:"weekly",en:true}));
-  await find("wkShare").click();
+  await find("Share report").click();
   await p.waitForFunction(()=>log.some(q=>q.action==="weekShare" && q.from==="2026-12-14" && q.to==="2026-12-20" && !q.apps));
   results.push({ids:"W-Win",evidence:"React host weekly board, trend and restricted share request",limit:"Tauri bridge simulated"});
   results.push({ids:"F4-Win",evidence:"真实 React 隐私宿主、菜单及显名确认，Esc 取消、跨窗口匿名、三处暂停方向",limit:"Tauri 通道模拟，WebView2 实机待验"});

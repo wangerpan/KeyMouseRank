@@ -3,12 +3,4 @@ declare module "*?raw" {
   export default text;
 }
 
-declare function mountKMRStudio(
-  root: ShadowRoot,
-  source: object,
-  send: (action: string, png?: string, extra?: string) => void,
-): {
-  command(name: string, value?: string): void;
-  dispose(): void;
-  feedback(text: string): void;
-};
+declare module "*/studio/motion.js" {}

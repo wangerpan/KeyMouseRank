@@ -1,26 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import {flushSync} from "react-dom";
 import { listen } from "@tauri-apps/api/event";
-import { acknowledgePrivacyWipe } from "./components/Privacy";
-import { TaskDialog } from "./components/TaskDialog";
-
-interface Summary {
-  today: string;
-  revision: number;
-  protected: boolean;
-  fault: string;
-  paused: boolean;
-  showPause: boolean;
-  hotkey: boolean;
-  wipeReceipt?: string;
-  unconfirmedRemovals?: number;
-  groups?: Array<{sharing?: boolean; privacy: {blocked: boolean; identityVerified: boolean; staleLeave: boolean; pending: unknown[];
-    unsaved?: boolean; remote?: {sharing?: boolean; challengeSharing?: boolean; sharePlatform?: boolean} | null}}>;
-}
+import { privacyRequest, groupRisk, type Status as Summary } from "./components/privacyRequest";
+import { TaskDialog,cancelPendingAction } from "./components/TaskDialog";
 
 const native = "__TAURI_INTERNALS__" in window;
 const request = (action: string, data: object = {}) =>
-  invoke<Summary>("privacy_request", {request: {action, page:"summary", ...data}});
+  privacyRequest<Summary>({action,page:"summary",...data});
 
 // Do not make sensitive fields interactive until the native input gate is closed.
 // Serialize transitions so a delayed unmount cannot re-enable input on another form.
@@ -59,13 +45,17 @@ export function usePrivacy(conceal: () => void, open: (page?:"weekly"|"tasks",id
   const callbacks = useRef({conceal, open});
   callbacks.current = {conceal, open};
   function cover(sessionLocked = false) {
+    window.dispatchEvent(new Event("kmr-anonymize"));
     sequence.current++;
+    cancelPendingAction();
     document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach(dialog => dialog.close("cancelled"));
-    setPauseOpen(false);
-    callbacks.current.conceal();
-    // A session boundary must never flash presentation controls while the native read is pending.
-    setState(previous => previous && {...previous, protected:true,
-      fault: sessionLocked ? "locked" : previous.fault});
+    flushSync(()=>{
+      setPauseOpen(false);
+      callbacks.current.conceal();
+      // A session boundary must never flash presentation controls while a native read is pending.
+      setState(previous => previous && {...previous, protected:true,
+        fault: sessionLocked ? "locked" : previous.fault});
+    });
   }
   async function run(action: string, data: object = {}) {
     if (action === "hide") cover();
@@ -78,8 +68,7 @@ export function usePrivacy(conceal: () => void, open: (page?:"weekly"|"tasks",id
     try {
       const next = await request(action, data);
       if (seq !== sequence.current) return;
-      if (next.wipeReceipt) await acknowledgePrivacyWipe(next);
-      if (seq !== sequence.current) return;
+
       if (next.protected && !current.current?.protected) cover(next.fault === "locked");
       setState(next);
       setError(false);
@@ -94,9 +83,10 @@ export function usePrivacy(conceal: () => void, open: (page?:"weekly"|"tasks",id
       listen("privacy-hidden", () => {cover(); read();}),
       listen("privacy-session-locked", () => {cover(true); read();}),
       listen("privacy-dismissed", () => {
+        window.dispatchEvent(new Event("kmr-anonymize"));
+        cancelPendingAction();
         document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach(dialog=>dialog.close("cancelled"));
-        callbacks.current.conceal();
-        setPauseOpen(false);
+        flushSync(()=>{callbacks.current.conceal();setPauseOpen(false)});
         void request("cancelPick").catch(()=>{});
       }),
       listen("privacy-changed", read),
@@ -149,9 +139,7 @@ export function PrivacyCover({guard, en, total}: {
   const t = (zh: string, english: string) => en ? english : zh;
   if (!state || state.fault === "locked") return <main aria-live="polite">{t("隐私保护中","Privacy protected")}</main>;
   const items = state.groups?.reduce((count,g) => count + g.privacy.pending.length,0);
-  const unknown = state.groups?.filter(({privacy: p,sharing}) => !p.identityVerified || p.staleLeave || p.blocked || p.unsaved ||
-    (!sharing && p.remote?.sharing === true && p.pending.length === 0) ||
-    p.remote?.sharing == null || p.remote.challengeSharing == null || p.remote.sharePlatform == null).length;
+  const unknown=state.groups?.filter(groupRisk).length;
   return <main style={{minHeight:"100vh",display:"grid",placeContent:"center",justifyItems:"center",gap:15}}>
     <h1>{t("演示保护中","Presentation protection")}</h1>
     <p>{(frozen ?? total).toLocaleString()} {frozen === null ? t("次按键 · 实时更新","key presses · live") :
@@ -168,8 +156,8 @@ export function PrivacyCover({guard, en, total}: {
     {confirm && <TaskDialog label={t("退出演示保护","End protection")} cancel={()=>setConfirm(false)}>
       <strong>{t("退出保护并返回匿名首页？","Return to anonymous home?")}</strong>
       <div className="task-actions">
-        <button data-safe className="btn" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button>
         <button className="btn btn-primary" onClick={()=>void run("endShow")}>{t("确认退出","End protection")}</button>
+        <button data-safe className="btn" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button>
       </div>
     </TaskDialog>}
   </main>;

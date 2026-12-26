@@ -1,4 +1,5 @@
 import { Privacy, type PrivacyAction, type PrivacyOptions } from "./components/Privacy";
+import { requiresReview } from "./components/privacyRequest";
 import { usePrivacy, PrivacyCover, PauseOptions } from "./usePrivacy";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -11,7 +12,7 @@ import { InsightView, insightLabels, type InsightTab } from "./components/Insigh
 import { useEffect, useRef, useState } from "react";
 import { api, listenActivityTick, listenFriendsUpdated } from "./api";
 import type { DashboardSnapshot, FriendsStateSnapshot, GroupInvitation, ShortcutDef } from "./types";
-import { computeFunSummary, formatDayLabel } from "./utils/metrics";
+import { formatDayLabel } from "./utils/metrics";
 import {
   APPEARANCE_OPTIONS,
   getThemeMeta,
@@ -98,6 +99,13 @@ function NavIcon({ tab }: { tab: Tab | "board" | "tasks" | "apps" | "center" | "
         </svg>
       );
     case "closet":
+      return <svg {...common} aria-hidden="true">
+        <ellipse cx="4.5" cy="10" rx="1.8" ry="2.5" transform="rotate(-25 4.5 10)"/>
+        <ellipse cx="9" cy="5.5" rx="1.7" ry="2.6"/>
+        <ellipse cx="15" cy="5.5" rx="1.7" ry="2.6"/>
+        <ellipse cx="19.5" cy="10" rx="1.8" ry="2.5" transform="rotate(25 19.5 10)"/>
+        <path d="M12 11c-2.4 0-3.2 1.9-5.5 4.5C4 18.4 6 22 9 21l3-.8 3 .8c3 1 5-2.6 2.5-5.5C15.2 12.9 14.4 11 12 11Z"/>
+      </svg>;
     case "journey":
       return (
         <svg {...common}>
@@ -122,24 +130,36 @@ export function App() {
   const [insight,setInsight] = useState<{entry:InsightTab;initialDays:number}|null>(null);
   const [tab, selectTab] = useState<Tab>("today");
   const [route, setRoute] = useState<PrivacyOptions | null>(null);
+  const [taskTabs,setTaskTabs]=useState<HTMLDivElement|null>(null);
   const [navigationID, nextNavigation] = useState(0);
   const [reportScope,setReportScope]=useState<ReportScope>({period:"year",mergeExternal:true});
-  const [visibleTool,setVisibleTool] = useState<PrivacyOptions["page"]>();
-  const source = useRef<{id?:string;scroll:number} | null>(null);
+  const [visibleTool,showTool] = useState<PrivacyOptions["page"]>();
+  const [hasToolParent,setToolParent]=useState(false);
+  const [taskView,setTaskView]=useState<PrivacyAction["taskView"]>();
+  function setVisibleTool(page?:PrivacyOptions["page"],nested=false,view?:PrivacyAction["taskView"]){
+    showTool(page);
+    setToolParent(nested);
+    setTaskView(view);
+  }
+  type Origin={tab:Tab;route:PrivacyOptions|null;id?:string;scroll:number;group?:string};
+  const stack=useRef<Origin[]>([]);
+  const restore=useRef(0);
   function rememberSource() {
-    if (route) return;
-    source.current={id:(document.activeElement as HTMLElement)?.dataset.origin,
-                    scroll:document.querySelector(".content-scroll")?.scrollTop||0};
+    restore.current++;
+    const id=(document.activeElement as HTMLElement)?.dataset.origin;
+    stack.current.push({tab,route,id,scroll:document.querySelector(".content-scroll")?.scrollTop||0,
+      group:tab==="friends"?friends?.activeGroupId??undefined:undefined});
   }
   const [homeVersion, rebuildHome] = useState(0);
   const [returnFocus, setReturnFocus] = useState<string>();
   function setTab(next:Tab) {
-    source.current=null;setVisibleTool(undefined);
+    restore.current++;stack.current=[];setVisibleTool(undefined);
     setRoute(null);
     setReturnFocus(undefined);
     setDayDetail(null);
     setInsight(null);
     selectTab(next);
+    document.querySelector(".content-scroll")?.scrollTo(0,0);
   }
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const portrait = useCompanionPortrait(snapshot?.historyRevision);
@@ -153,10 +173,14 @@ export function App() {
     setThemeMenuOpen(false);
     rebuildHome(value=>value+1);
     setTab("today");
-  }, (page,id) => openPrivacy(page ?? "center",id));
-  const openPrivacy = (page: PrivacyOptions["page"], id?: string) => {
+  }, (page,id) => {
+    setTab(page==="weekly"?"annual":"today");
+    if(page==="weekly")stack.current=[{tab:"annual",route:null,scroll:0}];
+    openPrivacy(page??"center",id,false);
+  });
+  const openPrivacy = (page: PrivacyOptions["page"], id?: string, remember=true) => {
     setInsight(null); setDayDetail(null); setStudio(null);
-    rememberSource();setVisibleTool(page);setReturnFocus(undefined);
+    if(remember)rememberSource();setVisibleTool(page);setReturnFocus(undefined);
     // A nested detail may still have the same parent route. Explicit sidebar
     // navigation starts that route again, unlike theme or snapshot updates.
     nextNavigation(value=>value+1);
@@ -173,17 +197,17 @@ export function App() {
     switch (req.action) {
       case "weekClose": closeWeek();break;
       case "weekShare":
-        if (snapshot && !guard.state?.protected && req.from && req.to && req.history===snapshot.historyRevision) {
-          return shareWeek(snapshot,req.from,req.to);
+        if (snapshot && visibleTool==="weekly" && !guard.state?.protected && req.from && req.to && req.history===snapshot.historyRevision && req.revision!=null) {
+          return shareWeek(snapshot,req.from,req.to,req.revision);
         }
         return Promise.reject(new Error("Invalid range"));
-      case "header": setVisibleTool(req.page);break;
+      case "header": setVisibleTool(req.page,req.nested,req.taskView);break;
       case "navigate":
         if (req.page === "tasks" && (req.from !== undefined || req.to !== undefined)) {
           if (typeof req.from !== "string" || req.from !== req.to || !isValidCompletionDay(req.from, guard.state?.today)) {
             return;
           }
-          rememberSource();
+          nextNavigation(v=>v+1);rememberSource();
           setVisibleTool("tasks");
           setReturnFocus(req.focus);
           // A day drill-down cannot inherit a receipt or reopen a prior selection.
@@ -191,7 +215,7 @@ export function App() {
           document.querySelector(".content-scroll")?.scrollTo(0, 0);
           break;
         }
-        rememberSource();setVisibleTool(req.page);
+        nextNavigation(v=>v+1);rememberSource();setVisibleTool(req.page);
         setReturnFocus(req.focus);
         setRoute({page:req.page ?? "center",id:req.id,metric:req.metric,from:req.from,to:req.to});
         document.querySelector(".content-scroll")?.scrollTo(0,0);
@@ -200,20 +224,49 @@ export function App() {
       case "pause": guard.pause(); break;
       case "reset": setTab("today"); break;
       case "back": {
-        const origin=source.current;
-        source.current=null;
-        setRoute(null);
-        setVisibleTool(undefined);
-        if (origin) requestAnimationFrame(()=>{
+        const origin=stack.current.pop();
+        if(!origin)return;
+        const valid=!origin.group||friends?.activeGroupId===origin.group;
+        const mark=++restore.current;
+        selectTab(origin.tab);
+        setRoute(origin.route);
+        setVisibleTool(origin.route?.page);
+        nextNavigation(v=>v+1);
+        const deadline=performance.now()+1000;
+        const restoreSource=()=>{
+          if(mark!==restore.current)return;
           const scroller=document.querySelector(".content-scroll");
-          scroller?.scrollTo(0,origin.scroll);
-          if (origin.id) scroller?.querySelector<HTMLElement>(`[data-origin="${CSS.escape(origin.id)}"]`)?.focus({preventScroll:true});
-        });
+          if(!scroller||document.querySelector("dialog[open]"))return;
+          if(document.activeElement!==document.body&&document.activeElement?.isConnected)return;
+          if(scroller.querySelector("[aria-busy=true]")&&performance.now()<deadline){
+            requestAnimationFrame(restoreSource);return;
+          }
+          if(valid)scroller?.scrollTo(0,origin.scroll);
+          const control=valid&&origin.id?scroller?.querySelector<HTMLElement>(`[data-origin="${CSS.escape(origin.id)}"]`):null;
+          (control?.getClientRects().length?control:document.querySelector<HTMLElement>(".topbar-title"))?.focus({preventScroll:true});
+        };
+        requestAnimationFrame(restoreSource);
         break;
       }
       case "settings": case "friends": setTab(req.action); break;
     }
   }
+  const back=()=>{
+    if(!window.dispatchEvent(new Event("kmr-tool-back",{cancelable:true})))return;
+    privacyAction({action:"back"});
+  };
+  useEffect(()=>{
+    const key=(e:KeyboardEvent)=>{
+      if(e.defaultPrevented||guard.state?.protected||document.querySelector("dialog[open]")||
+         e.isComposing||e.repeat||insight||dayDetail)return;
+      if(e.key!=="Escape"&&e.key!=="BrowserBack"&&!(e.altKey&&e.key==="ArrowLeft"))return;
+      if(themeMenuOpen){setThemeMenuOpen(false);return}
+      if((e.target as HTMLElement)?.matches?.("input,textarea,select,[contenteditable]"))return;
+      if(route||stack.current.length){e.preventDefault();back()}
+    };
+    window.addEventListener("keydown",key);
+    return ()=>window.removeEventListener("keydown",key);
+  },[route,guard.state?.protected,themeMenuOpen,insight,dayDetail,friends?.activeGroupId]);
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const prevSedentaryRef = useRef(false);
   const [floatingEnabled, setFloatingEnabled] = useState(false);
@@ -273,7 +326,7 @@ export function App() {
 
     let unlisten: (() => void) | undefined;
     void listenActivityTick(refreshSnapshot).then((fn) => {
-      unlisten = fn;
+      if(active) unlisten=fn; else fn();
     });
 
     let unlistenFriends: (() => void) | undefined;
@@ -285,7 +338,7 @@ export function App() {
         // Ignore transient sync fetch errors
       }
     }).then((fn) => {
-      unlistenFriends = fn;
+      if(active) unlistenFriends=fn; else fn();
     });
 
     const intervalId = window.setInterval(() => {
@@ -416,8 +469,11 @@ export function App() {
   const toolTitles:Partial<Record<PrivacyOptions["page"],string>>={
     board:t("键帽风云榜","Key charts",lang),weekly:t("个人周报","Weekly report",lang),changes:t("应用变化分析","App changes",lang),
     keyWeek:t("键帽详情","Key details",lang),distribution:t("按键的应用分布","Key by app",lang),changeDay:t("变化详情","Change details",lang),
-    tasks:t("键鼠秒表","Stopwatch",lang),receipt:t("任务结算单","Task receipt",lang),apps:t("应用统计","App statistics",lang),
-    detail:t("应用详情","App details",lang),reverse:t("操作分布","Distribution",lang),compare:t("对比与趋势","Compare & trends",lang)
+    tasks:t("键鼠秒表","Stopwatch",lang),apps:t("应用统计","App statistics",lang),
+    receipt:taskView==="compare"?t("结算单对比","Compare receipts",lang):
+      taskView==="history"?t("任务记录","Task history",lang):t("任务结算单","Task receipt",lang),
+    detail:t("应用详情","App details",lang),reverse:t("操作分布","Distribution",lang),compare:t("对比与趋势","Compare & trends",lang),
+    local:t("本机数据","Local data",lang),access:t("应用权限","App permissions",lang)
   };
   const dark = appearanceId === "dark" || (appearanceId === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   if (!guard.state) return <div role="status" style={{padding:30}}>
@@ -440,7 +496,7 @@ export function App() {
   const circumference = 2 * Math.PI * 14;
   const unlockedShortcuts = Object.keys(snapshot.unlockedShortcuts).length;
   const totalShortcuts = catalog.length || 85;
-  const fun = computeFunSummary([snapshot.current], snapshot.estimatedMetersPerPoint);
+
 
   const applyThemeChange = async (nextTheme?: ThemeId, nextAppearance?: AppearanceId) => {
     const s = snapshot.settings;
@@ -472,10 +528,35 @@ export function App() {
     atlas: t("图鉴成就", "Atlas", lang),
     friends: t("好友榜", "Friends", lang),
     closet: t("桌面伙伴", "Companions", lang),
-    journey: t("成长与收藏", "Growth & medals", lang),
+    journey: t("成长与徽章", "Growth & medals", lang),
     settings: t("设置", "Settings", lang),
   };
 
+  const section=route?(tool==="tasks"||tool==="receipt"?"tasks":
+    ["center","access","local","sharing"].includes(tool??route.page)?"center":"rhythm"):
+    ["rhythm","history","annual"].includes(tab)?"rhythm":["closet","atlas","journey"].includes(tab)?"closet":tab;
+  const titles={...tabTitles,rhythm:t("统计洞察","Insights",lang),closet:t("伙伴与收藏","Companions & collection",lang),
+    tasks:t("键鼠秒表","Stopwatch",lang),center:t("隐私中心","Privacy center",lang)};
+  const groups=[
+    [t("工作与数据","Work & data",lang),["today","rhythm","tasks"]],
+    [t("趣味与社交","Fun & social",lang),["closet","friends"]],
+    [t("隐私与系统","Privacy & system",lang),["center","settings"]]
+  ] as const;
+  type Destination=Tab|"tasks"|"center"|"board"|"apps"|"sharing"|"local"|"access";
+  const navigate=(id:Destination)=>{
+    if(id==="tasks"||id==="center"||id==="board"||id==="apps"||id==="sharing"||id==="local"||id==="access"){
+      setTab("today");openPrivacy(id,undefined,false);
+    } else setTab(id);
+  };
+  const sub: [Destination,string][]=section==="rhythm"?[
+    ["rhythm",t("节奏与趋势","Rhythm & trends",lang)],["board",toolTitles.board!],["apps",toolTitles.apps!],["annual",tabTitles.annual]
+  ]:section==="closet"?[["closet",tabTitles.closet],["journey",tabTitles.journey],["atlas",t("快捷键图鉴","Shortcut atlas",lang)]]:
+    section==="center"?[["center",t("隐私概览","Overview",lang)],["access",t("应用权限","App permissions",lang)],
+      ["sharing",t("数据共享","Sharing",lang)],["local",t("本机数据","Local data",lang)]]:[];
+  const segment=section==="rhythm"?(route?(["board","keyWeek","distribution"].includes(tool??route.page)?"board":
+    tool==="weekly"?"annual":"apps"):tab==="history"?"rhythm":tab):tool??tab;
+  const nested=route&&(hasToolParent||tool!==route.page);
+  const risk=guard.error||requiresReview(guard.state);
   return (
     <div className="app-shell" data-theme={themeId} data-appearance={appearanceId}>
       <aside className="sidebar">
@@ -487,127 +568,24 @@ export function App() {
           </div>
         </div>
 
-        <div className="nav-group">
-          <div className="nav-group-label">{t("个人统计", "Personal", lang)}</div>
-          {(["today", "rhythm", "history", "annual", "atlas"] as Tab[]).map((id) => (
-            <button
-              key={id}
-              className={`nav-btn ${(!route && tab === id) || (tool==="weekly" && id==="annual") ? "active" : ""}`}
-              onClick={() => setTab(id)}
-            >
-              <NavIcon tab={id} />
-              {tabTitles[id]}
-            </button>
-          ))}
-          <button className={"nav-btn"+(tool==="board" || tool==="keyWeek"?" active":"")} onClick={()=>openPrivacy("board")}>
-            <NavIcon tab="board"/>{t("键帽风云榜","Key charts",lang)}
-          </button>
-        </div>
-
-        <div className="nav-group">
-          <div className="nav-group-label">{t("社交挑战", "Social", lang)}</div>
-          <button
-            className={`nav-btn ${!route && tab === "friends" ? "active" : ""}`}
-            onClick={() => setTab("friends")}
-          >
-            <NavIcon tab="friends" />
-            {tabTitles.friends}
-          </button>
-          <button className={"nav-btn"+(!route && tab==="journey"?" active":"")} onClick={()=>setTab("journey")}>
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="9" r="7"/><path d="M8 15 6 22l6-3 6 3-2-7"/></svg>
-            {tabTitles.journey}
-          </button>
-          <button className={"nav-btn"+(!route && tab==="closet"?" active":"")} onClick={()=>setTab("closet")}>
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="15" rx="6"/><path d="M8 10v2m8-2v2m-6 3q2 2 4 0M12 5V2"/></svg>
-            {t("桌面伙伴","Companions",lang)}
-            {portrait && <img src={portrait} width={26} height={26} alt="" style={{marginLeft:"auto", marginBlock:-5}} />}
-          </button>
-          <button className="nav-btn" onClick={()=>{window.dispatchEvent(new Event("kmr-anonymize"));setStudio({template:"classic"})}}>
-            <NavIcon tab="journey" />{t("分享中心", "Share Center",lang)}
-          </button>
-        </div>
-
-        <div className="nav-group">
-          <div className="nav-group-label">{t("系统", "System", lang)}</div>
-          <button
-            className={`nav-btn ${!route && tab === "settings" ? "active" : ""}`}
-            onClick={() => setTab("settings")}
-          >
-            <NavIcon tab="settings" />
-            {tabTitles.settings}
-          </button>
-          {([
-            ["tasks", t("键鼠秒表","Stopwatch",lang)],
-            ["apps", t("应用统计","App statistics",lang)],
-            ["center", t("隐私中心","Privacy center",lang)]
-          ] as const).map(([page,label])=>{
-            const active=route && tool && (page==="center"?["center","access","sharing","local"].includes(tool):
-              page==="apps"?["apps","detail","reverse","compare","distribution","changes","changeDay"].includes(tool):["tasks","receipt"].includes(tool));
-            return <button key={page} className={"nav-btn"+(active?" active":"")} aria-current={active?"page":undefined}
-              onClick={()=>openPrivacy(page)}><NavIcon tab={page}/>{label}</button>;
-          })}
-        </div>
-
-        <div className="sidebar-widgets">
-          <div className="sidebar-mini-card" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <svg width="36" height="36" viewBox="0 0 36 36" style={{ flexShrink: 0 }}>
-              <circle
-                cx="18"
-                cy="18"
-                r="14"
-                fill="none"
-                stroke="rgba(var(--primary-rgb), 0.18)"
-                strokeWidth="4.5"
-              />
-              <circle
-                cx="18"
-                cy="18"
-                r="14"
-                fill="none"
-                stroke="var(--primary)"
-                strokeWidth="4.5"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={circumference * (1 - focusProgress)}
-                transform="rotate(-90 18 18)"
-              />
-            </svg>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontWeight: 700 }}>今日专注环</div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
-                活跃 {activeMinutes} 分钟
-              </div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
-                快捷键 {unlockedShortcuts}/{totalShortcuts}
-              </div>
-            </div>
-          </div>
-
-          <div className="sidebar-mini-card alt">
-            <div className="row-bar">
-              <span style={{ fontSize: 12, fontWeight: 700 }}>
-                连续活跃 {snapshot.streak.currentStreak} 天
-              </span>
-              <span style={{ fontSize: 11, color: "var(--secondary)", fontVariantNumeric: "tabular-nums" }}>
-                最长 {snapshot.streak.longestStreak} 天
-              </span>
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3, fontVariantNumeric: "tabular-nums" }}>
-              今日 {snapshot.current.presses.toLocaleString()} 键 · {fun.trackLapsText ?? "0 圈"}
-            </div>
-          </div>
-        </div>
-
-        <div style={{ fontSize: 11, color: "var(--text-muted)", textAlign: "center", padding: "4px 6px 2px" }}>
-          仅统计运行期汇总 · 零原始按键落盘
+        {groups.map(([label,items])=><div className="nav-group" key={label}>
+          <div className="nav-group-label">{label}</div>
+          {items.map(id=><button key={id} className={"nav-btn"+(section===id?" active":"")}
+            aria-current={section===id?"page":undefined} onClick={()=>{if(section!==id||nested)navigate(id)}}>
+            <NavIcon tab={id}/>{titles[id]}
+            {id==="center"&&risk&&<span role="img" aria-label={t("有待核对项目","Review needed",lang)} className="r3-dot"/>}
+            {id==="closet"&&portrait&&<img src={portrait} width={24} height={24} alt="" style={{marginLeft:"auto"}}/>}
+          </button>)}
+        </div>)}
+        <div className="r3-footer">
+          <strong>{statusText}</strong> · {snapshot.current.presses.toLocaleString()} {t("键","keys",lang)} · ≈ {cursorMeters(snapshot.current,snapshot.estimatedMetersPerPoint).toFixed(1)} m
+          <div>{t("仅统计运行且已授权的时段","Only while active and authorized",lang)}</div>
         </div>
       </aside>
-
       <main className="main-area">
         <header className="topbar">
-          {route && <button className="btn" aria-label={t("返回","Back",lang)} title={t("返回","Back",lang)}
-            onClick={()=>guard.state?.fault==="preview"?setRoute(null):window.dispatchEvent(new Event("kmr-tool-back"))}><NavIcon tab="back"/></button>}
-          <h1 className="topbar-title">{route ? toolTitles[tool ?? route.page] ?? t("隐私中心","Privacy center",lang) : tabTitles[tab]}</h1>
+          {(stack.current.length>0||nested)&&!insight&&!dayDetail&&<button className="btn" aria-label={t("返回","Back",lang)} title={t("返回","Back",lang)} onClick={back}><NavIcon tab="back"/></button>}
+          <h1 className="topbar-title" tabIndex={-1}>{nested&&tool?toolTitles[tool]??titles[section]:titles[section]}</h1>
           {!route && <span style={{ color: "var(--text-muted)", fontSize: 13 }}>{formatDayLabel(snapshot.today)}</span>}
 
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexWrap:"wrap", justifyContent:"end", gap: 8 }}>
@@ -686,22 +664,70 @@ export function App() {
             </div>
 
             <button className="btn btn-primary" onClick={()=>{window.dispatchEvent(new Event("kmr-anonymize"));setStudio({template:"classic"})}}>
-              {t("生成分享卡", "Share Card", lang)}
+              {t("分享中心", "Share center", lang)}
             </button>
           </div>
         </header>
 
+        {sub.length>0&&!insight&&!dayDetail&&!nested&&<div className="r3-tabs r3-hub" role="tablist" aria-label={titles[section]}>
+          {sub.map(([id,title])=><button key={id} role="tab" aria-selected={id===segment} onClick={()=>{if(id!==segment){
+              if(section==="center"){
+                setVisibleTool(id as PrivacyOptions["page"]);
+                setRoute({page:id as PrivacyOptions["page"]});
+                nextNavigation(v=>v+1);document.querySelector(".content-scroll")?.scrollTo(0,0)
+              }else navigate(id)
+            }}}>{title}</button>)}
+        </div>}
+        {section==="tasks"&&<div ref={setTaskTabs}/>}
         <div className="content-scroll">
           {guard.error && <p role="alert">{t("保护状态待核对，操作可能未保存。","Review protection. The change may not be saved.",lang)}</p>}
           <PauseOptions guard={guard} en={en}/>
           {route ? guard.state.fault==="preview" ?
             <section className="card"><button className="btn" onClick={()=>setRoute(null)}>{t("返回","Back",lang)}</button>
             {t("浏览器预览不访问本机输入或隐私数据，请在桌面客户端管理。","Privacy settings are available in the desktop app.",lang)}</section>
-            : <Privacy key={navigationID} options={{...route,en,dark}} onAction={privacyAction}/> : <>
+            : <Privacy key={navigationID} options={{...route,en,dark}} onAction={privacyAction} taskTabs={taskTabs}/> : <>
           {insight&&<InsightView {...insight} snapshot={snapshot} lang={lang} catalog={catalog} close={()=>setInsight(null)}/>}
           {!insight && <>
           {tab === "closet" && <ShareCard key={snapshot.historyRevision} snapshot={snapshot} template="closet" catalog={catalog} close={()=>setTab("today")}/>}
           {tab === "today" && guard.state.fault!=="preview" && <Privacy key={homeVersion} options={{page:"home",en,dark,focus:returnFocus}} onAction={privacyAction}/>}
+          {tab==="today"&&<div className="r3-today">
+          <div className="r3-card" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <svg width="36" height="36" viewBox="0 0 36 36" style={{ flexShrink: 0 }}>
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke="rgba(var(--primary-rgb), 0.18)"
+                strokeWidth="4.5"
+              />
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke="var(--primary)"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                strokeDashoffset={circumference * (1 - focusProgress)}
+                transform="rotate(-90 18 18)"
+              />
+            </svg>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 700 }}>{t("今日专注环","Today’s focus",lang)}</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                {activeMinutes} {t("活跃分钟","active minutes",lang)}
+              </div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                {t("快捷键","Shortcuts",lang)} {unlockedShortcuts}/{totalShortcuts}
+              </div>
+            </div>
+          </div>
+
+            <div className="r3-row">
+              {(["annual","atlas","closet","friends"] as const).map(id=><button className="btn" data-origin={id} key={id} onClick={()=>{rememberSource();selectTab(id);document.querySelector(".content-scroll")?.scrollTo(0,0)}}><NavIcon tab={id}/>{tabTitles[id]}</button>)}
+            </div></div>}
           {tab === "today" && <FirstWeekNotice snapshot={snapshot} lang={lang} start={async()=>setSnapshot(await api.setCollectActivity(true))} onFirstWeek={()=>setInsight({entry:"profile",initialDays:7})}/>}
           {tab === "today" && (
             <TodayView
@@ -709,16 +735,21 @@ export function App() {
               catalog={catalog}
               lang={lang}
               onDismissSedentary={async () => setSnapshot(await api.dismissSedentaryBanner())}
-              onOpenReport={() => setTab("annual")}
-              onOpenAtlas={() => setTab("atlas")}
+              onOpenReport={() => {rememberSource();selectTab("annual")}}
+              onOpenAtlas={() => {rememberSource();selectTab("atlas")}}
               onWeekly={page=>openPrivacy(page)}
               onDistribution={metric=>privacyAction({action:"navigate",page:"reverse",metric})}
             />
           )}
+          {(tab==="history"||tab==="rhythm")&&<div className="segmented" style={{marginBottom:16}}>
+            {(["rhythm","history"] as const).map(id=><button key={id} className={"seg-btn"+(id===tab?" active":"")} onClick={()=>setTab(id)}>{tabTitles[id]}</button>)}
+          </div>}
           {tab === "rhythm" && <RhythmView snapshot={snapshot} lang={lang} />}
           {tab === "history" && <HistoryView snapshot={snapshot} />}
           {tab === "annual" && <AnnualReportView scope={reportScope} setScope={setReportScope} openWeek={()=>openPrivacy("weekly")} snapshot={snapshot} lang={lang} />}
-          {tab === "atlas" && <AtlasView snapshot={snapshot} catalog={catalog} />}
+          {tab==="journey"&&!dayDetail&&<div className="r3-card r3-row" style={{marginBottom:14}}><strong>{t("工作日连胜","Workday streak",lang)} · {snapshot.streak.currentStreak} {t("天","days",lang)}</strong>{t("最长","Longest",lang)} {snapshot.streak.longestStreak} {t("天","days",lang)}</div>}
+          {tab==="settings"&&<button className="btn" style={{marginBottom:12}} onClick={()=>setStudio({template:"classic"})}>{t("分享中心","Share center",lang)}</button>}
+          {tab === "atlas" && <AtlasView snapshot={snapshot} catalog={catalog} en={en}/>}
           {tab === "friends" && (
             <FriendsView
               snapshot={snapshot}

@@ -873,63 +873,60 @@ extension KeyMouseRankTests {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.orderBack(nil)
-        func web(_ view:NSView) -> WKWebView? {
-            if let wk = view as? WKWebView { return wk }
-            for child in view.subviews { if let wk = web(child) {return wk} }
-            return nil
+        // The retained image renderer must never become an interactive subview.
+        func embeddedPage(_ view:NSView) -> Bool {
+            view is WKWebView || view.subviews.contains(where:embeddedPage)
         }
-        for _ in 0..<100 {
-            try await Task.sleep(nanoseconds:100_000_000)
-            if let wk = web(host), let count = try? await wk.evaluateJavaScript("document.querySelectorAll('[data-keycap]').length") as? Int, count > 0 {
-                XCTAssertEqual(count, 8)
-                let all = try await wk.evaluateJavaScript("""
-                    document.querySelector('[data-act="showAlbum"]').click()
-                    document.querySelectorAll('.album [data-keycap]').length
-                    """)
-                XCTAssertEqual(all as? Int, 102)
-                let rendered = try await wk.evaluateJavaScript("document.querySelector('canvas').toDataURL().startsWith('data:image/png')")
-                XCTAssertEqual(rendered as? Bool, true)
-                _ = try await wk.evaluateJavaScript("""
-                    document.querySelector('[data-act="back"]').click()
-                    document.querySelector('[data-act="sc:open:buddy"]').click()
-                    """)
-                defer { ShareWindow.closeEditor() }
-                for _ in 0..<70 {
-                    try await Task.sleep(nanoseconds:100_000_000)
-                    guard let editor = NSApp.windows.compactMap({$0 as? ShareWindow}).first,
-                          let view = editor.contentView, let wk = web(view),
-                          let loaded = try? await wk.evaluateJavaScript("!!document.querySelector('[data-act=\"sc:browse\"]')") as? Bool,
-                          loaded else { continue }
-                    XCTAssertTrue(editor.styleMask.contains([.closable,.titled,.resizable,.miniaturizable]))
-                    XCTAssertNotNil(editor.standardWindowButton(.closeButton))
-                    XCTAssertGreaterThanOrEqual(view.bounds.width, editor.contentMinSize.width)
-                    XCTAssertGreaterThanOrEqual(view.bounds.height, editor.contentMinSize.height)
-                    XCTAssertNil(editor.sheetParent)
-                    XCTAssertNil(window.attachedSheet)
-                    let templates = try await wk.evaluateJavaScript("""
-                        window.editor.command("browse")
-                        document.querySelectorAll('[data-thumb]').length
-                        """)
-                    XCTAssertEqual(templates as? Int, 17)
-                    let noModals = try await wk.evaluateJavaScript("""
-                        window.editor.command("back")
-                        getComputedStyle(document.querySelector(".scPage .page-title")).display === "none" &&
-                        getComputedStyle(document.querySelector(".scFooter")).display === "none" &&
-                        document.querySelectorAll('dialog,[data-act="sc:exit"]').length === 0 && !!document.querySelector('select[data-sc="palette"]')
-                        """)
-                    XCTAssertEqual(noModals as? Bool, true)
-                    let close = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-                        modifierFlags: .command, timestamp: 0, windowNumber: editor.windowNumber, context: nil,
-                        characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
-                    XCTAssertTrue(editor.performKeyEquivalent(with: close))
-                    XCTAssertFalse(editor.isVisible)
-                    return
-                }
-                XCTFail("Share center did not open in a separate native window")
-                return
-            }
+        let raster = CardRasterizer()
+        defer { raster.clear() }
+        let day = ["day":store.today,"presses":4,"keys":["A":4]] as [String:Any]
+        var sample:[String:Any] = ["today":store.today, "template":"closet","theme":"sakura","days":[day],"current":day,
+                                  "level":1,"dates":[store.today],"earned":["days.1":store.today],
+                                  "levelTitle":"1","keyTotals":["A":5001],"extras":[String:Any]()]
+        func draw(_ choice:StudioSettings = StudioSettings()) async throws -> Drawing {
+            try await raster.raster(JSONSerialization.data(withJSONObject:sample),choice)
         }
-        XCTFail("The local wardrobe did not finish rendering")
+        let closet = try await draw()
+        let roles = try XCTUnwrap(closet.outfit?.roles.map(\.id))
+        XCTAssertEqual(Set(roles).count,102)
+        let page = try await raster.thumbnails(Array(roles.prefix(8)),"plain")
+        XCTAssertEqual(page.count,8)
+        let album = try await raster.thumbnails(roles,"styled")
+        XCTAssertEqual(album.count,102)
+        XCTAssertFalse(embeddedPage(host))
+        XCTAssertTrue(closet.png.hasPrefix("data:image/png"))
+        sample["template"] = "classic"
+        let poster = try await draw()
+        XCTAssertEqual(poster.templates.count,17)
+        XCTAssertFalse(poster.png.isEmpty)
+        sample = ["template":"localWeek","days":1,"from":"2026-12-21","to":"2026-12-26",
+                  "totals":["keys":["value":1234,"days":1],"meters":["value":5678,"days":1]]]
+        let week = try await draw()
+        XCTAssertEqual(week.fields.filter{$0.checked == true}.map(\.id),["keys"])
+        XCTAssertTrue(week.alt.contains("1,234"))
+        XCTAssertFalse(week.alt.contains("5,678"))
+        XCTAssertTrue(week.templates.isEmpty)
+        let empty = try await draw(StudioSettings(on:[]))
+        XCTAssertTrue(empty.png.isEmpty)
+        let selected = try await draw(StudioSettings(on:["meters"]))
+        XCTAssertTrue(selected.alt.contains("5,678"))
+        XCTAssertFalse(selected.alt.contains("1,234"))
+        ShareWindow.present(ShareView(activity:store,theme:.sakura,template:"buddy"))
+        defer { ShareWindow.closeEditor() }
+        let editor = try XCTUnwrap(NSApp.windows.compactMap { $0 as? ShareWindow }.first)
+        let view = try XCTUnwrap(editor.contentView)
+        XCTAssertFalse(embeddedPage(view))
+        XCTAssertTrue(editor.styleMask.contains([.closable,.titled,.resizable,.miniaturizable]))
+        XCTAssertNotNil(editor.standardWindowButton(.closeButton))
+        XCTAssertGreaterThanOrEqual(view.bounds.width,editor.contentMinSize.width)
+        XCTAssertGreaterThanOrEqual(view.bounds.height,editor.contentMinSize.height)
+        XCTAssertNil(editor.sheetParent)
+        XCTAssertNil(window.attachedSheet)
+        let close = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,
+            timestamp:0,windowNumber:editor.windowNumber,context:nil,characters:"w",
+            charactersIgnoringModifiers:"w",isARepeat:false,keyCode:13))
+        XCTAssertTrue(editor.performKeyEquivalent(with:close))
+        XCTAssertFalse(editor.isVisible)
     }
 }
 
@@ -1187,157 +1184,169 @@ extension KeyMouseRankTests {
         try activity.privacy.persist(policy)
         let controller = AppController(activity:activity)
         let friends = controller.friends
-        let panel = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,route:PrivacyRoute(page:"home"))
-        let host = NSHostingView(rootView:panel)
-        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:810,height:600),styleMask:[.titled],backing:.buffered,defer:false)
+        let home = VStack {
+            NativeSafetyBar(activity:activity,friends:friends,controller:controller)
+            NativeHomeRanking(activity:activity,friends:friends,controller:controller)
+        }
+        var host = NSHostingView(rootView:AnyView(home.environment(\.accessibilityEnabled,true)))
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:890,height:780),styleMask:[.titled],backing:.buffered,defer:false)
         window.contentView = host
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.orderBack(nil)
-        func web(_ view:NSView) -> WKWebView? {
-            if let web = view as? WKWebView { return web }
-            for child in view.subviews { if let web = web(child) { return web } }
-            return nil
-        }
-        func loaded(_ selector:String) async throws -> WKWebView {
-            for _ in 0..<550 {
-                try await Task.sleep(nanoseconds:4_000_000)
-                if let view = web(host) {
-                    // This synthetic window is ordered behind the user's work. WebKit may
-                    // suspend visibility even when the host is running on the main thread.
-                    _ = try? await view.evaluateJavaScript("""
-                        if (document.hidden && window.panel) {
-                          Object.defineProperty(document,'hidden',{value:false});
-                          document.dispatchEvent(new Event("visibilitychange"));
-                        }
-                    """)
+
+        // Inspect only this synthetic host. SwiftUI virtual accessibility
+        // elements do not necessarily conform to NSAccessibilityProtocol.
+        func labels(_ root:NSObject) -> String {
+            var seen = Set<ObjectIdentifier>()
+            func collect(_ item:NSObject) -> [String] {
+                guard seen.insert(ObjectIdentifier(item)).inserted else { return [] }
+                var values = ["accessibilityLabel","accessibilityTitle","accessibilityValue"].compactMap { name -> String? in
+                    guard item.responds(to:NSSelectorFromString(name)) else { return nil }
+                    return item.value(forKey:name) as? String
                 }
-                if let view = web(host),
-                   let ready = try? await view.evaluateJavaScript("!!document.querySelector('[data-do=\"\(selector)\"]')") as? Bool,
-                   ready { return view }
+                if item.responds(to:NSSelectorFromString("accessibilityChildren")),
+                   let children = item.value(forKey:"accessibilityChildren") as? [NSObject] {
+                    values += children.flatMap { collect($0) }
+                }
+                return values
             }
-            if let view = web(host) {
-                let diagnostic = try? await view.evaluateJavaScript("[document.readyState,typeof window.mountKMRPrivacy,typeof window.panel,document.visibilityState,!!window.webkit?.messageHandlers?.privacy].join('|')")
-                XCTFail("Missing synthetic control " + selector + " " + String(describing: diagnostic))
-            } else { XCTFail("Missing privacy WebView") }
-            throw PrivacyFailure.unavailable
+            return collect(root).joined(separator:" ")
+        }
+        func web(_ view:NSView) -> Bool {
+            view is WKWebView || view.subviews.contains(where:web)
+        }
+        func render(_ page:String,id:String? = nil,metric:String? = nil,completionDay:String? = nil) async throws {
+            let route = PrivacyRoute(page:page,id:id,metric:metric,completionDay:completionDay,navigationID:UUID())
+            controller.workspace.privacy = route
+            host = NSHostingView(rootView:AnyView(PrivacyPanel(activity:activity,friends:friends,controller:controller,
+                theme:.sakura,route:route).id(route.navigationID).environment(\.accessibilityEnabled,true)))
+            window.contentView = host
+            try await Task.sleep(nanoseconds:80_000_000)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertFalse(web(host))
+            XCTAssertGreaterThan(host.bounds.height,0)
+            XCTAssertEqual(controller.workspace.privacy?.page,page)
         }
         let readyAt = ProcessInfo.processInfo.systemUptime
-        let home = try await loaded("rank:0")
-        print("KMR_PERF home_ms", (ProcessInfo.processInfo.systemUptime-readyAt)*1000)
-        XCTAssertFalse(home.configuration.websiteDataStore.isPersistent)
-        let body = try await home.evaluateJavaScript("document.body.innerText") as? String ?? ""
-        XCTAssertFalse(body.contains("Example Private"))
-        XCTAssertTrue(body.contains("仅历史") || body.contains("History only"))
-        let alias = (activity.privacy.snapshot(["page":"home"])["apps"] as? [[String:Any]])?.first?["id"] as? String
-        XCTAssertNotNil(alias)
-        let detailAt = ProcessInfo.processInfo.systemUptime
-        host.rootView = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,route:PrivacyRoute(page:"detail",id:alias))
-        // Back is visible before the first native read has finished.
-        let detail = try await loaded("reverse:clicks")
-        print("KMR_PERF detail_ms", (ProcessInfo.processInfo.systemUptime-detailAt)*1000)
-        let detailBody = try await detail.evaluateJavaScript("document.body.innerText") as? String ?? ""
-        XCTAssertTrue(detailBody.contains("Example Private"))
-        _ = try await detail.evaluateJavaScript("document.querySelector('[data-do=\"compare\"]').click()")
-        let comparison = try await loaded("removeApp:0")
-        let total = try await comparison.evaluateJavaScript("document.querySelector('.series > b').innerText") as? String
-        XCTAssertTrue(total?.contains("14") == true)
+        for _ in 0..<60 where !labels(host).contains(r3t("仅历史","History only")) {
+            try await Task.sleep(nanoseconds:10_000_000)
+            host.layoutSubtreeIfNeeded()
+        }
+        print("KMR_SYNTHETIC home_ms",(ProcessInfo.processInfo.systemUptime-readyAt)*1000)
+        XCTAssertFalse(web(host))
+        XCTAssertTrue(labels(host).contains(r3t("仅历史","History only")))
+        XCTAssertFalse(labels(host).contains("Example Private"))
+        // Exercise 40 combinations on the real SwiftUI controls. Override the
+        // XCTest process argument domain only. Never persist an appearance or language.
+        do {
+            let defaults = UserDefaults.standard
+            let domain = UserDefaults.argumentDomain
+            let original = defaults.volatileDomain(forName:domain)
+            func arguments(_ values:[String:Any]) {
+                defaults.removeVolatileDomain(forName:domain)
+                defaults.setVolatileDomain(values,forName:domain)
+            }
+            defer { arguments(original) }
+            let revision = activity.privacy.revision
+            var cases = 0
+            for lang in [AppLanguage.zhHans,.en] {
+                var fixture = original
+                fixture[L10n.defaultsKey] = lang.rawValue
+                arguments(fixture)
+                XCTAssertEqual(L10n.isEnglish,lang == .en)
+                for theme in AppTheme.allCases {
+                    for scheme in [ColorScheme.light,.dark] {
+                        for width in [CGFloat(620),CGFloat(950)] {
+                            window.setContentSize(NSSize(width:width,height:680))
+                            host.rootView = AnyView(home.tint(theme.primary).environment(\.colorScheme,scheme)
+                                .environment(\.accessibilityEnabled,true).id(cases))
+                            for _ in 0..<100 where !labels(host).contains(r3t("仅历史","History only")) {
+                                try await Task.sleep(nanoseconds:5_000_000)
+                                host.layoutSubtreeIfNeeded()
+                            }
+                            let text = labels(host)
+                            XCTAssertTrue(text.contains(r3t("仅历史","History only")))
+                            XCTAssertTrue(text.contains(r3t("隐私中心","Privacy Center")))
+                            XCTAssertFalse(text.contains("Example Private"))
+                            XCTAssertFalse(web(host))
+                            XCTAssertEqual(activity.privacy.revision,revision)
+                            XCTAssertLessThanOrEqual(host.fittingSize.width,width+1)
+                            cases += 1
+                        }
+                    }
+                }
+            }
+            XCTAssertEqual(cases,40)
+        }
+        let alias = try XCTUnwrap(activity.privacy.snapshot(["page":"home"]).r3List("apps").first?["id"] as? String)
+        XCTAssertEqual(activity.privacy.snapshot(["page":"home","reveal":true]).r3List("apps").first?.r3Text("id"),alias)
+        XCTAssertNotEqual(alias,"only")
+        try await render("detail",id:alias)
+        // Scroll view contents are virtualized in this test host. Exercise the
+        // production native queries and commands separately from layout.
+        let detail = try await activity.privacyRequest(["action":"read","page":"detail","detailId":alias],friends:friends)
+        XCTAssertEqual(detail.r3List("apps").first?.r3Text("name"),"Example Private 1")
+        try await render("compare")
         let trend = try await activity.privacyRequest(["page":"compare","action":"read","compareIds":["only"],
             "rangeStart":RankDay.key(),"rangeEnd":RankDay.key()],friends:friends)
         XCTAssertNil(trend["groups"])
+        XCTAssertEqual(trend.r3List("apps").first?.r3List("rows").first?.r3Int("keys"),14)
         do {
             _ = try await activity.privacyRequest(["page":"compare","action":"compact","value":true],friends:friends)
             XCTFail("Comparison must be read only")
         } catch PrivacyFailure.denied {}
-        // New host routes discard transient home aliases. Re-enter from the
-        // sidebar, open a detail, then select the same sidebar destination.
-        host.rootView = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,
-            route:PrivacyRoute(page:"apps",navigationID:UUID()))
-        let list = try await loaded("detail:0")
-        let expired = activity.privacy.snapshot(["page":"detail","detailId":alias ?? ""])
-        XCTAssertTrue((expired["apps"] as? [[String:Any]])?.isEmpty == true)
-        _ = try await list.evaluateJavaScript("document.querySelector('[data-do=\"detail:0\"]').click()")
-        _ = try await loaded("reverse:clicks")
-        host.rootView = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,
-            route:PrivacyRoute(page:"apps",navigationID:UUID()))
-        let reopenedList = try await loaded("detail:0")
-        XCTAssertTrue(reopenedList === list)
-        let centerAt = ProcessInfo.processInfo.systemUptime
-        host.rootView = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,route:PrivacyRoute(page:"center"))
-        let center = try await loaded("compact")
-        print("KMR_PERF center_ms", (ProcessInfo.processInfo.systemUptime-centerAt)*1000)
-        XCTAssertTrue(detail === center)
-        _ = try await center.evaluateJavaScript("document.querySelector('[data-do=\"compact\"]').click()")
-        for _ in 0..<30 {
-            try await Task.sleep(nanoseconds:50_000_000)
-            if activity.privacy.state.compact { break }
-        }
+        activity.privacy.discardSurface()
+        try await render("apps")
+        XCTAssertTrue(activity.privacy.snapshot(["page":"detail","detailId":alias]).r3List("apps").isEmpty)
+        try await render("center")
+        _ = try await activity.privacyRequest(["page":"center","action":"compact","value":true,"revision":activity.privacy.revision],friends:friends)
         XCTAssertTrue(activity.privacy.state.compact)
-        let focus = try await center.evaluateJavaScript("document.activeElement.dataset.do")
-        XCTAssertEqual(focus as? String,"compact")
-        // Exercise Swift's real snapshot and mutation bridge in an isolated store.
-        let primary = try await center.evaluateJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--primary')")
-        XCTAssertFalse((primary as? String ?? "").isEmpty)
+        #if KMR_FIXTURES
+        try activity.fixtureWatchAvailable(true)
+        defer { try? activity.fixtureWatchAvailable(false) }
+        try await render("access")
         for expected in [true,false] {
-            _ = try await center.evaluateJavaScript("document.querySelector('[data-do=\"appPause\"]').click()")
-            for _ in 0..<100 {
-                let value = try await center.evaluateJavaScript("document.querySelector('[data-do=\"appPause\"]').getAttribute('aria-checked')")
-                if (value as? String) == String(expected) { break }
-                try await Task.sleep(nanoseconds:10_000_000)
-            }
+            _ = try await activity.privacyRequest(["action":"appPause","value":expected,"revision":activity.privacy.revision,"page":"access"],friends:friends)
             XCTAssertEqual(activity.privacy.state.appPaused,expected)
-            let snapshot = activity.privacy.snapshot(["page":"home"])
-            XCTAssertEqual(snapshot["appPaused"] as? Bool,expected)
             XCTAssertTrue(activity.privacy.state.enabled)
         }
-        #if KMR_FIXTURES
+        try await render("sharing")
+        try await render("local")
+        try activity.fixtureWatchAvailable(false)
         try watch(activity.privacy,"start",0)
         activity.privacy.countTask { $0.keys=123 }
         try watch(activity.privacy,"pause",75)
-        host.rootView = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,route:PrivacyRoute(page:"tasks"))
-        let clock = try await loaded("task:finish")
-        let readOnly = try await clock.evaluateJavaScript(#"document.querySelector('[data-do="task:finish"]').disabled"#)
-        XCTAssertEqual(readOnly as? Bool,true)
-        try activity.fixtureWatchAvailable(true)
-        defer { try? activity.fixtureWatchAvailable(false) }
-        _ = try await clock.evaluateJavaScript("void window.panel.refresh()")
-        // A concurrent native revision refresh may supersede our manual read.
-        var enabled=false
-        for _ in 0..<100 {
-            let ready = try await clock.evaluateJavaScript(#"!!document.querySelector('[data-do="task:finish"]:enabled')"#)
-            if ready as? Bool == true { enabled=true;break }
-            try await Task.sleep(nanoseconds:10_000_000)
+        try await render("tasks")
+        let draft = try XCTUnwrap(activity.privacy.state.taskDraft)
+        func finish() async throws -> R3Data {
+            try await activity.privacyRequest(["action":"task","op":"finish","id":draft.id,"confirmed":true,
+                "page":"tasks","receiptId":draft.id,"revision":activity.privacy.revision],friends:friends)
         }
-        XCTAssertTrue(enabled)
-        _ = try await clock.evaluateJavaScript("document.querySelector('[data-do=\"task:finish\"]').click()")
-        let receipt = try await loaded("taskDelete")
-        let text = try await receipt.evaluateJavaScript("document.querySelector('.ticket').innerText") as? String ?? ""
-        XCTAssertTrue(text.contains("00:01:15") && text.contains("123"))
+        do { _ = try await finish();XCTFail("Stopped monitoring must block settlement") } catch PrivacyFailure.denied {}
+        try activity.fixtureWatchAvailable(true)
+        let receipt = try await finish()
+        XCTAssertEqual(receipt.r3Item("receipt").r3Int("keys"),123)
+        XCTAssertEqual(receipt.r3Item("receipt").r3Number("seconds"),75)
         XCTAssertNil(activity.privacy.state.taskDraft)
         XCTAssertEqual(activity.privacy.state.taskHistory?.count,1)
+        try await render("tasks",id:draft.id)
+        XCTAssertTrue(controller.workspace.canGoBack)
+        controller.workspace.goBack()
+        XCTAssertEqual(controller.workspace.visibleTool,"tasks")
         try watch(activity.privacy,"start",100,kind:1)
         try watch(activity.privacy,"finish",125)
-        func press(_ key:String) async throws {
-            let view = try await loaded(key)
-            _ = try await view.evaluateJavaScript("document.querySelector('[data-do=\"\(key)\"]').click()")
-        }
-        host.rootView = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,
-                                     route:PrivacyRoute(page:"tasks",metric:"review",navigationID:UUID()))
-        let review = try await loaded("taskRow:1")
-        let totals = try await review.evaluateJavaScript("document.querySelector('.tr-numbers').innerText") as? String
-        XCTAssertTrue(totals?.contains("00:01:40")==true && totals?.contains("123")==true)
-        try await press("taskPick")
-        try await press("ticket:0")
-        try await press("ticket:1")
-        try await press("taskCompare")
-        let taskComparison = try await loaded("taskView:0")
-        let diff = try await taskComparison.evaluateJavaScript("document.querySelector('.tr-compare').innerText") as? String
-        XCTAssertTrue(diff?.contains("+00:00:50")==true)
-        host.rootView = PrivacyPanel(activity:activity,friends:friends,controller:controller,theme:.sakura,
-                                     route:PrivacyRoute(page:"tasks",completionDay:RankDay.key(),navigationID:UUID()))
-        let daily = try await loaded("ticket:1")
-        let period = try await daily.evaluateJavaScript(#"document.querySelector('[data-field="taskPeriod"]').value"#)
-        XCTAssertEqual(period as? String,"custom")
+        try await render("tasks",metric:"review")
+        let ids = try XCTUnwrap(activity.privacy.state.taskHistory).reversed().map(\.id)
+        let comparison = try await activity.privacyRequest(["page":"tasks","action":"read","taskIds":ids],friends:friends)
+        XCTAssertEqual(comparison.r3Item("taskSummary").r3Number("seconds"),100)
+        let records = comparison.r3List("taskCompare")
+        XCTAssertEqual(records.count,2)
+        XCTAssertEqual(TaskMeasure.seconds.delta(records.last ?? [:],records.first ?? [:]),"+00:00:50")
+        XCTAssertEqual(TaskMeasure.allCases.count,12)
+        XCTAssertNil(TaskMeasure.clickRate.value(["seconds":0.9,"clicks":123]))
+        try await render("tasks",completionDay:RankDay.key())
+        XCTAssertEqual(controller.workspace.privacy?.completionDay,RankDay.key())
         #endif
     }
 }

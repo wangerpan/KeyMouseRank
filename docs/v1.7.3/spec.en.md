@@ -1,6 +1,6 @@
 # V1.7.3 · My work records
 
-R1 implementation baseline for macOS and Windows · [Verification](implementation.md#english-summary) · [Detailed requirements](roadmap_and_spec.md) · [Series](../v1.7/README.md) · [Next](../v1.7.4/spec.en.md)
+R1 implementation baseline for macOS and Windows · [Verification](implementation.md#english-summary) · [Detailed requirements](roadmap_and_spec.md) · [Series](../v1.7/README.md) · [Next](../v1.7.4/spec.en.md) · [Journal (V1.7.5)](../v1.7.5/spec.en.md)
 
 Start in Stopwatch. Keep Timer and History and add Review. The default review covers this Beijing week through today. Filter by completion date, preset categories and elapsed time. History retains ten receipts per page. Totals, averages, category shares, longest tasks and trends cover all matches. Count each completed ID once on its Beijing end date. Do not split overnight tasks or add their totals to daily activity. Paused, discarded and unfinished drafts stay out of every aggregate.
 

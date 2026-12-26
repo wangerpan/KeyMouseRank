@@ -14,7 +14,9 @@ function keycapWearTier(count: number): { label: string; target: number; tierCol
 export function AtlasView({
   snapshot,
   catalog,
+  en=false,
 }: {
+  en?:boolean;
   snapshot: DashboardSnapshot;
   catalog: ShortcutDef[];
 }) {
@@ -71,12 +73,21 @@ export function AtlasView({
       .sort((a, b) => b[1] - a[1]);
   }, [lifetimeKeys]);
 
+  const locked=catalog.filter(item=>!unlockedSet.has(item.id));
+  const week=Math.floor((Date.parse(snapshot.today+"T00:00:00Z")+3*86400000)/604800000);
+  const suggested=locked[week%locked.length];
   const totalCount = catalog.length;
   const unlockedCount = catalog.filter((c) => unlockedSet.has(c.id)).length;
   const pct = totalCount > 0 ? Math.round((unlockedCount / totalCount) * 100) : 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {suggested&&<button className="r3-card r3-row r3-link" onClick={()=>{
+        setTab("shortcuts");setCategory("all");setStatusFilter("all");setQuery(suggested.keys);
+        requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-shortcut="'+CSS.escape(suggested.id)+'"]')?.focus());
+      }}>
+        <strong>{en?"Shortcut of the week":"本周推荐快捷键"}</strong> <kbd className="kbd-pill">{suggested.keys}</kbd>{suggested.title}
+      </button>}
       <div className="row-bar">
         <div className="segmented">
           <button
@@ -170,7 +181,7 @@ export function AtlasView({
                 const unlockedDate = snapshot.unlockedShortcuts[item.id];
                 return (
                   <div
-                    key={item.id}
+                    key={item.id} data-shortcut={item.id} tabIndex={-1}
                     className={`atlas-card ${isUnlocked ? "unlocked" : "locked"}`}
                   >
                     <div className="row-bar">

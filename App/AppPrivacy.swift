@@ -349,7 +349,13 @@ final class AppPrivacy {
     private var lockedGeneration: UUID?
     private var candidates = [String: AppIdentity]()
     private var preview: (String, AppDeletion)?
-    private var transient = [String: String]()
+    // Anonymous home rows refresh frequently. Index by app for those reads.
+    // Only explicit drill-down and edits need the reverse lookup.
+    private var aliasesByApp = [String: String]()
+    private func resolveAlias(_ value: String) -> String {
+        guard !value.isEmpty else { return value }
+        return aliasesByApp.first(where: { $0.value == value })?.key ?? value
+    }
     var onChange: (() -> Void)?
     private var identities = LiveIdentityCache()
     // Observation lets AppKit reuse its current application object. The
@@ -468,7 +474,10 @@ final class AppPrivacy {
         foreground = nil
         recipient = nil
     }
-    func discardDrafts() { conflictCandidate = nil; candidates.removeAll(); preview = nil; transient.removeAll() }
+    // Selection and alias tokens belong to one surface. The identity conflict
+    // must remain reviewable across navigation until explicitly resolved.
+    func discardSurface() { candidates.removeAll(); preview = nil; aliasesByApp.removeAll() }
+    func discardDrafts() { conflictCandidate = nil; discardSurface() }
     func changed() {
         if !permitted { interruptTask() }
         checked = nil
@@ -807,7 +816,7 @@ final class AppPrivacy {
         if state.blocked && !["pick","exclude","resolve","restore","rule","reset","forget","preview","delete","compact","hotkey","clearLog"].contains(action) &&
             !(flag == false && ["globalShort","duration","logging"].contains(action)) { throw PrivacyFailure.denied }
         let requested = request["id"] as? String ?? ""
-        let id = transient[requested] ?? requested
+        let id = resolveAlias(requested)
         var next = state
         func exclude(_ id: String) throws {
             let chosen = candidates[id] ?? next.apps[id]?.identity
@@ -969,7 +978,7 @@ final class AppPrivacy {
         out["enabled"] = state.enabled; out["duration"] = state.duration; out["appPaused"] = state.appPaused
         out["globalShort"] = state.globalShort; out["logging"] = state.logging
         let detail = request["detailId"] as? String ?? ""
-        let key = transient[detail] ?? detail
+        let key = resolveAlias(detail)
         var view = state
         var start = "", end = "9999-12-31"
         // A comparison is an explicit bounded read. Empty selection lists only
@@ -1041,8 +1050,8 @@ final class AppPrivacy {
             var value: [String: Any] = ["mode":app.mode]
             if page == "home" {
                 guard let row = app.rows[today] else { continue }
-                let alias = transient.first(where: { $0.value == id })?.key ?? UUID().uuidString
-                transient[alias] = id
+                let alias = aliasesByApp[id] ?? UUID().uuidString
+                aliasesByApp[id] = alias
                 value["id"] = alias
                 value["name"] = request["reveal"] as? Bool == true ? app.identity.name : ""
                 value["rows"] = [row.snapshot(date: today, page: page)]

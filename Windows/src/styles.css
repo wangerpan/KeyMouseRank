@@ -1063,3 +1063,81 @@ button.kpi-card svg { vertical-align:middle; }
 }
 .inline-studio {height:100%; min-height:380px; width:100%}
 button:focus-visible,select:focus-visible {outline:2px solid var(--accent,Highlight);outline-offset:2px}
+
+/* Platform surfaces shared by the primary shell and the migrated views. */
+.app-shell {grid-template-columns:214px minmax(0,1fr)}
+.main-area,.content-scroll,.topbar {min-width:0}
+.topbar {flex-wrap:wrap;min-height:54px;padding-block:9px}
+.nav-btn.active {position:relative}
+.nav-btn.active::before {content:"";position:absolute;inset-inline-start:1px;width:3px;height:18px;border-radius:3px;background:var(--primary)}
+.r3-footer {margin-top:auto;border-top:1px solid var(--border);padding:12px 6px 0;font-size:11.5px;font-variant-numeric:tabular-nums}
+.r3-footer>div,.r3-muted {color:var(--text-muted);font-size:12.5px;line-height:1.6}
+.r3-footer>div {margin-top:4px;font-size:11px}
+.r3-dot {background:var(--highlight);border-radius:50%;width:8px;height:8px;margin-left:auto}
+.r3-tabs {display:flex;flex-wrap:wrap;align-items:center;gap:5px;border-bottom:1px solid var(--border);font-weight:600}
+.r3-hub {background:var(--surface-bar);padding:4px 14px 0}
+.r3-tabs>button,.r3-link {background:transparent;color:var(--text);border:0;cursor:pointer;font:inherit;border-radius:5px}
+.r3-tabs>button {position:relative;padding:10px 13px 12px;color:var(--text-muted)}
+.r3-tabs>button[aria-selected=true] {color:var(--text)}
+.r3-tabs>button[aria-selected=true]::after {content:"";position:absolute;bottom:0;left:14px;right:14px;background:var(--primary);height:3px;border-radius:4px}
+.r3-tabs>button:hover,.r3-link:hover {background:var(--surface-muted)}
+.r3-link {padding:8px;text-align:start}
+.r3-link small {display:block;color:var(--text-muted)}
+.r3-stack {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+.r3-stack,.r3-card,.r3-values,.r3-today {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.r3-card {border-radius:9px;padding:16px;min-width:0;border:1px solid var(--border);background:var(--surface);box-shadow:0 1px 2px #00000006}
+.r3-card h2,.r3-card h3 {margin:5px 0}
+.r3-row {display:flex;flex-wrap:wrap;gap:10px;align-items:center;min-width:0}
+.r3-row>* {max-width:100%;min-width:0}
+.r3-grow {flex:1 1 160px;min-width:0}
+.r3-grow>.r3-muted {margin-top:4px}
+.r3-item {padding-block:13px}
+.r3-item+.r3-item {border-top:1px solid var(--border)}
+.r3-item:first-child {padding-top:3px}
+.r3-item:last-child {padding-bottom:3px}
+.r3-alert {background:color-mix(in srgb,var(--highlight) 12%,var(--surface-solid));padding:10px 14px;border-radius:6px;border-left:3px solid var(--highlight);overflow-wrap:anywhere}
+.r3-pinned,.r3-selection {position:sticky;background:var(--surface-solid);z-index:7;box-shadow:0px 2px 8px #0000000c}
+.r3-pinned {top:0;padding:8px 12px}
+.r3-pinned .r3-alert {margin-top:6px}
+.r3-selection {bottom:0}
+.r3-menu {position:relative;display:inline-block}
+.r3-menu summary {list-style:none;cursor:pointer}
+.r3-menu>div {position:absolute;inset-block-start:calc(100% + 4px);inset-inline-end:0;padding:4px;z-index:10;background:var(--surface-solid);border:1px solid var(--border);border-radius:7px;box-shadow:0 6px 24px #0002;min-width:190px;max-height:46vh;overflow:auto}
+.r3-item~.r3-row .r3-menu>div {inset-inline-start:0;inset-inline-end:auto;inset-block-end:calc(100% + 4px);inset-block-start:auto}
+.r3-menu>div .btn {display:block;width:100%;text-align:left;border:0;background:transparent;box-shadow:none}
+.r3-menu>div .btn:hover {background:var(--surface-muted)}
+.r3-card progress {accent-color:var(--primary);height:8px;width:40%;min-width:50px}
+.r3-today {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}
+.r3-today .r3-card {flex:1 1 210px;padding:10px 14px}
+.r3-options {border:none;padding:0;margin:0;display:grid;gap:12px;min-width:0}
+.r3-options label,.r3-row label,.task-dialog label {display:inline-flex;align-items:center;gap:6px}
+.task-dialog .task-actions {flex-wrap:wrap}
+.task-dialog .task-actions [data-safe] {order:2}
+:is(.r3-stack,.r3-options,.task-dialog) :is(select,input:not([type=checkbox],[type=radio],[type=range])) {padding:7px 10px;background:var(--surface-solid);font:inherit;color:var(--text);border:1px solid var(--border);border-bottom-color:var(--text-muted);border-radius:5px;max-width:100%}
+:is(.r3-stack,.task-dialog) input {accent-color:var(--primary)}
+.r3-dial {width:min(235px,90%);margin:6px auto;position:relative}
+.r3-dial svg {display:block;width:100%}
+.r3-dial>div {position:absolute;inset:0;display:grid;text-align:center;align-content:center}
+.r3-dial strong {font-size:26px}
+.r3-values {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px}
+.r3-values .r3-item {padding-block:7px;gap:5px}
+.r3-values .r3-grow {flex-basis:68px}
+.r3-values small {width:100%;text-align:end;color:var(--text-muted)}
+.r3-baseline {border-color:var(--primary)}
+.r3-trend {display:flex;align-items:end;gap:4px;min-height:130px}
+.r3-trend button {flex:1;min-width:0;text-align:center;padding:0;font-size:12px}
+.r3-trend i {display:block;background:var(--primary);border-radius:4px 4px 0 0;max-width:60px;margin:0 auto 8px}
+.r3-donut {flex-shrink:0;width:142px;height:142px}
+.r3-donut~div button.r3-link {width:100%}
+@media (max-width:880px){
+  .app-shell {grid-template-columns:168px minmax(0,1fr)}
+  .content-scroll {padding:12px}
+  .topbar {padding:7px 12px;gap:5px}
+  .topbar>div {gap:4px!important}
+  .r3-hub {padding-inline:5px}
+  .r3-tabs>button {padding-inline:8px}
+  .r3-card {padding:12px}
+  .r3-row {gap:6px}
+}
+@media (max-height:560px){.r3-selection{position:static}}
+@media (forced-colors:active){.r3-tabs>button[aria-selected=true],.nav-btn.active{border-bottom:3px solid Highlight}}

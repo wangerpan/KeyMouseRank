@@ -1,8 +1,12 @@
+import {privacyRequest} from "./privacyRequest";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { enableFloatingAfterOutfitSave, validateCompanionGear } from "./Floating";
 import { actionDates, markAction, savedOutfit } from "../utils/medalActions";
+import type { Gear, Choices, CanvasResult } from "../studio/loader";
+import "./StudioEditor.css";
+import {CompanionIcon} from "./CompanionIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   DailyActivity,
@@ -36,7 +40,7 @@ interface Options {
 
 function context(friends?: FriendsStateSnapshot) {
   const group = friends?.workspace.groups.find(
-    (g) => g.membership.id === (friends.activeGroupId ?? friends.workspace.groups[0]?.membership.id),
+    (g) => g.membership.id === (friends.activeGroupId ?? friends.workspace.activeGroupId ?? (friends.workspace.groups.length === 1 ? friends.workspace.groups[0].membership.id : undefined)),
   );
   if (!group || group.pending || !friends) return {};
   const id = group.membership.id;
@@ -69,6 +73,28 @@ function projection({
   const keyTotals: Record<string, number> = Object.create(null);
   for (const day of dates)
     for (const [id, n] of Object.entries(localDays[day].keys)) keyTotals[id] = (keyTotals[id] ?? 0) + n;
+  let outfit,
+    gameInvite = false,
+    gameLink = true,
+    suggestions = true;
+  try {
+    outfit = JSON.parse(localStorage.getItem("buddy.v1") ?? "null")?.gear;
+    gameInvite = localStorage.getItem("worryCrusher.invite") === "on";
+    gameLink = localStorage.getItem("worryCrusher.link") !== "off";
+    suggestions = localStorage.getItem("buddy.suggestions.v1") !== "false";
+  } catch {
+    /* The editor can run without saved preferences. */
+  }
+  const tracking = snap.status === "active" &&
+    !(settings.goals?.handCarePressCap && (localDays[today]?.presses ?? 0) >= settings.goals.handCarePressCap);
+  if (template === "closet") {
+    const recent = tracking && suggestions && reliable
+      ? Array.from({length:7}, (_,i)=>shiftDay(today,-i-1))
+          .filter(id=>localDays[id]).map(day=>({day,keys:localDays[day].keys}))
+      : [];
+    return {template,en,today,theme:normalizeThemeId(settings.theme),outfit,keyTotals,
+      tracking,suggestions,reliable,earned,localDays:recent,gameLink,gameInvite};
+  }
   const day = (date: string, row: DailyActivity) => ({
     day: date,
     presses: row.presses,
@@ -105,7 +131,7 @@ function projection({
     group?.sharing && !offline && age >= 0 && age < 600_000 && mine != null
       ? members.filter((m) => (m.presses ?? 0) > mine).length + 1
       : undefined;
-  const week = recap ?? challenge?.recaps?.[0];
+  const week = recap ? challenge?.recaps?.find(row=>row.weekStart===recap.weekStart) : challenge?.recaps?.[0];
   const receipt = group?.challengeReceipt;
   const team =
     challenge && me
@@ -151,18 +177,6 @@ function projection({
     scores: card.scores?.every((x) => x != null) ? card.scores : undefined,
     details: card.fields.map(([label, value]) => ({ label, value })),
   };
-  let outfit,
-    gameInvite = false,
-    gameLink = true,
-    suggestions = true;
-  try {
-    outfit = JSON.parse(localStorage.getItem("buddy.v1") ?? "null")?.gear;
-    gameInvite = localStorage.getItem("worryCrusher.invite") === "on";
-    gameLink = localStorage.getItem("worryCrusher.link") !== "off";
-    suggestions = localStorage.getItem("buddy.suggestions.v1") !== "false";
-  } catch {
-    /* The editor can run without saved preferences. */
-  }
   return {
     en,
     today,
@@ -173,7 +187,7 @@ function projection({
       settings.appearance === "dark" ||
       (settings.appearance === "system" && matchMedia("(prefers-color-scheme: dark)").matches),
     days: rows(merged ? snap.days : localDays),
-    localDays: dates.slice(-7).map((id) => day(id, localDays[id])),
+    localDays: [],
     current: day(today, current),
     keyTotals,
     reliable,
@@ -194,11 +208,7 @@ function projection({
     team,
     insight,
     year,
-    tracking:
-      snap.status === "active" &&
-      !(
-        settings.goals?.handCarePressCap && (localDays[today]?.presses ?? 0) >= settings.goals.handCarePressCap
-      ),
+    tracking,
     extras: {
       rising: key && displayKeyName(key.name, lang) + " × " + key.count,
       shortcut: shortcut && shortcut.def.keys + " × " + shortcut.count,
@@ -238,13 +248,16 @@ type WeekCard = {
 type Projection = ReturnType<typeof projection> | WeekCard;
 let weekGeneration=0;
 
-async function weekFields(from:string,to:string,en:boolean,history?:number): Promise<WeekCard> {
-  const snap=await invoke<{today:string; history:number; days:Record<string,Record<string,number>>}>("privacy_request",{
-    request:{action:"read",page:"week",rangeStart:from,rangeEnd:to,totalsOnly:true}
+type WeekSource = {today:string; history:number; revision:number; protected?:boolean};
+async function weekFields(from:string,to:string,en:boolean,expected:WeekSource): Promise<WeekCard> {
+  const snap=await privacyRequest<WeekSource & {days:Record<string,Record<string,number>>}>({
+    action:"read",page:"week",rangeStart:from,rangeEnd:to,totalsOnly:true
   });
   const end=shiftDay(from,6);
-  if (monday(from)!==from || to!==(end<snap.today?end:snap.today) || (history!=null && history!==snap.history)) throw Error("Range changed");
-  const rows=Object.values(snap.days);
+  if (snap.protected || monday(from)!==from || to!==(end<snap.today?end:snap.today) ||
+      expected.today!==snap.today || expected.history!==snap.history || expected.revision!==snap.revision)
+    throw Error("Range changed");
+  const rows=Object.keys(snap.days).sort().map(day=>snap.days[day]);
   if (!rows.length) throw Error("No records");
   const totals:WeekCard["totals"]={};
   for (const field of ["keys","clicks","meters","notches"]) {
@@ -254,10 +267,13 @@ async function weekFields(from:string,to:string,en:boolean,history?:number): Pro
   return {template:"localWeek",en,from,to,days:rows.length,partial:rows.length!==7||to===snap.today,totals};
 }
 
-export async function shareWeek(snapshot:DashboardSnapshot,from:string,to:string) {
+export async function shareWeek(snapshot:DashboardSnapshot,from:string,to:string,revision:number) {
   const id=++weekGeneration;
-  const data=await weekFields(from,to,resolveLang(snapshot.settings.language)==="en",snapshot.historyRevision);
-  if (id===weekGeneration) await present({snapshot,close:()=>{}},data);
+  const history=snapshot.historyRevision;
+  if (history==null || !Number.isSafeInteger(revision)) throw Error("Unverified report");
+  const source={today:snapshot.today,history,revision};
+  const data=await weekFields(from,to,resolveLang(snapshot.settings.language)==="en",source);
+  if (id===weekGeneration) await present({snapshot,close:()=>{}},data,source);
 }
 export function closeWeek() {
   weekGeneration++;
@@ -281,27 +297,30 @@ async function verifyWeek(data:WeekCard) {
   });
 }
 const native = "__TAURI_INTERNALS__" in window;
-let request: { today:string; history?:number; data: Projection; version: string; withGroup: boolean; appearance: string } | undefined;
+let request: { source?: WeekSource; data: Projection; version: string; withGroup: boolean; appearance: string } | undefined;
 let installed: Promise<unknown> | undefined;
 
 // Target the editor only. Nothing is encoded in URLs, persisted to disk or broadcast to floating.
-async function present(options: Options, week?:WeekCard) {
+async function present(options: Options, week?:WeekCard, source?:WeekSource) {
   if (!week) weekGeneration++;
-  const session = {today:options.snapshot.today,history:options.snapshot.historyRevision,data: week ?? projection(options), version: identity(options), withGroup: !!options.friends, appearance: appearance(options.snapshot)};
+  const session = {source,data: week ?? projection(options), version: identity(options), withGroup: !!options.friends, appearance: appearance(options.snapshot)};
   request = session;
   const main = getCurrentWebviewWindow();
   installed ??= Promise.all([
     main.listen<Pick<WeekCard,"from"|"to"|"totals">&{nonce:string}>("week-validate",async ({payload:q})=>{
       const active=request;
       const data=active?.data;
-      if (!active || !data || data.template!=="localWeek" || !("totals" in data) || !/^[a-f0-9-]{36}$/.test(q.nonce)) return;
+      if (!active?.source || !data || data.template!=="localWeek" || !("totals" in data) || !/^[a-f0-9-]{36}$/.test(q.nonce)) return;
       let ok=false;
       try {
         // Allow ordinary increments on an unfinished day to leave the preview
         // frozen. A replacement, day change, lock or wipe invalidates it.
-        const meta=await invoke<{today:string;history:number}>("privacy_request",{request:{action:"read",page:"week"}});
-        const current=data.to===meta.today?data:await weekFields(data.from,data.to,data.en,active.history);
-        ok=request===active && meta.today===active.today && active.history===meta.history &&
+        const meta=await privacyRequest<WeekSource>({action:"read",page:"week"});
+        const expected=active.source;
+        if (meta.protected || meta.today!==expected.today || meta.history!==expected.history ||
+            meta.revision!==expected.revision || request!==active) throw Error("Expired");
+        const current=data.to===meta.today?data:await weekFields(data.from,data.to,data.en,expected);
+        ok=request===active &&
           q.from===data.from && q.to===data.to && JSON.stringify(current)===JSON.stringify(data) &&
           Object.keys(data.totals).every(k=>q.totals[k]?.value===data.totals[k].value && q.totals[k]?.days===data.totals[k].days);
       } catch { /* fail closed */ }
@@ -338,22 +357,25 @@ export function ShareWindow() {
   const [data, setData] = useState<Projection>();
   const [chrome, setChrome] = useState("");
   const [failed, setFailed] = useState(false);
+  const [generation,replace] = useState(0);
   useEffect(() => {
     let active = true;
     const current = getCurrentWebviewWindow();
     const ready = () => emitTo("main", "share-ready");
     const listeners = Promise.all([
       current.listen<{ data: Projection; appearance: string }>("share-data", ({payload}) => {
-        if (active) { setData(payload.data); setChrome(payload.appearance); }
+        if (active) { replace(n=>n+1); setData(payload.data); setChrome(payload.appearance); }
       }),
       current.listen<string>("share-appearance", ({payload}) => { if(active) setChrome(payload); }),
-      current.listen("share-refresh", () => { if(active) void ready(); }),
+      current.listen("share-refresh", () => { if(active) {setData(undefined); void ready();} }),
+      current.listen("privacy-hidden",()=>{if(active)setData(undefined)}),
+      current.listen("privacy-session-locked",()=>{if(active)setData(undefined)}),
     ]);
     void listeners.then(() => { if(active) void ready(); }).catch(() => setFailed(true));
     return () => { active = false; void listeners.then(xs => xs.forEach(stop => stop())); };
   }, []);
   if (failed) return <p role="alert">无法打开分享中心 · Unable to open Share Center</p>;
-  return data ? <Studio data={data} chrome={chrome} /> : <progress />;
+  return data ? <Studio key={generation} data={data} chrome={chrome} /> : <progress />;
 }
 
 export function ShareCard(props: Options) {
@@ -395,110 +417,181 @@ export function ShareCard(props: Options) {
 }
 
 function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;afterSave?:()=>void;openCard?:()=>void}) {
-  const host = useRef<HTMLDivElement>(null);
-  const instance = useRef<ReturnType<typeof mountKMRStudio> | null>(null);
-  const saved = useRef(false);
-  const actions = useRef({afterSave, openCard});
-  actions.current = {afterSave,openCard};
-  const [css, setCss] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    import("../studio/loader")
-      .then((module) => {
-        if (alive) setCss(module.css);
-      })
-      .catch(() => {
-        if (alive) setFailed(true);
-      });
-    return () => {
-      alive = false;
+  const [choice,setChoice]=useState<Choices>({});
+  const [preview,setPreview]=useState<CanvasResult>();
+  const [message,notice]=useState("");
+  const [query,search]=useState("");
+  const [group,filter]=useState("");
+  const [gameLink,link]=useState("gameLink" in data && data.gameLink);
+  const [gameInvite,invite]=useState("gameInvite" in data && data.gameInvite);
+  const [page,setPage]=useState(0);
+  const [album,expand]=useState(false);
+  const [look,pose]=useState("plain");
+  const [zoom,setZoom]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const generation=useRef(0);
+  const weekly="totals" in data;
+  const t=(zh:string,en:string)=>data.en?en:zh;
+  const [theme,style]=chrome.split("/");
+  function change(next:Choices) {
+    generation.current++;
+    setChoice(next);
+    notice("");
+  }
+  useLayoutEffect(()=>{
+    const current=++generation.current;
+    setBusy(true);
+    void import("../studio/loader").then(m=>{
+      if(generation.current!==current) return;
+      const projection = "keyTotals" in data && data.template==="closet" ? {
+        template:data.template,en:data.en,theme:data.theme,today:data.today,earned:data.earned,
+        keyTotals:data.keyTotals,outfit:data.outfit,reliable:data.reliable,suggestions:data.suggestions,
+        tracking:data.tracking,localDays:data.localDays.map(({day,keys})=>({day,keys}))
+      } : data;
+      const drawing = m.draw(projection,{...choice,dark:style==="dark",palette:choice.palette||theme});
+      setPreview(drawing);
+      setBusy(false);
+      if(drawing.id==="buddy" && "outfit" in data && data.outfit)markAction(42,data.today);
+    }).catch(()=>{if(generation.current===current){setPreview(undefined);setBusy(false);notice(t("图片生成失败，请重试","Image unavailable. Try again."))}});
+    return ()=>{generation.current++};
+  },[choice,data,chrome]);
+  useEffect(()=>{
+    if (!native || afterSave) return;
+    const shortcut=(event:KeyboardEvent)=>{
+      if(event.altKey && event.shiftKey && event.code==="KeyH" && !event.repeat)
+        void emitTo("main","week-hide","hideShortcut");
     };
-  }, []);
-  useLayoutEffect(() => {
-    if (!css || !host.current) return;
-    const element = host.current;
-    const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(css + "\n#detail,#view{height:100%;max-height:100%}");
-    root.adoptedStyleSheets = [sheet];
-    const text = (zh: string, en: string) => (data.en ? en : zh);
-    const editor = mountKMRStudio(root, {...data,platform:native?"win":undefined}, async (action, png, extra) => {
-      if (data.template==="localWeek" && "totals" in data) {
-        if (action==="hide" || action==="hideShortcut") return void emitTo("main","week-hide",action);
-        if (action==="close") return void emitTo("main","week-dismiss");
-        if (!["save","copy"].includes(action) || !png?.startsWith("data:image/png;base64,")) return;
-        const selection=()=>Array.from(root.querySelectorAll<HTMLInputElement>("input:checked")).map(x=>x.value).join(",");
-        const approved=selection();
-        if (!approved || !await verifyWeek(data) || instance.current!==editor || !element.isConnected || selection()!==approved) {
-          editor.feedback(text("预览已失效，请重新打开。","Preview expired. Reopen the report.")); return;
-        }
+    window.addEventListener("keydown",shortcut);
+    return ()=>window.removeEventListener("keydown",shortcut);
+  },[afterSave]);
+  async function output(copy:boolean) {
+    const current=generation.current;
+    if(!preview?.png||busy)return;
+    setBusy(true);
+    try {
+      if (weekly && !await verifyWeek(data)) throw Error("expired");
+      if (generation.current!==current) return;
+      if (copy) {
+        const bytes=Uint8Array.from(atob(preview.png.split(",")[1]),c=>c.charCodeAt(0));
+        await navigator.clipboard.write([new ClipboardItem({"image/png":new Blob([bytes],{type:"image/png"})})]);
+      } else {
+        const a=document.createElement("a");
+        a.href=preview.png;
+        a.download="KeyMouseRank.png";
+        a.click();
       }
-      if (data.template === "closet" && action === "playCrusher") {
-        if (!native) { window.open("/worry-crusher/index.html", "worry-crusher"); return; }
-        try { await invoke("open_crusher"); }
-        catch { instance.current?.feedback(text("无法打开小游戏，请重试。", "Could not open the game. Please retry.")); }
-        return;
-      }
-      if (data.template === "closet" && (action === "gameLink" || action === "gameInvite") && (png === "on" || png === "off")) {
-        localStorage.setItem(action === "gameLink" ? "worryCrusher.link" : "worryCrusher.invite", png);
-        return;
-      }
-      if (action === "openCloset") return void emitTo("main", "share-closet");
-      if (action === "openCard") return actions.current.openCard?.();
-      if (action === "viewBuddy" && "outfit" in data && data.outfit) { markAction(42, data.today); return; }
-      if (!png?.startsWith("data:image/png;base64,")) return;
-      try {
-        if (action === "outfit" && extra && "today" in data) {
-          const parsed = JSON.parse(extra) as {
-            gear?: unknown;
-            hello?: unknown;
-            joy?: unknown;
-            legend?: unknown;
-          };
-          const validGear = validateCompanionGear(parsed?.gear);
-          if (!validGear) throw new Error("Invalid outfit gear");
-          const { hello, joy, legend } = parsed;
-          localStorage.setItem("buddy.v1", JSON.stringify({ gear: validGear, hello, joy, legend, png }));
-          savedOutfit(validGear, data.today);
-          window.dispatchEvent(new Event("kmr-outfit"));
-          await enableFloatingAfterOutfitSave();
-          saved.current = true;
-          actions.current.afterSave?.();
-        } else if (action === "copy") {
-          const bytes = Uint8Array.from(atob(png.split(",")[1]), (c) => c.charCodeAt(0));
-          const blob = new Blob([bytes], { type: "image/png" });
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-          editor.feedback(text("已复制图片", "Image copied"));
-        } else if (action === "save") {
-          const a = document.createElement("a");
-          a.href = png;
-          a.download = "KeyMouseRank.png";
-          root.append(a);
-          a.click();
-          a.remove();
-          editor.feedback(text("已请求保存 PNG", "PNG download requested"));
-        }
-      } catch {
-        editor.feedback(
-          action === "copy"
-            ? text("复制失败，请保存 PNG", "Copy failed. Save the PNG instead.")
-            : text("无法保存，请重试", "Could not save. Please retry."),
-        );
-      }
-    });
-    instance.current = editor;
-    if (saved.current) {
-      saved.current = false;
-      editor.feedback(text("搭配已保存，侧栏形象已更新", "Outfit saved. Sidebar updated."));
-    }
-    const observer = new ResizeObserver(() => window.dispatchEvent(new Event("resize")));
-    observer.observe(element);
-    return () => { instance.current = null; observer.disconnect(); editor.dispose(); };
-  }, [data, css]);
-  useLayoutEffect(() => {
-    instance.current?.command("appearance", chrome);
-  }, [chrome, data, css]);
-  if (failed) return <p role="alert">{data.en ? "Could not load editor" : "无法加载编辑器"}</p>;
-  return <div ref={host} style={{height: "100%", width: "100%"}} />;
+      if(generation.current===current)notice(copy?t("已复制图片","Image copied"):t("已请求保存 PNG","PNG download requested"));
+    } catch {
+      if(generation.current===current)notice(t("预览失效或写入失败，请重新打开","Preview expired or write failed. Reopen the card."));
+    } finally {if(generation.current===current)setBusy(false)}
+  }
+  const outfit=preview?.outfit;
+  async function saveLook() {
+    if(!preview || !outfit || !("today" in data) || busy)return;
+    const gear=validateCompanionGear(outfit.gear);
+    if(!gear)return;
+    setBusy(true);
+    try {
+      const {hello,joy,legend}=outfit;
+      localStorage.setItem("buddy.v1",JSON.stringify({gear,hello,joy,legend,png:preview.png}));
+      savedOutfit(gear,data.today);
+      window.dispatchEvent(new Event("kmr-outfit"));
+      await enableFloatingAfterOutfitSave();
+      afterSave?.();
+      notice(t("搭配已保存","Outfit saved"));
+    } catch {notice(t("保存或启用浮窗失败，请重试","Unable to save or enable the floating window."))}
+    finally {setBusy(false)}
+  }
+  function toggleGame(isLink:boolean,value:boolean) {
+    try {
+      localStorage.setItem(isLink?"worryCrusher.link":"worryCrusher.invite",value?"on":"off");
+      (isLink?link:invite)(value);
+    } catch {notice(t("设置未保存","Setting not saved"))}
+  }
+  const reset=()=>change({id:choice.id,palette:choice.palette});
+  const toggles = preview?.fields.map(f=><label key={f.id} title={f.group}>
+    <input type="checkbox" checked={f.checked} disabled={f.disabled} onChange={()=>{
+      const on=preview.fields.filter(x=>x.id===f.id?!x.checked:x.checked&&x.parent!==f.id).map(x=>x.id);
+      change({...choice,on,key:f.id==="top"?0:choice.key,marks:f.id==="pins"?undefined:choice.marks});
+    }}/>{f.label}</label>);
+  const wear=(gear:Gear)=>change({...choice,gear});
+  const matches=outfit?.roles.filter(b=>(!group||group===b.group)&&
+    (b.label+b.id+b.search).normalize("NFKC").toLowerCase().includes(query.normalize("NFKC").toLowerCase().trim()));
+  const recommendations=outfit?.roles.filter(b=>b.score>0).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id)).slice(0,3);
+  return <section className="kmr-editor" data-theme={theme} data-appearance={style}>
+    <div className="kmr-tools">
+      <strong>{outfit?t("桌面伙伴","Companions"):weekly?t("本机周报","Local weekly report"):t("分享中心","Share Center")}</strong>
+      {preview && !!preview.templates.length && <>
+        <select className="select" aria-label={t("模板","Template")} value={preview.id} onChange={e=>change({id:e.target.value,palette:choice.palette})}>
+          {preview.templates.map(x=><option key={x.id} value={x.id}>{x.group} · {x.label}</option>)}
+        </select>
+        <select className="select" aria-label={t("配色","Palette")} value={choice.palette||theme} onChange={e=>change({...choice,palette:e.target.value})}>
+          {["ocean","cyber","matcha","amber","sakura"].map((c,i)=><option key={c} value={c}>{data.en?c:["深海极客","赛博霓虹","森系抹茶","暖阳琥珀","樱花物语"][i]}</option>)}
+        </select></>}
+      {native && !afterSave && <button className="btn" onClick={()=>void emitTo("main","week-hide","hide")}>{t("紧急隐藏","Hide now")}</button>}
+      {weekly && <button className="btn" onClick={()=>{generation.current++;void emitTo("main","week-dismiss")}}>{t("关闭","Close")}</button>}
+    </div>
+    {preview && <div className="kmr-workspace">
+      <div className="kmr-print">
+        {preview.png && <button className="kmr-image" aria-pressed={zoom} aria-label={t("缩放预览","Zoom preview")} onClick={()=>setZoom(!zoom)}>
+          <img src={preview.png} className={zoom?"large":""} alt={preview.alt}/></button>}
+        {preview.off && <p>{preview.off}</p>}
+        {preview.id==="buddy"&&!preview.png && <button className="btn" onClick={()=>void emitTo("main","share-closet")}>{t("打开衣橱","Open wardrobe")}</button>}
+        {outfit && <><strong>{preview.alt} · {outfit.count.toLocaleString()}</strong><p>{outfit.detail}</p>
+          <div className="kmr-tools"><button className="btn" onClick={()=>wear(outfit.signature)}>{t("专属造型","Signature")}</button>
+            <button className="btn" onClick={()=>wear({...outfit.gear,hat:"none",eyes:"none",neck:"none"})}>{t("卸下配饰","Remove accessories")}</button></div>
+          <div className="kmr-tools">
+            <select aria-label={t("造型","Look")} className="select" value={look} onChange={e=>pose(e.target.value)}>
+              <option value="plain">{t("原貌","Original")}</option><option value="styled">{t("招牌装扮","Signature")}</option><option value="outline">{t("剪影","Silhouette")}</option>
+            </select>
+            <button className="btn" onClick={()=>expand(!album)}>{album?t("分页","Pages"):t("全部伙伴","Album")}</button>
+            {!album&&<><button className="btn" disabled={!page} onClick={()=>setPage(p=>p-1)}>{t("上一页","Previous")}</button>
+              <button className="btn" disabled={(page+1)*8>=(matches?.length||0)} onClick={()=>setPage(p=>p+1)}>{t("下一页","Next")}</button></>}
+          </div>
+          <div className="kmr-album">{(album?matches:matches?.slice(page*8,page*8+8))?.map(b=>
+            <button className="btn" key={b.id} title={b.label} aria-label={b.label} aria-pressed={b.id===outfit.gear.id} onClick={()=>wear({...outfit.gear,id:b.id})}><CompanionIcon keyName={b.id} variant={look}/><small>{b.id}</small></button>)}</div>
+          </>}
+      </div>
+      <div className="kmr-options">
+        {outfit ? <>
+          <input type="search" className="select" value={query} placeholder={t("搜索键帽或伙伴","Search key or companion")} aria-label={t("搜索伙伴","Find companion")} onChange={e=>{search(e.target.value);setPage(0)}}/>
+          <select className="select" value={group} aria-label={t("分类","Filter")} onChange={e=>{filter(e.target.value);setPage(0)}}>
+            <option value="">{t("全部伙伴","All companions")} · {outfit.roles.length}</option>
+            {[...new Set(outfit.roles.map(r=>r.group))].map(g=><option key={g} value={g}>{g}</option>)}
+          </select>
+          {!!recommendations?.length && <div className="kmr-tools"><small>{t("最近常用","Recently used")}</small>
+            {recommendations.map(r=><button key={r.id} className="btn" onClick={()=>wear({...outfit.gear,id:r.id})}>{r.id}</button>)}</div>}
+          <select className="select" size={5} aria-label={t("伙伴","Companion")} value={outfit.gear.id} onChange={e=>wear({...outfit.gear,id:e.target.value})}>
+            {matches?.map(b=><option key={b.id} value={b.id}>{b.label}</option>)}</select>
+          {!matches?.length && <small>{t("没有匹配的伙伴","No matches")}</small>}
+          {outfit.options.map(o=><label key={o.id}>{o.label}
+            <select className="select" value={outfit.gear[o.id as keyof Gear]} onChange={e=>wear({...outfit.gear,[o.id]:["tone","finish"].includes(o.id)?Number(e.target.value):e.target.value})}>
+              {o.items.map(v=><option disabled={v.disabled} value={v.id} key={v.id}>{v.label}</option>)}
+            </select></label>)}
+          <button className="btn" onClick={()=>native?void invoke("open_crusher").catch(()=>notice(t("游戏无法打开","Game unavailable"))):window.open("/worry-crusher/index.html","_blank","noopener")}>{t("烦恼粉碎机","Worry Crusher")}</button>
+          <label><input type="checkbox" checked={gameLink} onChange={e=>toggleGame(true,e.target.checked)}/>{t("游戏联动","Game integration")}</label>
+          <label><input type="checkbox" checked={gameInvite} onChange={e=>toggleGame(false,e.target.checked)}/>{t("摸头邀玩","Invite to play")}</label>
+        </>:<>
+          <strong>{t("选择分享内容","Choose content")}</strong>
+          {toggles}
+          {preview.ties.length>1 && <select aria-label={t("并列第一","Top key")} className="select" value={choice.key??0} onChange={e=>change({...choice,key:Number(e.target.value)})}>
+            {preview.ties.map((k,i)=><option key={i} value={i}>{k}</option>)}</select>}
+          {preview.id==="badge" && <select aria-label={t("背景","Background")} className="select" value={choice.style??"night"} onChange={e=>change({...choice,style:e.target.value})}>
+            <option value="night">{t("深色","Dark")}</option><option value="paper">{t("浅色","Light")}</option><option value="theme">{t("主题色","Theme")}</option></select>}
+          {preview.medals.map(m=>{
+            const id=Number(m.id),active=preview.marks.includes(id);
+            return <label key={id}><input type={preview.limit===1?"radio":"checkbox"} checked={active} disabled={!active&&preview.limit>1&&preview.marks.length>=preview.limit} onChange={()=>change({...choice,marks:preview.limit===1?[id]:active?preview.marks.filter(x=>x!==id):[...preview.marks,id]})}/>{m.label}</label>
+          })}
+        </>}
+      </div>
+    </div>}
+    <div className="kmr-tools">
+      <span role="status">{message||(!outfit&&t("仅在本机生成，不会自动发送","Created locally. Nothing is sent."))}</span>
+      {outfit?<><button className="btn btn-primary" disabled={busy} onClick={saveLook}>{t("保存搭配","Save outfit")}</button>
+        <button className="btn" onClick={openCard}>{t("伙伴名片","Companion card")}</button></>:<>
+        <button className="btn btn-primary" disabled={!preview?.png||busy} onClick={()=>void output(true)}>{t("复制图片","Copy image")}</button>
+        <button className="btn" disabled={!preview?.png||busy} onClick={()=>void output(false)}>{t("保存 PNG","Save PNG")}</button></>}
+      <button className="btn" onClick={reset}>{t("恢复默认","Reset")}</button>
+    </div>
+  </section>;
 }

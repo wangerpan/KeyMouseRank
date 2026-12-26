@@ -1,0 +1,1328 @@
+{
+  "0": {
+    "id": "Digit0",
+    "zh": "泳圈獭",
+    "en": "Buoy Otter",
+    "hello": [
+      "扑通！抓紧泳圈一起漂呀！",
+      "Splash! Hop in the ring and float!"
+    ],
+    "line": [
+      "圆泳圈是0，翘起的水獭尾恰好弯成右括号。",
+      "A buoyant 0 ring with a curved parenthesis tail."
+    ]
+  },
+  "1": {
+    "id": "Digit1",
+    "zh": "星火一号",
+    "en": "Flare One",
+    "hello": [
+      "点火起飞啦！",
+      "Ignition! Blast off!"
+    ],
+    "line": [
+      "火箭立成 1，喷口下的火球给感叹号点了个点。",
+      "The rocket stands like a 1. Its flame makes the dot of an exclamation point."
+    ]
+  },
+  "2": {
+    "id": "Digit2",
+    "zh": "旋纹蜗牛",
+    "en": "Twirl",
+    "hello": [
+      "慢慢滑过来啦！",
+      "Gliding over slowly!"
+    ],
+    "line": [
+      "蜗牛的背壳盘成 @，小脚滑出 2 的弧线。",
+      "An @ shell rides a foot that curls into a 2."
+    ]
+  },
+  "3": {
+    "id": "Digit3",
+    "zh": "织云朵朵",
+    "en": "Cloud Loom",
+    "hello": [
+      "云朵编好啦！",
+      "Freshly woven clouds!"
+    ],
+    "line": [
+      "两朵云卷成 3，彩绳交织出井号。",
+      "Two curls of cloud make a 3, stitched with a #."
+    ]
+  },
+  "4": {
+    "id": "Digit4",
+    "zh": "存钱小猪",
+    "en": "Penny Sail",
+    "hello": [
+      "满载金币出航！",
+      "Setting sail with coins!"
+    ],
+    "line": [
+      "猪猪船和白帆拼出 4，金带绕着桅杆画出美元符号。",
+      "A piggy bank and its sail form a 4. Gold ribbon curls into a dollar sign."
+    ]
+  },
+  "5": {
+    "id": "Digit5",
+    "zh": "滑板壁虎",
+    "en": "Kickflip",
+    "hello": [
+      "一起去滑板场！",
+      "Watch this kickflip!"
+    ],
+    "line": [
+      "小壁虎卷成 5，斜板与两只车轮拼出百分号。",
+      "A gecko curls into a 5. The slanted board and wheels make a percent sign."
+    ]
+  },
+  "6": {
+    "id": "Digit6",
+    "zh": "松果卷尾",
+    "en": "Hazel",
+    "hello": [
+      "分你一颗松果！",
+      "Want a shiny acorn?"
+    ],
+    "line": [
+      "尖耳朵像脱字符，松鼠的蓬松尾巴卷成 6。",
+      "The squirrel has a caret for ears and a fluffy 6 for a tail."
+    ]
+  },
+  "7": {
+    "id": "Digit7",
+    "zh": "彩带舞者",
+    "en": "Ribbon Dancer",
+    "hello": [
+      "稳稳落地！",
+      "Stuck the landing!"
+    ],
+    "line": [
+      "沿着 7 形平衡木滑下，彩带绕出一个 &。",
+      "The dancer glides along a 7, trailing an ampersand ribbon."
+    ]
+  },
+  "8": {
+    "id": "Digit8",
+    "zh": "星芒小章鱼",
+    "en": "Star Arms",
+    "hello": [
+      "击个掌吧！",
+      "High five!"
+    ],
+    "line": [
+      "两团圆滚滚的身体叠成 8，触手向外展开成星号。",
+      "Two round lobes form an 8. Little arms stretch into an asterisk."
+    ]
+  },
+  "9": {
+    "id": "Digit9",
+    "zh": "弯月气球",
+    "en": "Balloon Nine",
+    "hello": [
+      "乘着微风飘高高！",
+      "Floating high on a breeze!"
+    ],
+    "line": [
+      "左括号是气球的翅膀，长尾巴在风里飘成 9。",
+      "A curved bracket makes a wing and the tail completes a 9."
+    ]
+  },
+  "A": {
+    "id": "A",
+    "zh": "登山小勇士",
+    "en": "Summit",
+    "hello": [
+      "下一站，山顶！",
+      "To the summit!"
+    ],
+    "line": [
+      "两条腿撑起 A 的斜边，腰间的指南针扣住横杠。",
+      "Two climbing boots and a compass belt shape the A."
+    ]
+  },
+  "B": {
+    "id": "B",
+    "zh": "胖胖蜂",
+    "en": "Bumble",
+    "hello": [
+      "分你一勺蜂蜜！",
+      "A spoonful of honey!"
+    ],
+    "line": [
+      "嗡嗡扇动一大一小两片翅膀，刚好拼成 B。",
+      "Two buzzing wings form the loops of a B."
+    ]
+  },
+  "C": {
+    "id": "C",
+    "zh": "月牙猫",
+    "en": "Crescent",
+    "hello": [
+      "喵，星星给你。",
+      "A star for you!"
+    ],
+    "line": [
+      "尾巴一卷，整只猫就弯成了 C。",
+      "A striped tail curls into a C for a nap."
+    ]
+  },
+  "D": {
+    "id": "D",
+    "zh": "帆船船长",
+    "en": "Dory",
+    "hello": [
+      "顺风，出发！",
+      "Full sail!"
+    ],
+    "line": [
+      "直立的桅杆和鼓起的风帆围出 D，船头迎风起伏。",
+      "A mast and a billowing sail trace a D."
+    ]
+  },
+  "E": {
+    "id": "E",
+    "zh": "羽毛信使",
+    "en": "Quill",
+    "hello": [
+      "接住这封信。",
+      "Mail for you!"
+    ],
+    "line": [
+      "三层飞羽从背脊伸出，扇动时像一个 E。",
+      "Three flights of feathers fan out like an E."
+    ]
+  },
+  "F": {
+    "id": "F",
+    "zh": "风向狐",
+    "en": "Flick",
+    "hello": [
+      "风往右边吹。",
+      "Wind from the west!"
+    ],
+    "line": [
+      "两条长尾化成 F 的横笔，替你探风。",
+      "Two banner tails flutter from the stem of F."
+    ]
+  },
+  "G": {
+    "id": "G",
+    "zh": "卷尾龙",
+    "en": "Gizmo",
+    "hello": [
+      "藏好啦！",
+      "Can you spot me?"
+    ],
+    "line": [
+      "尾巴沿着 G 向内打卷，尖端还会变色。",
+      "A chameleon curls its tail into the bar of G."
+    ]
+  },
+  "H": {
+    "id": "H",
+    "zh": "树屋鸮",
+    "en": "Hoot",
+    "hello": [
+      "天亮再换班。",
+      "My watch ends at dawn."
+    ],
+    "line": [
+      "两棵树夹着一座横桥，横桥上的小鸮是 H 的守夜员。",
+      "A small owl guards the crossbeam of H."
+    ]
+  },
+  "I": {
+    "id": "I",
+    "zh": "线轴宝宝",
+    "en": "Indie",
+    "hello": [
+      "留个线头给你。",
+      "Catch the thread!"
+    ],
+    "line": [
+      "一圈毛线绕在 I 的两块挡板之间。",
+      "A spool of soft yarn turns between the bars of I."
+    ]
+  },
+  "J": {
+    "id": "J",
+    "zh": "糖杖鹿",
+    "en": "Jolly",
+    "hello": [
+      "甜不甜呀？",
+      "Candy for you!"
+    ],
+    "line": [
+      "长长的糖杖在脚下弯成 J，挂得住一颗星。",
+      "A candy cane bends into the hook of J."
+    ]
+  },
+  "K": {
+    "id": "K",
+    "zh": "功夫螳螂",
+    "en": "Kicks",
+    "hello": [
+      "嘿，接招！",
+      "High kick!"
+    ],
+    "line": [
+      "一只前肢上挑，一条长腿斜踢，摆好 K 的架势。",
+      "One raised arm and one kick form a K."
+    ]
+  },
+  "L": {
+    "id": "L",
+    "zh": "轮滑靴",
+    "en": "Lace",
+    "hello": [
+      "带你滑一圈！",
+      "Roll with me!"
+    ],
+    "line": [
+      "靴筒弯到鞋尖，两个小轮子托起 L。",
+      "Two tiny wheels carry an L-shaped boot."
+    ]
+  },
+  "M": {
+    "id": "M",
+    "zh": "月夜蝠",
+    "en": "Momo",
+    "hello": [
+      "要去看月亮吗？",
+      "Moonlight flight?"
+    ],
+    "line": [
+      "尖耳连着展开的双翼，拼出 M 的两个山峰。",
+      "Pointed ears and spread wings peak twice like M."
+    ]
+  },
+  "N": {
+    "id": "N",
+    "zh": "山谷龙",
+    "en": "Nori",
+    "hello": [
+      "山那头见。",
+      "Over the ridge!"
+    ],
+    "line": [
+      "两段竖起的身体连着一条斜背，像走过山谷的 N。",
+      "A long diagonal back joins the uprights of N."
+    ]
+  },
+  "O": {
+    "id": "O",
+    "zh": "甜甜圈",
+    "en": "Orbit",
+    "hello": [
+      "撒点彩糖！",
+      "More sprinkles!"
+    ],
+    "line": [
+      "糖霜绕着圆心流淌，留下一个空心的 O。",
+      "Frosting circles the open middle of O."
+    ]
+  },
+  "P": {
+    "id": "P",
+    "zh": "泡泡企鹅",
+    "en": "Pip",
+    "hello": [
+      "噗，别戳破哦！",
+      "Don't pop it!"
+    ],
+    "line": [
+      "长柄上的企鹅吹出一颗圆泡泡，正好撑起 P。",
+      "A penguin on a pole puffs up the loop of P."
+    ]
+  },
+  "Q": {
+    "id": "Q",
+    "zh": "寻宝镜",
+    "en": "Quest",
+    "hello": [
+      "有新线索了！",
+      "Found a clue!"
+    ],
+    "line": [
+      "圆镜框伸出一截斜柄，Q 正在寻找脚印。",
+      "A tilted handle gives the round lens its Q tail."
+    ]
+  },
+  "R": {
+    "id": "R",
+    "zh": "冲刺兔",
+    "en": "Relay",
+    "hello": [
+      "追上风啦！",
+      "Caught the wind!"
+    ],
+    "line": [
+      "竖起的耳朵和斜伸的后腿，把弧线跑成 R。",
+      "A round cheek and a kicked-out leg make R."
+    ]
+  },
+  "S": {
+    "id": "S",
+    "zh": "贪吃小蛇",
+    "en": "Squiggle",
+    "hello": [
+      "嘶……有点饿了！",
+      "Snack time?"
+    ],
+    "line": [
+      "脑袋向右探，尾尖往左翘，游出一道 S。",
+      "Head to the right, tail to the left, sliding into an S."
+    ]
+  },
+  "T": {
+    "id": "T",
+    "zh": "蘑菇伞",
+    "en": "Toadstool",
+    "hello": [
+      "进来躲躲雨。",
+      "Stay dry under here."
+    ],
+    "line": [
+      "宽菌盖撑在短柄上，像一把 T 形小伞。",
+      "A broad cap shelters the stem of T."
+    ]
+  },
+  "U": {
+    "id": "U",
+    "zh": "磁力宝",
+    "en": "Umi",
+    "hello": [
+      "好像被吸住了。",
+      "A magnetic pull!"
+    ],
+    "line": [
+      "两极朝上，弧形磁铁把小星星吸进 U。",
+      "Two poles draw stars into the bend of U."
+    ]
+  },
+  "V": {
+    "id": "V",
+    "zh": "俯冲隼",
+    "en": "Vero",
+    "hello": [
+      "瞄准，俯冲！",
+      "Ready, dive!"
+    ],
+    "line": [
+      "双翼向上，尾羽向下，迎风滑出 V。",
+      "Wings point skyward above a V-shaped dive."
+    ]
+  },
+  "W": {
+    "id": "W",
+    "zh": "浪花双生",
+    "en": "Waves",
+    "hello": [
+      "啪，击个掌！",
+      "Splash five!"
+    ],
+    "line": [
+      "两朵浪花在中间碰头，连起 W 的两道波谷。",
+      "Two curling waves meet in the middle of W."
+    ]
+  },
+  "X": {
+    "id": "X",
+    "zh": "交叉海星",
+    "en": "Xena",
+    "hello": [
+      "四只手都给你。",
+      "Four high fives!"
+    ],
+    "line": [
+      "四条软软的腕足斜向伸展，像一个会跳舞的 X。",
+      "Four reaching arms cross into a dancing X."
+    ]
+  },
+  "Y": {
+    "id": "Y",
+    "zh": "树枝鹿",
+    "en": "Yarrow",
+    "hello": [
+      "听见树叶了吗？",
+      "Hear the leaves?"
+    ],
+    "line": [
+      "两根长角分叉向上，细长的脖子托起 Y。",
+      "Branching antlers grow from the stem of Y."
+    ]
+  },
+  "Z": {
+    "id": "Z",
+    "zh": "闪电貂",
+    "en": "Zippy",
+    "hello": [
+      "咻，我又回来了！",
+      "Back in a flash!"
+    ],
+    "line": [
+      "一截尾巴折了两次，在身后留下一道 Z 形闪电。",
+      "A lightning tail zigzags into a Z."
+    ]
+  },
+  "反引号": {
+    "id": "Grave",
+    "zh": "冲浪鳐",
+    "en": "Ripple",
+    "hello": [
+      "浪来啦！",
+      "Ride the swell!"
+    ],
+    "line": [
+      "波浪号是舒展的翅膀，反引号藏在上翘的尾尖。",
+      "A tilde spans the fins and a backtick tips the tail."
+    ]
+  },
+  "-": {
+    "id": "Minus",
+    "zh": "双层饼干",
+    "en": "Crumb",
+    "hello": [
+      "掰一半给你。",
+      "Half for you!"
+    ],
+    "line": [
+      "短横和下划线叠在一起，夹着一层软糖。",
+      "A dash and an underscore sandwich a gummy filling."
+    ]
+  },
+  "=": {
+    "id": "Equal",
+    "zh": "急救包",
+    "en": "Patch",
+    "hello": [
+      "小伤口交给我。",
+      "All patched up!"
+    ],
+    "line": [
+      "两道等号绑带中间，亮着加号形的小灯。",
+      "An equals sign straps a glowing plus in place."
+    ]
+  },
+  "[": {
+    "id": "BracketL",
+    "zh": "翻页书龙",
+    "en": "Folio",
+    "hello": [
+      "从这页读起吧。",
+      "Let's start here."
+    ],
+    "line": [
+      "方括号撑起书脊，花括号卷成两片书页。",
+      "A square spine opens into curly pages."
+    ]
+  },
+  "]": {
+    "id": "BracketR",
+    "zh": "花茶壶",
+    "en": "Chai",
+    "hello": [
+      "茶刚刚好。",
+      "Tea is ready!"
+    ],
+    "line": [
+      "右方括号做壶把，右花括号勾出茶壶的肚子。",
+      "A square handle meets a curly teapot rim."
+    ]
+  },
+  "反斜杠": {
+    "id": "Backslash",
+    "zh": "竹节虫",
+    "en": "Bamboo",
+    "hello": [
+      "慢慢走，别着急。",
+      "Easy does it."
+    ],
+    "line": [
+      "反斜杠撑起斜身，竖线是它笔直的手杖。",
+      "A backslash leans on a straight pipe staff."
+    ]
+  },
+  ";": {
+    "id": "Semi",
+    "zh": "初雪团",
+    "en": "Flurry",
+    "hello": [
+      "再滚一圈！",
+      "One more roll!"
+    ],
+    "line": [
+      "冒号是上下两团雪，分号的小尾巴在雪地划出一道弧。",
+      "Colon snowballs leave a semicolon trail."
+    ]
+  },
+  "'": {
+    "id": "Quote",
+    "zh": "引语精灵",
+    "en": "Echo",
+    "hello": [
+      "想说就说吧。",
+      "Tell me a story."
+    ],
+    "line": [
+      "一对引号化成耳朵，单引号是它飘起的小尾巴。",
+      "Quote marks perk up as ears and a little tail."
+    ]
+  },
+  ",": {
+    "id": "Comma",
+    "zh": "飞翼小鱼",
+    "en": "Skipper",
+    "hello": [
+      "接住这串泡泡！",
+      "Catch a bubble!"
+    ],
+    "line": [
+      "逗号弯成鱼身，「<」是侧鳍，「《」展开成双翼。",
+      "A curved comma, a < fin and a pair of 《 wings."
+    ]
+  },
+  ".": {
+    "id": "Period",
+    "zh": "珍珠贝贝",
+    "en": "Pearlie",
+    "hello": [
+      "今天也闪闪发光！",
+      "Shine on!"
+    ],
+    "line": [
+      "圆点变成珍珠，「>」是贝壳，「》」是双层壳边。",
+      "A tiny dot nestled inside the > and 》 shell."
+    ]
+  },
+  "/": {
+    "id": "Slash",
+    "zh": "好奇小恐龙",
+    "en": "Curio",
+    "hello": [
+      "为什么呀？",
+      "How come?"
+    ],
+    "line": [
+      "问号勾出长脖子，斜杠撑起尾巴。",
+      "A question-mark neck balances a slash-shaped tail."
+    ]
+  },
+  "Esc": {
+    "id": "Esc",
+    "zh": "穿梭兔",
+    "en": "Portal",
+    "hello": [
+      "去透口气吧。",
+      "Fresh air?"
+    ],
+    "line": [
+      "小兔从敞开的出口探头，随时准备溜走。",
+      "A rabbit jumps through an escape portal."
+    ]
+  },
+  "Tab": {
+    "id": "Tab",
+    "zh": "快递蜗牛",
+    "en": "Tabby",
+    "hello": [
+      "下一站到了！",
+      "Next stop!"
+    ],
+    "line": [
+      "箭头穿过条纹螺壳，触角碰到下一条竖线。",
+      "An arrow shell races to the next tab stop."
+    ]
+  },
+  "退格": {
+    "id": "Backspace",
+    "zh": "橡皮鳄",
+    "en": "Nibble",
+    "hello": [
+      "这笔我擦掉啦。",
+      "One mark gone!"
+    ],
+    "line": [
+      "嘴朝左张开，尾巴擦掉身后的笔迹。",
+      "A left-facing eraser croc sweeps the last mark away."
+    ]
+  },
+  "回车": {
+    "id": "Enter",
+    "zh": "回弯信使",
+    "en": "Return",
+    "hello": [
+      "心愿已送达。",
+      "Wish delivered!"
+    ],
+    "line": [
+      "信使的长尾巴沿着回车箭头拐了一个直角。",
+      "The courier turns its tail into a return arrow."
+    ]
+  },
+  "空格": {
+    "id": "Space",
+    "zh": "云朵鲸",
+    "en": "Cirrus",
+    "hello": [
+      "一起去云上打盹吧。",
+      "Nap on a cloud?"
+    ],
+    "line": [
+      "伸个懒腰，云朵鲸就和空格键一样长了。",
+      "One long stretch, just like the space bar."
+    ]
+  },
+  "Caps Lock": {
+    "id": "CapsLock",
+    "zh": "长明灯",
+    "en": "Glowkeeper",
+    "hello": [
+      "灯亮啦！",
+      "Lights on!"
+    ],
+    "line": [
+      "大写箭头撑起灯罩，底下的小横线是发光的开关。",
+      "The Caps Lock arrow makes a lampshade above a glowing switch."
+    ]
+  },
+  "⇧ Shift": {
+    "id": "Shift",
+    "zh": "上升火箭",
+    "en": "Lift",
+    "hello": [
+      "三，二，一！",
+      "Three, two, one!"
+    ],
+    "line": [
+      "向上箭头长出两侧机翼，点火时喷出火花。",
+      "An upward arrow takes off on tiny jets."
+    ]
+  },
+  "⌃ Control": {
+    "id": "Control",
+    "zh": "山顶风筝",
+    "en": "Crest",
+    "hello": [
+      "风向正好。",
+      "Perfect breeze!"
+    ],
+    "line": [
+      "控制键的折角撑起风筝，彩带在风中摇摆。",
+      "A chevron holds the kite above its dancing ribbon."
+    ]
+  },
+  "⌥ Option": {
+    "id": "Option",
+    "zh": "变轨队长",
+    "en": "Switchback",
+    "hello": [
+      "走另一条路吧。",
+      "Let's switch tracks."
+    ],
+    "line": [
+      "长坡和短横铺出两条轨道，小车准备变道。",
+      "The Option symbol forks into two rails for a tiny tram."
+    ]
+  },
+  "⌘ Command": {
+    "id": "Command",
+    "zh": "幸运精灵",
+    "en": "Lucky",
+    "hello": [
+      "四份好运都给你！",
+      "Four wishes for you!"
+    ],
+    "line": [
+      "一根藤绕出 ⌘ 的四个环，每一环都长出一片幸运叶。",
+      "A vine traces the four lucky loops of the Command key."
+    ]
+  },
+  "Fn": {
+    "id": "Fn",
+    "zh": "小小行星",
+    "en": "Atlas",
+    "hello": [
+      "换条轨道看看。",
+      "Try another orbit."
+    ],
+    "line": [
+      "地球键的经纬线变成一圈环绕小行星的轨道。",
+      "Globe lines orbit a planet full of hidden functions."
+    ]
+  },
+  "Win": {
+    "id": "Win",
+    "zh": "窗台风车",
+    "en": "Breezy",
+    "hello": [
+      "窗外起风啦。",
+      "A windy day!"
+    ],
+    "line": [
+      "四扇弧形窗叶围着窗台上的小精灵转动。",
+      "Four curved window vanes spin around a sprite."
+    ]
+  },
+  "Alt": {
+    "id": "Alt",
+    "zh": "云上飞艇",
+    "en": "Zephyr",
+    "hello": [
+      "换个方向去旅行。",
+      "A different course!"
+    ],
+    "line": [
+      "双层舷窗照出两条航线，摇动尾翼就能转向。",
+      "Twin portholes reveal alternate flight paths."
+    ]
+  },
+  "向前删除": {
+    "id": "Delete",
+    "zh": "向前鲨",
+    "en": "Chomp",
+    "hello": [
+      "前面我来清理！",
+      "Path cleared!"
+    ],
+    "line": [
+      "朝右的大嘴咬住前进箭头，背鳍跟着摇摆。",
+      "A right-facing shark chomps the next arrow."
+    ]
+  },
+  "Clear": {
+    "id": "Clear",
+    "zh": "泡沫海绵",
+    "en": "Suds",
+    "hello": [
+      "又亮晶晶啦！",
+      "Sparkly clean!"
+    ],
+    "line": [
+      "海绵擦出白色交叉泡沫，再把小气泡吹走。",
+      "A sponge sweeps crossed suds into bubbles."
+    ]
+  },
+  "F1": {
+    "id": "F1",
+    "zh": "问号灯灵",
+    "en": "Hint Lantern",
+    "hello": [
+      "迷路了吗？我来为你点灯！",
+      "Need a hint? Let me light the way!"
+    ],
+    "line": [
+      "发光的问号灯提着圆光球，随时点亮求助提示。",
+      "A glowing question-mark lantern sprite ready to help."
+    ]
+  },
+  "F2": {
+    "id": "F2",
+    "zh": "名签小裁缝",
+    "en": "Nib Tailor",
+    "hello": [
+      "今天想换个名字吗？",
+      "Ready for a freshly inked title?"
+    ],
+    "line": [
+      "拿笔尖当针，给新名字缝上小标签。",
+      "A nib for a needle, stitching a new name on each tag."
+    ]
+  },
+  "F3": {
+    "id": "F3",
+    "zh": "望远蟹",
+    "en": "Spyglass Crab",
+    "hello": [
+      "发现亮晶晶的小宝贝啦！",
+      "Spotted something shiny over there!"
+    ],
+    "line": [
+      "小螃蟹举起望远镜，找找角落里藏着什么。",
+      "A little crab scans every corner through a brass scope."
+    ]
+  },
+  "F4": {
+    "id": "F4",
+    "zh": "星光门",
+    "en": "Fold Door",
+    "hello": [
+      "谢幕啦，穿过这扇门吧！",
+      "Curtain call—step right through!"
+    ],
+    "line": [
+      "小门一折，门后露出一片星空。",
+      "A folded door opens onto a sky full of stars."
+    ]
+  },
+  "F5": {
+    "id": "F5",
+    "zh": "回澜龙",
+    "en": "Eddy Drake",
+    "hello": [
+      "清泉转一圈，焕然一新！",
+      "One crisp swirl and everything sparkles!"
+    ],
+    "line": [
+      "尾鳍绕成刷新箭头，转一圈就能掀起新水花。",
+      "A looping water dragon whose arrow tail swirls fresh currents."
+    ]
+  },
+  "F6": {
+    "id": "F6",
+    "zh": "弹跳靴",
+    "en": "Spring Boots",
+    "hello": [
+      "咚的一声，跳向下一处！",
+      "Boing! Ready for the next leap?"
+    ],
+    "line": [
+      "踩着两根弹簧，从一双靴子跳到另一双。",
+      "Brass springs bounce from one boot to the next."
+    ]
+  },
+  "F7": {
+    "id": "F7",
+    "zh": "校对雀",
+    "en": "Quillfinch",
+    "hello": [
+      "这页字句全都妥帖啦！",
+      "Every note on this page looks crisp!"
+    ],
+    "line": [
+      "羽毛当笔，飞过的那行字就校对好了。",
+      "With a quill for a wing, this finch checks each line."
+    ]
+  },
+  "F8": {
+    "id": "F8",
+    "zh": "双柱琴",
+    "en": "Pause Marimba",
+    "hello": [
+      "嘘，歇半拍！",
+      "Hush—let's hold this beat together!"
+    ],
+    "line": [
+      "两根琴柱并在一起，给旋律加个暂停。",
+      "The two bars of a marimba double as a pause sign."
+    ]
+  },
+  "F9": {
+    "id": "F9",
+    "zh": "幕布精灵",
+    "en": "Curtain",
+    "hello": [
+      "就要开场啦！",
+      "Curtain up, take your seat!"
+    ],
+    "line": [
+      "拉开红丝绒幕布，小小的舞台就亮了。",
+      "A velvet theater curtain sprite that parts to reveal a tiny glowing stage."
+    ]
+  },
+  "F10": {
+    "id": "F10",
+    "zh": "静音号手",
+    "en": "Mute Horn",
+    "hello": [
+      "嘘，这一小节轻点吹。",
+      "Shh, let us play this part softly."
+    ],
+    "line": [
+      "丝带在喇叭口交叉打结，铜号的声音也变轻了。",
+      "Two crossed ribbons hush the brass horn."
+    ]
+  },
+  "F11": {
+    "id": "F11",
+    "zh": "撑屏小丑",
+    "en": "Full Stretch",
+    "hello": [
+      "再伸一点就够到了！",
+      "Watch me stretch to all four corners!"
+    ],
+    "line": [
+      "小丑一跃而起，伸手蹬腿，刚好撑住画面的四个角。",
+      "An acrobat stretches to the four corners of the screen."
+    ]
+  },
+  "F12": {
+    "id": "F12",
+    "zh": "水晶矿工",
+    "en": "Gem Digger",
+    "hello": [
+      "猜猜里面藏着什么？",
+      "Peek inside my freshly split crystal layers!"
+    ],
+    "line": [
+      "轻轻敲开一块石头，里面藏着一层层紫水晶。",
+      "A tap reveals layers of violet crystal inside a stone."
+    ]
+  },
+  "F13": {
+    "id": "F13",
+    "zh": "快门小匠",
+    "en": "Shutterbug",
+    "hello": [
+      "看这里，咔嚓！",
+      "Hold still, click for a keepsake!"
+    ],
+    "line": [
+      "老相机展开折叠风箱，闪光灯照亮圆圆的镜头。",
+      "An old camera unfolds its bellows as the flash lights up the lens."
+    ]
+  },
+  "F14": {
+    "id": "F14",
+    "zh": "卷轴信使",
+    "en": "Scroll Keeper",
+    "hello": [
+      "上回读到哪儿啦？",
+      "Unfurling the scroll for the next chapter!"
+    ],
+    "line": [
+      "转动木轴，卷起来的故事就能接着读了。",
+      "A turn of the wooden spools reveals the next part of the story."
+    ]
+  },
+  "F15": {
+    "id": "F15",
+    "zh": "沙漏獭",
+    "en": "Sand Otter",
+    "hello": [
+      "一起打个盹吧。",
+      "Sand drifts slow, time for a cozy nap."
+    ],
+    "line": [
+      "小水獭抱着沙漏，等最后一粒沙落下就打个盹。",
+      "An otter cradles an hourglass, waiting for the last grain before a nap."
+    ]
+  },
+  "← 左": {
+    "id": "Left",
+    "zh": "冰原海豹",
+    "en": "Floe",
+    "hello": [
+      "向左滑，跟上我！",
+      "Gliding left!"
+    ],
+    "line": [
+      "左箭头是滑行的海豹，尾鳍一摆，身后就飘起冰花。",
+      "A plump arctic seal glides into a left arrow with a wagging fluke."
+    ]
+  },
+  "↑ 上": {
+    "id": "Up",
+    "zh": "乘风纸鹤",
+    "en": "Up Crane",
+    "hello": [
+      "收好折痕，我们往高处飞！",
+      "Wings crisp—let us soar upward!"
+    ],
+    "line": [
+      "展翅成箭尖、长尾作箭杆，一按就乘风起飞的纸鹤。",
+      "Folded crane wings form the arrow tip above a long tail."
+    ]
+  },
+  "↓ 下": {
+    "id": "Down",
+    "zh": "枫叶伞兵",
+    "en": "Samara",
+    "hello": [
+      "快着陆啦！",
+      "Drifting down!"
+    ],
+    "line": [
+      "枫树种子撑开小伞，两只靴子合成向下的箭头。",
+      "A maple seed parachuter drifts down on chunky arrowhead boots."
+    ]
+  },
+  "→ 右": {
+    "id": "Right",
+    "zh": "疾风走鹃",
+    "en": "Dasher",
+    "hello": [
+      "全速向右！",
+      "Full speed right!"
+    ],
+    "line": [
+      "长长的尾羽连着尖嘴，奔跑时拉成一道向右的箭头。",
+      "A desert bird stretches its beak and tail into a right arrow."
+    ]
+  },
+  "Home": {
+    "id": "Home",
+    "zh": "暖屋龟",
+    "en": "Hearth",
+    "hello": [
+      "欢迎回家！",
+      "Welcome home!"
+    ],
+    "line": [
+      "小龟背着一间绿屋顶的家，烟囱里飘出一缕炊烟。",
+      "A cozy tortoise carries a folded gabled roof and puffing chimney."
+    ]
+  },
+  "End": {
+    "id": "End",
+    "zh": "冲线小旗",
+    "en": "Pennant",
+    "hello": [
+      "冲过终点！",
+      "Cross the line!"
+    ],
+    "line": [
+      "小旗子挥起格子边，燕尾在终点线上翻飞。",
+      "A checkered swallowtail finish pennant ripples boldly to the end."
+    ]
+  },
+  "Page Up": {
+    "id": "PageUp",
+    "zh": "翻页纸鸢",
+    "en": "Kiteleaf",
+    "hello": [
+      "翻到上页！",
+      "Soaring up a page!"
+    ],
+    "line": [
+      "小风筝从书页里升起，尾巴把纸页向上拉。",
+      "A paper kite lifts above folded book pages with a ribbon tail."
+    ]
+  },
+  "Page Down": {
+    "id": "PageDown",
+    "zh": "流星书签",
+    "en": "Cometmark",
+    "hello": [
+      "直冲下页！",
+      "Diving down a page!"
+    ],
+    "line": [
+      "书签像一颗小流星，带着金色尾巴落到下一页。",
+      "A blazing bookmark meteor plunges straight through parted book pages."
+    ]
+  },
+  "小键盘 0": {
+    "id": "Num0",
+    "zh": "汽笛零号",
+    "en": "Zero Loco",
+    "hello": [
+      "呜呜——零号专列准点发车！",
+      "Choo-choo! Zero Express is rolling!"
+    ],
+    "line": [
+      "横宽圆滚的蒸汽车头载着零字驾驶室，吐出圆烟圈。",
+      "A stout oval locomotive with a round zero cab."
+    ]
+  },
+  "小键盘 1": {
+    "id": "Num1",
+    "zh": "领航灯塔",
+    "en": "Beacon",
+    "hello": [
+      "跟着光走！",
+      "Fog is clear—follow the beam!"
+    ],
+    "line": [
+      "灯塔顶端伸出一盏小灯，在雾里照出 1 的斜角。",
+      "A lantern at the top of the tower makes the angled tip of a 1."
+    ]
+  },
+  "小键盘 2": {
+    "id": "Num2",
+    "zh": "天鹅脚踏艇",
+    "en": "Swan Boat",
+    "hello": [
+      "一起踩水花！",
+      "Pedal up some spray—let's cruise!"
+    ],
+    "line": [
+      "天鹅的长脖子弯成 2，脚下是滑过湖面的船身。",
+      "A swan neck curves into a 2 above a flat pedal-boat hull."
+    ]
+  },
+  "小键盘 3": {
+    "id": "Num3",
+    "zh": "三叶气垫车",
+    "en": "Tri-Hover",
+    "hello": [
+      "气垫充好啦！",
+      "Cushions inflated—hovering off!"
+    ],
+    "line": [
+      "两层气囊鼓出 3 的弧线，车把正好嵌在腰间。",
+      "Two air cushions curl into a 3 around a little handlebar."
+    ]
+  },
+  "小键盘 4": {
+    "id": "Num4",
+    "zh": "折纸四足虫",
+    "en": "Fold Walker",
+    "hello": [
+      "一二，一二，开步走！",
+      "Fold and march!"
+    ],
+    "line": [
+      "纸角一折，斜背和横梁就立成了 4。",
+      "Angled paper folds and four walker legs form a crisp 4."
+    ]
+  },
+  "小键盘 5": {
+    "id": "Num5",
+    "zh": "发条小潜艇",
+    "en": "Windup Sub",
+    "hello": [
+      "咕嘟，出发！",
+      "Key wound tight—diving down!"
+    ],
+    "line": [
+      "潜望镜和圆鼓鼓的舱底连成 5，拧紧发条就下潜。",
+      "A flat conning deck curls into a round belly forming a 5."
+    ]
+  },
+  "小键盘 6": {
+    "id": "Num6",
+    "zh": "卷卷履带虫",
+    "en": "Tread Curl",
+    "hello": [
+      "咕噜噜，向前滚！",
+      "Curled up tight—rolling right ahead!"
+    ],
+    "line": [
+      "毛毛虫抱住尾巴，把自己卷成 6 形车轮。",
+      "A caterpillar hugs its tail to make a wheel shaped like a 6."
+    ]
+  },
+  "小键盘 7": {
+    "id": "Num7",
+    "zh": "攀爬小吊车",
+    "en": "Climb Crane",
+    "hello": [
+      "交给我来吊！",
+      "Hook locked in—lifting it up!"
+    ],
+    "line": [
+      "横臂搭在斜塔上，小吊车立成了 7。",
+      "A flat crane jib meets a slanted mast to build a bold 7."
+    ]
+  },
+  "小键盘 8": {
+    "id": "Num8",
+    "zh": "双舱漫游车",
+    "en": "Twin Rover",
+    "hello": [
+      "准备登月！",
+      "Both pods pressurized—ready to rove!"
+    ],
+    "line": [
+      "两层太空舱叠成 8，小履带准备爬上月球。",
+      "Two stacked pods form an 8 on a pair of lunar tracks."
+    ]
+  },
+  "小键盘 9": {
+    "id": "Num9",
+    "zh": "拖尾小卫星",
+    "en": "Orbit Nine",
+    "hello": [
+      "嘀嘀，信号满格！",
+      "Beep-beep—orbital signal full!"
+    ],
+    "line": [
+      "圆圆的卫星拖着一根弯天线，在轨道上画出 9。",
+      "A satellite and its trailing antenna trace a 9 in orbit."
+    ]
+  },
+  "小键盘 +": {
+    "id": "NumAdd",
+    "zh": "加号直升机",
+    "en": "Pluscopter",
+    "hello": [
+      "旋翼转起来啦！",
+      "Ready for takeoff!"
+    ],
+    "line": [
+      "机舱向四周伸展成加号，头顶的旋翼转起来就起飞。",
+      "The cabin forms a plus sign below the spinning blades."
+    ]
+  },
+  "小键盘 -": {
+    "id": "NumSub",
+    "zh": "横杠滑翔翼",
+    "en": "Dashglider",
+    "hello": [
+      "搭一程顺风吧！",
+      "Catch a breeze with me!"
+    ],
+    "line": [
+      "两翼伸成一条减号，贴着风轻轻滑过。",
+      "The wings stretch into a single minus sign."
+    ]
+  },
+  "小键盘 *": {
+    "id": "NumMul",
+    "zh": "星涡水母",
+    "en": "Starjelly",
+    "hello": [
+      "星星也会游泳！",
+      "See the stars swim!"
+    ],
+    "line": [
+      "六条星星触手围着水母，拼成小键盘上的星号。",
+      "Six star-tipped arms make the asterisk on the multiply key."
+    ]
+  },
+  "小键盘 /": {
+    "id": "NumDiv",
+    "zh": "滑浪小管",
+    "en": "Slashsurfer",
+    "hello": [
+      "顺着浪花走！",
+      "Ride the wave!"
+    ],
+    "line": [
+      "沿着一根斜斜的水管冲浪，滑出除法键的斜线。",
+      "A tube rides the wave at the angle of a division slash."
+    ]
+  },
+  "小键盘 =": {
+    "id": "NumEq",
+    "zh": "双轨缆车",
+    "en": "Railtwin",
+    "hello": [
+      "两条线，刚刚好。",
+      "Two lines, perfectly level!"
+    ],
+    "line": [
+      "上面的缆车和下面的轨道，刚好凑成等号。",
+      "The car and its track make the two strokes of an equals sign."
+    ]
+  },
+  "小键盘 .": {
+    "id": "NumDot",
+    "zh": "珍珠潜水员",
+    "en": "Pearldiver",
+    "hello": [
+      "咕噜，海底见！",
+      "See you under the sea!"
+    ],
+    "line": [
+      "小数点变成一颗潜水珠，吐着泡泡往下潜。",
+      "The decimal point becomes a pearl-shaped diving bell."
+    ]
+  },
+  "小键盘回车": {
+    "id": "NumEnter",
+    "zh": "回车吊梯",
+    "en": "Hooklift",
+    "hello": [
+      "叮，货物送到！",
+      "Ding! Delivery here!"
+    ],
+    "line": [
+      "货梯在底部向左一拐，弯成回车箭头。",
+      "The lift turns left at the bottom to trace a return arrow."
+    ]
+  }
+}

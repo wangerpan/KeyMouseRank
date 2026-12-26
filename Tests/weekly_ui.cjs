@@ -151,7 +151,7 @@ if (require.main===module) (async()=>{
     const page=await browser.newPage({offline:true,viewport:{width:965,height:805}});
     page.on("pageerror",e=>{console.error(e);process.exitCode=1;});
     await page.setContent('<!doctype html><div id="app"></div>');
-    const asset=name=>path.resolve(__dirname,"../Windows/src/studio",name);
+    const asset=name=>path.resolve(__dirname,name==="art.js"?"../Windows/src/studio":"fixtures/v173",name);
     await page.addStyleTag({path:asset("privacy.css")});
     for (const script of ["art","weeks","privacy","studio"]) await page.addScriptTag({path:asset(script+".js")});
     const result=await page.evaluate(weeklySuite);

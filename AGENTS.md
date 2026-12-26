@@ -4,8 +4,9 @@
 
 ## 1. 项目架构
 
-- macOS 最低部署版本为 13。客户端使用 AppKit 管理菜单栏及窗口，SwiftUI 绘制页面。 主界面见 [KeyMouseRank.swift](App/KeyMouseRank.swift)，小组件在 `Widget/`。
-- Windows 使用 Tauri 2，界面为 `Windows/src/` 下的 React + TypeScript，原生能力在 `Windows/src-tauri/src/`。只读输入见 `win_input.rs`，应用身份和保护见 `win_identity.rs`、`publisher.rs`、`privacy.rs`、`win_vault.rs`。
+- **macOS 功能界面必须使用 SwiftUI。** 最低部署版本为 13。AppKit 负责菜单栏、窗口管理和必要的系统控件桥接。不得用 SwiftUI 包装 `WKWebView` 来承载业务页面或局部功能。主界面见 [KeyMouseRank.swift](App/KeyMouseRank.swift)，小组件在 `Widget/`。
+- **Windows 功能界面必须使用 React + TypeScript。** 保留 Tauri 2 宿主，由 `Windows/src/` 中的 React 组件管理界面、状态与交互。不得用 React 外壳挂载独立 HTML/JS 页面或另行接管业务界面的 DOM。原生能力在 `Windows/src-tauri/src/`。只读输入见 `win_input.rs`，应用身份和保护见 `win_identity.rs`、`publisher.rs`、`privacy.rs`、`win_vault.rs`。
+- **新增与重构遵循同一规则。** 覆盖整页、首页嵌入区、详情、菜单、弹框和异常态。两端复用数据契约、统计口径与验收样例，各自实现界面。现有共享网页按确认的范围迁移，禁止新增依赖。离线 HTML 原型仅供评审，不作为客户端实现。旧方案中保留网页渲染的说明与本节冲突时，以本节为准。
 - 先用 `rg` 查已有实现、调用方和测试。改公共功能、键名、统计口径、备份或协议时核对两端及受影响的服务、组件与资源，复用已有契约。单端差异说明原因与验证范围。
 
 ## 2. 研发范围
@@ -17,7 +18,7 @@
 ## 3. 双端界面与交互
 
 - 新增或改造的页面和局部控件（含今日概览、键鼠秒表、应用统计、隐私中心）沿用 [V1.5 方案 C](docs/v1.5.0/roadmap_and_spec.md) 与[实施记录](docs/v1.5.0/implementation.md)。两端保持功能、状态含义和操作后果一致，控件与交互遵循各自平台规范。先对照同端的今日概览、设置或好友榜，复用侧栏、顶部工具栏、主题、图标和控件，避免为单个模块另设一套样式。
-- **按功能追踪所有入口。** 检查首页嵌入区域、旧页跳转、详情返回、空态与异常态、弹框、菜单栏或托盘、浮窗和相关窗口。共享页面也要接入所在平台的主题和交互。用相邻旧模块的同类控件对照，不能用待改区域作为自身的参照。
+- **按功能追踪所有入口。** 检查首页嵌入区域、旧页跳转、详情返回、空态与异常态、弹框、菜单栏或托盘、浮窗和相关窗口。迁移验收须核对实际渲染路径，确认所有入口均使用对应平台的组件。用相邻旧模块的同类控件对照，核对主题、排版、滚动、焦点和切页占位，不能用待改区域作为自身的参照。
 - **今日概览** 的隐私与安全栏、快捷操作、计时状态、应用排行、指标切换与反查入口均须遵循本节。复用宿主卡片、分隔线、文字层级、间距、强调色和焦点样式。业务警告保留语义色并配文字。排行默认匿名，临时显名离开即收回，紧凑布局不得隐藏风险提示。
 - **macOS** 遵循 [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/)。优先用 SwiftUI / AppKit 系统控件与兼容最低系统版本的 [SF Symbols](https://developer.apple.com/sf-symbols/)，配色沿用 [AppTheme](App/AppTheme.swift)。短表单用附属于发起窗口的 [Sheet](https://developer.apple.com/design/human-interface-guidelines/sheets)，简短确认用 Alert。操作区取消在前，主要操作在后。
 - **Windows** 遵循 [Microsoft Fluent Design](https://learn.microsoft.com/en-us/windows/apps/design/)、[图标](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/icons)与[标题栏](https://learn.microsoft.com/en-us/windows/apps/develop/title-bar)规范。在 React / Tauri 中复用[主题](Windows/src/utils/themes.ts)与统一图标组件，新增图标优先采用 Fluent 风格。[对话框](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/dialogs-and-flyouts/dialogs)复用 [TaskDialog / confirmAction](Windows/src/components/TaskDialog.tsx)，操作按钮在左，取消或关闭在右。
@@ -66,7 +67,7 @@
 - 按改动影响选择验证，优先使用合成输入、临时库、虚构小组和回环服务。不得用真实成员或个人历史做破坏性回归。区分静态审查、模拟、交叉编译、实机与正式环境，单列未验证项、前提和阻断问题。越权统计、数据外传、旧授权复活、误删、虚假回执或跨组影响均阻断发布。
 - macOS 本地构建使用 `xcodebuild -project KeyMouseRank.xcodeproj -scheme KeyMouseRank -destination 'platform=macOS' build`。 单元测试将末尾的 `build` 换为 `test`。
 - Windows 在 `Windows/` 按锁文件安装依赖（`npm ci`），运行 `npm test`、`npm run build`，在 `Windows/src-tauri/` 运行 `cargo test`。服务端在根目录运行 `python3 -m unittest discover -s Server -v`。
-- 共享界面在根目录运行 `node Tests/privacy_ui.cjs`（需 Playwright、Chrome 和 Windows 前端依赖），macOS 另运行 `node Tests/privacy_ui_wk.cjs`。用例计数与性能采样分开，桌面窗口、系统权限、真实输入和原生操作须分别核验。
+- 仍使用旧共享界面的部分在根目录运行 `node Tests/privacy_ui.cjs`（需 Playwright、Chrome 和 Windows 前端依赖），macOS 另运行 `node Tests/privacy_ui_wk.cjs`。迁移时将原有场景与断言转到 SwiftUI、React 实际界面验证，旧页面或离线原型通过不能替代新界面验收。用例计数与性能采样分开，桌面窗口、系统权限、真实输入和原生操作须分别核验。
 
 ## 10. 打包、升级与发布
 

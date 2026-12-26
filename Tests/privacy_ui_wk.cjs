@@ -17,9 +17,9 @@ import WebKit
     cfg.websiteDataStore = .nonPersistent()
     web=WKWebView(frame:NSRect(x:0,y:0,width:720,height:680),configuration:cfg)
     web.navigationDelegate=self
-    let css=try String(contentsOfFile:"Windows/src/studio/privacy.css",encoding:.utf8)
+    let css=try String(contentsOfFile:"Tests/fixtures/v173/privacy.css",encoding:.utf8)
     let js=try ["art","weeks","privacy","studio"].map {
-      try String(contentsOfFile:"Windows/src/studio/\($0).js",encoding:.utf8)
+      try String(contentsOfFile:($0 == "art" ? "Windows/src/studio/" : "Tests/fixtures/v173/") + "\($0).js",encoding:.utf8)
     }.joined(separator:"\n;\n")
     let nonce=UUID().uuidString
     let html="""

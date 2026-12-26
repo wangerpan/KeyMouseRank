@@ -2,7 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const {randomUUID} = require("node:crypto");
-const source = ext => fs.readFileSync(path.join(__dirname,"../../Windows/src/studio/privacy."+ext),"utf8");
+const source = ext => fs.readFileSync(path.join(__dirname,"../../Tests/fixtures/v173/privacy."+ext),"utf8");
 const nonce = randomUUID();
 function demo() {
   const date = i=>new Date(Date.UTC(2026,11,22-i)).toISOString().slice(0,10);

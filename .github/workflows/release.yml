@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+      - "!v1.7.4" # Source archive only
   workflow_dispatch:
     inputs:
       tag:
@@ -289,7 +290,7 @@ jobs:
           path: release-assets/*
 
       - name: Publish or update GitHub Release (tag push)
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v1.7.4' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.verify-and-validate.outputs.tag }}

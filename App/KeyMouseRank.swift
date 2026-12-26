@@ -103,14 +103,58 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class MainWorkspaceModel: ObservableObject {
-    @Published var selectedTab: MainTab = .today { didSet { insight = nil; privacy = nil; privacyFocus = nil; returnControl = nil } }
+    @Published var selectedTab: MainTab = .today { didSet { insight = nil; privacy = nil; privacyFocus = nil; returnControl = nil; sourceTab = nil; parentTool = nil; returningInsight = nil } }
     @Published var insight: InsightTab?
     @Published var privacy: PrivacyRoute? {
-        didSet { visibleTool = privacy?.page; toolModal = false }
+        didSet { visibleTool = privacy?.page; toolModal = false; toolBack = nil }
     }
     @Published var visibleTool: String?
     @Published var toolModal = false
-    var toolBack: (() -> Void)?
+    @Published var toolBack: (() -> Void)?
+    @Published var sourceTab: MainTab?
+    var parentTool: (PrivacyRoute, String?)?
+    var returningInsight: Any?
+    func fromToday(_ destination: MainTab) {
+        selectedTab = destination
+        sourceTab = .today
+    }
+    var section: String {
+        if let page = privacy?.page {
+            if ["center","access","sharing","local"].contains(page) { return "center" }
+            if page == "tasks" { return "tasks" }
+            return "insights"
+        }
+        switch selectedTab {
+        case .today: return "today"
+        case .rhythm, .history, .report: return "insights"
+        case .companions, .atlas, .journey: return "collection"
+        case .friends: return "friends"
+        case .settings: return "settings"
+        }
+    }
+    var sectionTitle: String {
+        switch section {
+        case "insights": return L10n.t("统计洞察","Insights")
+        case "collection": return L10n.t("伙伴与收藏","Collection")
+        case "tasks", "center": return toolTitle
+        default: return selectedTab.localizedTitle
+        }
+    }
+    var canGoBack: Bool {
+        toolBack != nil || insight != nil || (privacy != nil ? returnControl != nil || privacy?.page == "weekly" : sourceTab != nil)
+    }
+    func goBack() {
+        if let toolBack { toolBack() }
+        else if insight != nil { insight = nil }
+        else if let (parent, source) = parentTool {
+            parentTool = nil
+            returnControl = source
+            privacy = parent
+        }
+        else if privacy?.page == "weekly" && returnControl == nil { selectedTab = .report }
+        else if privacy != nil { privacy = nil }
+        else if let sourceTab { selectedTab = sourceTab }
+    }
     var toolTitle: String {
         switch visibleTool {
         case "tasks": return L10n.t("键鼠秒表","Stopwatch")
@@ -410,6 +454,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         guard !activity.presentation && !activity.sessionHidden else { return }
         popover.performClose(nil)
         if workspace.insight != nil { workspace.insight = nil }
+        if let origin = workspace.privacy, source == "app-access" || source == "app-local" {
+            workspace.parentTool = (origin,workspace.returnControl)
+        } else {
+            workspace.parentTool = nil
+            workspace.returningInsight = nil
+        }
+        if page != "detail" { activity.privacy.discardSurface() }
         workspace.returnControl = source
         workspace.privacyFocus = homeFocus
         workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric, completionDay:completionDay, navigationID:UUID())
@@ -669,7 +720,7 @@ struct MenuBarPopoverView: View {
                 Spacer()
                 HStack(spacing: 5) {
                     Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(activity.status.rawValue).font(.caption.weight(.semibold))
+                    Text(activity.nativeStatus).font(.caption.weight(.semibold))
                 }
                 .padding(.horizontal, 9).padding(.vertical, 4)
                 .background(statusColor.opacity(0.14), in: Capsule())
@@ -843,6 +894,13 @@ struct MainWorkspaceView: View {
             VStack(spacing: 0) {
                 topBar
                 Divider()
+                if workspace.insight == nil {
+                    segmentBar
+                    if workspace.section == "today" {
+                        NativeSafetyBar(activity: activity, friends: friends, controller: controller)
+                            .padding(.horizontal, 18).padding(.top, 10)
+                    }
+                }
                 ZStack(alignment: .topLeading) {
                     ThemeAmbientBackground(theme: theme.current)
                     detailContent
@@ -850,105 +908,100 @@ struct MainWorkspaceView: View {
                 }
             }
         }
+        .onChange(of: workspace.selectedTab) { _ in activity.privacy.discardSurface() }
+        .onChange(of:workspace.privacy) { value in
+            if value == nil { activity.privacy.discardSurface() }
+        }
         .navigationSplitViewStyle(.balanced)
         .tint(theme.current.primary)
         .preferredColorScheme(theme.appearance.colorScheme)
     }
 
     private var sidebar: some View {
-        let activeMinutes = RhythmDay(activity.current.rhythm).total.activeMinutes
-        let unlockedCount = activity.unlockedShortcuts.count
-        let streak = activity.streak
-        let fun = FunMetrics(activity: activity.current, estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
-        let recommendedShortcut = activity.weeklyRecommendedShortcut(unlocked: Set(activity.unlockedShortcuts.keys))
-
+        let distance = activity.current.cursorMeters(estimatedMetersPerPoint: activity.estimatedMetersPerPoint)
         return VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    sidebarGroup(language.t("个人统计", "Personal"), tabs: [.today, .rhythm, .history, .report, .atlas, .journey, .companions])
-                    privacyShortcut("board", language.t("键帽风云榜","Key charts"), "keyboard")
-                    sidebarGroup(language.t("社交挑战", "Social"), tabs: [.friends])
-                    sidebarGroup(language.t("系统", "System"), tabs: [.settings])
-                    VStack(spacing: 3) {
-                        privacyShortcut("tasks", language.t("键鼠秒表","Stopwatch"), "stopwatch")
-                        privacyShortcut("apps", language.t("应用统计","App statistics"), "square.grid.2x2")
-                        privacyShortcut("center", language.t("隐私中心","Privacy center"), "checkmark.shield")
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
+                VStack(alignment: .leading, spacing: 5) {
+                    sectionLabel(language.t("工作与数据","Work & Data"))
+                    entry("today",MainTab.today.localizedTitle,"keyboard") { workspace.selectedTab = .today }
+                    entry("insights",language.t("统计洞察","Insights"),"chart.xyaxis.line") { workspace.selectedTab = .rhythm }
+                    entry("tasks",language.t("键鼠秒表","Stopwatch"),"stopwatch") { controller.openPrivacy("tasks") }
+                    sectionLabel(language.t("趣味与社交","Fun & Social"))
+                    entry("collection",language.t("伙伴与收藏","Companions & Collection"),"pawprint") { workspace.selectedTab = .companions }
+                    entry("friends",MainTab.friends.localizedTitle,"person.2") { workspace.selectedTab = .friends }
+                    sectionLabel(language.t("隐私与系统","Privacy & System"))
+                    entry("center",language.t("隐私中心","Privacy Center"),"checkmark.shield") { controller.openPrivacy() }
+                        .overlay(alignment: .trailing) {
+                            if R3Risk(activity: activity, friends: friends).attention {
+                                Circle().fill(.orange).frame(width: 8,height: 8).padding(.trailing, 10)
+                                    .accessibilityLabel(language.t("有待核对项目","Review required"))
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    entry("settings",MainTab.settings.localizedTitle,"gearshape") { workspace.selectedTab = .settings }
+                }.padding(10)
             }
-
-            VStack(spacing: 8) {
-                SidebarFocusCard(
-                    activeMinutes: activeMinutes,
-                    unlockedShortcuts: unlockedCount,
-                    totalShortcuts: ShortcutCatalog.count,
-                    theme: theme.current
-                )
-
-                SidebarLiveStatsCard(
-                    streak: streak,
-                    todayPresses: activity.current.presses,
-                    trackLapsText: fun.trackLapsText ?? "0 圈",
-                    theme: theme.current
-                )
-
-                if let shortcut = recommendedShortcut {
-                    SidebarShortcutTipCard(
-                        shortcut: shortcut,
-                        theme: theme.current
-                    ) {
-                        workspace.selectedTab = .atlas
-                    }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
-
             Divider()
-
-            Text("仅统计运行且已授权的时段")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+            VStack(alignment: .leading, spacing: 6) {
+                Label(activity.nativeStatus,systemImage:"circle.fill")
+                    .foregroundStyle(activity.status == .active ? Color.green : Color.orange)
+                Text(language.t("\(activity.current.presses) 键 · 约 \(Int(distance)) 米","\(activity.current.presses) keys · ~\(Int(distance)) m"))
+                    .monospacedDigit()
+                Text(language.t("仅统计运行且已授权的时段","Counts only when running and authorized"))
+                    .foregroundStyle(.secondary)
+            }.font(.caption).frame(maxWidth:.infinity,alignment:.leading).padding(12)
         }
         .navigationSplitViewColumnWidth(min: 192, ideal: 210, max: 240)
     }
 
-    private func privacyShortcut(_ destination: String, _ label: String, _ symbol: String) -> some View {
-        let active = workspace.visibleTool.map { page in
-            switch destination {
-            case "center": return ["center","access","sharing","local"].contains(page)
-            case "tasks": return ["tasks","receipt"].contains(page)
-            case "board": return ["board","keyWeek"].contains(page)
-            default: return ["apps","detail","reverse","compare","distribution","changes","changeDay"].contains(page)
-            }
-        } ?? false
-        return SidebarTabButton(label: label, symbol: symbol, companion: false, selected: active, accent: theme.current.primary) {
-            controller.openPrivacy(destination)
+    private func sectionLabel(_ title:String) -> some View {
+        Text(title).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading,8).padding(.top,8)
+    }
+
+    private func entry(_ key:String,_ title:String,_ icon:String,action:@escaping () -> Void) -> some View {
+        SidebarTabButton(label:title,symbol:icon,companion:key=="collection",selected:workspace.section==key,accent:theme.current.primary) {
+            guard workspace.section != key || workspace.insight != nil else { return }
+            action()
         }
     }
 
-    private func sidebarGroup(_ title: String, tabs: [MainTab]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 2)
+    private var insightSegment: String {
+        if let page = workspace.visibleTool ?? workspace.privacy?.page {
+            if ["board","keyWeek","distribution"].contains(page) { return "board" }
+            return page == "weekly" ? "report" : "apps"
+        }
+        return workspace.selectedTab == .report ? "report" : "rhythm"
+    }
 
-            ForEach(tabs) { tab in
-                SidebarTabButton(
-                    label: tab.localizedTitle, symbol: tab.symbol, companion: tab == .companions,
-                    selected: (workspace.privacy == nil && workspace.selectedTab == tab) || (tab == .report && workspace.visibleTool == "weekly"),
-                    accent: theme.current.primary
-                ) {
-                    workspace.selectedTab = tab
-                }
+    private func chooseInsight(_ key: String) {
+        guard key != insightSegment else { return }
+        switch key {
+        case "board","apps": controller.openPrivacy(key)
+        case "report": workspace.selectedTab = .report
+        default: workspace.selectedTab = .rhythm
+        }
+    }
+
+    @ViewBuilder private var segmentBar: some View {
+        if workspace.section == "insights" {
+            Picker(language.t("统计洞察","Insights"), selection:Binding(get:{ insightSegment },set:chooseInsight)) {
+                Text(language.t("节奏与趋势","Rhythm & Trends")).tag("rhythm")
+                Text(language.t("键帽风云榜","Key charts")).tag("board")
+                Text(language.t("应用统计","App stats")).tag("apps")
+                Text(language.t("周期报告","Reports")).tag("report")
+            }.labelsHidden().pickerStyle(.segmented).padding(.horizontal,18).padding(.top,10)
+            if insightSegment == "rhythm" {
+                Picker(language.t("时间范围","Period"),selection:$workspace.selectedTab) {
+                    Text(MainTab.rhythm.localizedTitle).tag(MainTab.rhythm)
+                    Text(MainTab.history.localizedTitle).tag(MainTab.history)
+                }.labelsHidden().pickerStyle(.segmented).fixedSize().padding(.top,6)
             }
+        } else if workspace.section == "collection" {
+            Picker(language.t("伙伴与收藏","Collection"),selection:$workspace.selectedTab) {
+                Text(MainTab.companions.localizedTitle).tag(MainTab.companions)
+                Text(language.t("成长与徽章","Growth & Medals")).tag(MainTab.journey)
+                Text(language.t("快捷键图鉴","Shortcut Atlas")).tag(MainTab.atlas)
+            }.labelsHidden().pickerStyle(.segmented).padding(.horizontal,18).padding(.top,10)
         }
     }
 
@@ -968,21 +1021,20 @@ struct MainWorkspaceView: View {
         let pauseLabel = review ? language.t("核对统计权限","Review access") :
             activity.status == .active ? language.t("暂停全部","Pause all") : language.t("恢复全局统计","Resume global counting")
         return HStack(spacing: 12) {
-            if workspace.privacy != nil {
-                Button {
-                    if let back = workspace.toolBack { back() } else { workspace.privacy = nil }
-                } label: {
+            if workspace.canGoBack {
+                Button { workspace.goBack() } label: {
                     Label(language.t("返回","Back"), systemImage: "chevron.backward")
                 }.labelStyle(.iconOnly).help(language.t("返回","Back")).disabled(workspace.toolModal)
-                Text(workspace.toolTitle).font(.title3.bold())
-            } else {
-                Text(workspace.selectedTab.localizedTitle).font(.title3.bold())
-                Text(RankDay.label(activity.today)).font(.callout).foregroundStyle(.secondary)
+                 .keyboardShortcut(.cancelAction)
+            }
+            Text(workspace.sectionTitle).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.8)
+            if workspace.section == "today" {
+                Text(RankDay.label(activity.today)).font(.callout).foregroundStyle(.secondary).layoutPriority(-1)
             }
             Spacer()
             HStack(spacing: 6) {
                 Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
-                Text(activity.status.rawValue).font(.caption.weight(.semibold))
+                Text(activity.nativeStatus).font(.caption.weight(.semibold))
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(statusColor.opacity(0.14), in: Capsule())
@@ -1060,6 +1112,7 @@ struct MainWorkspaceView: View {
     private var detailContent: some View {
         if let route = workspace.privacy {
             PrivacyPanel(activity: activity, friends: friends, controller: controller, theme: theme.current, route: route)
+                .id(route.navigationID)
         } else if let tab = workspace.insight {
             InsightView(store: activity, theme: theme.current, tab: tab, length: workspace.insightDays,
                         back: { workspace.insight = nil })
@@ -1072,7 +1125,11 @@ struct MainWorkspaceView: View {
     private var selectedPage: some View {
         switch workspace.selectedTab {
         case .journey:
-            JourneyScreen(activity: activity, theme: theme.current)
+            VStack(alignment:.leading, spacing: 0) {
+                Label(language.t("工作日连胜 \(activity.streak.currentStreak) 天","\(activity.streak.currentStreak) workday streak"),systemImage:"calendar.badge.clock")
+                    .font(.callout.weight(.medium)).foregroundStyle(theme.current.primary).padding(.horizontal,18).padding(.top,8)
+                JourneyScreen(activity: activity, theme: theme.current)
+            }
         case .companions:
             ShareView(activity: activity, theme: theme.current, template: "closet")
                 .id(theme.current)
@@ -1083,7 +1140,7 @@ struct MainWorkspaceView: View {
         case .history:
             HistoryView(activity: activity, controller: controller, theme: theme.current)
         case .report:
-            PersonalReportView(activity: activity, theme: theme.current, openWeekly: { controller.openPrivacy("weekly") }, period:$reportPeriod, offset:$reportOffset)
+            PersonalReportView(activity: activity, theme: theme.current, openWeekly: { controller.openPrivacy("weekly",source:"weekly") }, period:$reportPeriod, offset:$reportOffset)
         case .atlas:
             AtlasView(activity: activity, theme: theme.current)
         case .friends:
@@ -1126,12 +1183,12 @@ private struct SidebarFocusCard: View {
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("今日专注环")
+                Text(L10n.t("今日专注环","Focus today"))
                     .font(.caption.weight(.semibold))
-                Text("活跃 \(activeMinutes) 分钟")
+                Text(L10n.t("活跃 \(activeMinutes) 分钟","\(activeMinutes) active minutes"))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
-                Text("快捷键 \(unlockedShortcuts)/\(totalShortcuts)")
+                Text(L10n.t("快捷键","Shortcuts")+" \(unlockedShortcuts)/\(totalShortcuts)")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -1197,110 +1254,6 @@ private struct SavedCompanionIcon: View {
                 .padding(.vertical, -5)
                 .accessibilityHidden(true)
         }
-    }
-}
-
-private struct SidebarLiveStatsCard: View {
-    let streak: WorkdayStreakStats
-    let todayPresses: Int
-    let trackLapsText: String
-    let theme: AppTheme
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "calendar.badge.clock")
-                    .font(.caption)
-                    .foregroundStyle(theme.primary)
-                Text("工作日连胜 \(streak.currentStreak) 天")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-
-            Divider().opacity(0.6)
-
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("今日按键")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(todayPresses.formatted())
-                        .font(.caption.weight(.bold).monospacedDigit())
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("操场跑圈")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(trackLapsText)
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.55 : 0.72),
-                    in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.08))
-                .allowsHitTesting(false)
-        }
-    }
-}
-
-private struct SidebarShortcutTipCard: View {
-    let shortcut: Shortcut
-    let theme: AppTheme
-    let openAtlas: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: openAtlas) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    Image(systemName: "lightbulb.fill")
-                        .font(.caption2)
-                        .foregroundStyle(theme.highlight)
-                    Text("本周推荐新快捷键")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: 6) {
-                    Text(shortcut.keys)
-                        .font(.caption.bold().monospaced())
-                        .foregroundStyle(theme.primary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(theme.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
-                    Text(shortcut.title)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                }
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background((hovered ? theme.primary.opacity(0.10) : Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.55 : 0.72)),
-                        in: RoundedRectangle(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(hovered ? theme.primary.opacity(0.32) : Color.primary.opacity(0.08))
-                    .allowsHitTesting(false)
-            }
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
     }
 }
 
@@ -1413,8 +1366,26 @@ struct TodayDashboardView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !example {
-                    PrivacyPanel(activity: activity, friends: controller.friends, controller: controller, theme: activeTheme,
-                                 route: PrivacyRoute(page: "home", focus: controller.workspace.privacyFocus))
+                    HStack(spacing:12) {
+                        SidebarFocusCard(activeMinutes:RhythmDay(stats.rhythm).total.activeMinutes,
+                                         unlockedShortcuts:activity.unlockedShortcuts.count,totalShortcuts:ShortcutCatalog.count,theme:activeTheme)
+                        NativeTaskStrip(activity:activity,controller:controller)
+                    }
+                    NativeHomeRanking(activity:activity, friends:controller.friends, controller:controller)
+                    HStack(spacing:18) {
+                        Button { controller.workspace.fromToday(.report) } label: {
+                            Label(L10n.t("周期报告","Reports"),systemImage:"chart.bar.doc.horizontal")
+                        }
+                        Button { controller.workspace.fromToday(.companions) } label: {
+                            Label(L10n.t("桌面伙伴","Companions"),systemImage:"pawprint")
+                        }
+                        Button { controller.workspace.fromToday(.friends) } label: {
+                            Label(L10n.t("好友榜","Friends"),systemImage:"person.2")
+                        }
+                        Button { controller.workspace.fromToday(.atlas) } label: {
+                            Label(L10n.t("快捷键图鉴","Shortcut Atlas"),systemImage:"keyboard")
+                        }
+                    }.buttonStyle(.link).font(.callout)
                 }
                 if example {
                     Text("以下为示例数据。关闭窗口后点击「开启统计」即可开始记录本机键鼠。")
@@ -1449,7 +1420,7 @@ struct TodayDashboardView: View {
                         Spacer()
                         Button(L10n.t("立即查看", "View")) {
                             dismissedRecapKey = recap.key
-                            controller.open(.report)
+                            controller.workspace.fromToday(.report)
                         }
                         .buttonStyle(.borderedProminent)
                         Button {
@@ -1590,7 +1561,7 @@ struct TodayDashboardView: View {
                                               embedded: true,
                                               primaryColor: activeTheme.primary,
                                               secondaryColor: activeTheme.secondary) {
-                                    controller.open(.rhythm)
+                                    controller.workspace.fromToday(.rhythm)
                                 }
                             }
                         }
@@ -1613,8 +1584,8 @@ struct TodayDashboardView: View {
                                 Label(L10n.t("常用按键 Top 10","Top 10 keys"), systemImage: "list.number").font(.headline)
                                 Spacer()
                                 Menu {
-                                    Button(L10n.t("键帽风云榜","Key charts")) { controller.openPrivacy("board") }
-                                    Button(L10n.t("个人周报","Weekly report")) { controller.openPrivacy("weekly") }
+                                    Button(L10n.t("键帽风云榜","Key charts")) { controller.openPrivacy("board",source:"board") }
+                                    Button(L10n.t("个人周报","Weekly report")) { controller.openPrivacy("weekly",source:"weekly") }
                                 } label: { Label(L10n.t("周榜","Weekly"),systemImage:"calendar") }
                                 .fixedSize()
                                 if let horse = fun.darkHorseKey {
@@ -1639,7 +1610,7 @@ struct TodayDashboardView: View {
                             unlockedCount: example ? max(4, activity.unlockedShortcuts.count) : activity.unlockedShortcuts.count,
                             totalCount: ShortcutCatalog.count,
                             theme: activeTheme,
-                            openAtlas: { controller.open(.atlas) }
+                            openAtlas: { controller.workspace.fromToday(.atlas) }
                         )
                     }
                     .frame(width: wide ? 340 : nil)

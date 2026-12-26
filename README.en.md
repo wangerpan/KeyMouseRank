@@ -21,6 +21,8 @@
 
 **v1.7.2** Explore Key charts, compare app activity across weeks and review your last complete week in a personal report. [Changelog](CHANGELOG.en.md#v172)
 
+**[v1.7.4](https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4) (source archive only, no installer release)** Three navigation groups and seven destinations bring Today, Insights, Stopwatch and Privacy Center into the same window. Feature controls use SwiftUI on macOS and React with TypeScript on Windows. [Verification and outstanding checks](docs/v1.7.4/implementation.md#english-summary)
+
 **v1.7.3 (archived source, no installer release yet)** Adds Stopwatch review by Beijing completion date, category totals, cross-page comparison of 2–4 receipts, separately encrypted favorite categories, and menu bar/tray controls. [Implementation & verification](docs/v1.7.3/implementation.md#english-summary) · [Changelog](CHANGELOG.en.md#v173)
 
 App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it.

@@ -167,11 +167,16 @@ fn hidden_and_home_responses_are_minimized() {
     grant(&mut p, "A", true);
     assert!(route(&mut p, "A", "A", now));
     p.key(&today_key(), "A", None);
+    let yesterday = beijing_day_key(beijing_now() - chrono::Duration::days(1));
+    p.data.apps.values_mut().next().unwrap().rows.insert(yesterday, Row::default());
     let home = p.snapshot(&json!({"page":"home"}), false, false);
+    assert_eq!(home["apps"][0]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(home["apps"][0]["rows"][0]["date"], today_key());
+    assert_eq!(home["apps"][0]["id"], p.snapshot(&json!({"page":"home"}), false, false)["apps"][0]["id"]);
     let text = home.to_string();
     assert!(!text.contains("Fixture") && !text.contains("verified") && !text.contains("keyCounts"));
     let detail = p.snapshot(
-        &json!({"page":"detail","detailId":home["apps"][0]["id"]}),
+        &json!({"page":"detail","detailId":home["apps"][0]["id"],"currentDay":true}),
         false,
         false,
     );

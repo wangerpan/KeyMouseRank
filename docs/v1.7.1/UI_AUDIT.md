@@ -14,13 +14,13 @@
 2. 今日概览 → 更多操作 → 恢复应用。
 3. 隐私中心 → 隐私概览 → 关闭「仅暂停应用统计」开关。
 
-[共享点击处理](../../Windows/src/studio/privacy.js)的 `case "appPause"` 使用 `!s[key]`，此时 key 为 `appPause`，实际快照字段是 `appPaused`。[Swift](../../App/AppPrivacy.swift) 与 [Rust](../../Windows/src-tauri/src/privacy.rs) 均直接写入请求值。原有焦点测试只验证开关点击后焦点是否保留，无法发现方向错误。
+[共享点击处理](../../Tests/fixtures/v173/privacy.js)的 `case "appPause"` 使用 `!s[key]`，此时 key 为 `appPause`，实际快照字段是 `appPaused`。[Swift](../../App/AppPrivacy.swift) 与 [Rust](../../Windows/src-tauri/src/privacy.rs) 均直接写入请求值。原有焦点测试只验证开关点击后焦点是否保留，无法发现方向错误。
 
 **回归要求**　各入口分别检查发出的布尔值、原生回执后的状态和重开后的状态。暂停发 true，恢复发 false，受保护时不得借快捷入口扩大授权。保持全局暂停、好友共享暂停、秒表暂停相互独立。此问题不涉及好友榜的撤回回执。禁止用清库或重新授权替代恢复。
 
 ### 2. 今日概览应当和相邻卡片属于同一套主题
 
-截图中的工具栏、目标进度和键盘布局跟随「樱花物语」。新增的隐私栏整块呈青绿，应用排行和三项分段选择呈深蓝，右侧「已关」被拆成两行。两块内容由 [Mac 的 PrivacyPanel](../../App/PrivacyView.swift) 和 [Windows 的 Privacy](../../Windows/src/components/Privacy.tsx) 加载同一套 [HTML 生成逻辑](../../Windows/src/studio/privacy.js)与[独立色板](../../Windows/src/studio/privacy.css)。Mac 传递明暗和语言，Windows 主页面设置主题变量，但共享区域使用自己的固定色值。仅修改 `.privacy-center` 不会覆盖首页、秒表或统计页。
+截图中的工具栏、目标进度和键盘布局跟随「樱花物语」。新增的隐私栏整块呈青绿，应用排行和三项分段选择呈深蓝，右侧「已关」被拆成两行。两块内容由 [Mac 的 PrivacyPanel](../../App/PrivacyView.swift) 和 [Windows 的 Privacy](../../Windows/src/components/Privacy.tsx) 加载同一套 [HTML 生成逻辑](../../Tests/fixtures/v173/privacy.js)与[独立色板](../../Tests/fixtures/v173/privacy.css)。Mac 传递明暗和语言，Windows 主页面设置主题变量，但共享区域使用自己的固定色值。仅修改 `.privacy-center` 不会覆盖首页、秒表或统计页。
 
 - 实测在同一深色状态下切换五种主题，宿主强调色变化，隐私栏始终为 `#102f32`，排行背景始终为 `#192239`，选中项文字始终为 `#91bbff`。浅色也未跟随主题切换。
 - 在中文、深色、无任务、无应用记录的 Chromium 样例中，内容区宽度从 855 增至 856 CSS 像素，隐私栏由 131 降至 80 像素。另一组有记录样例在 856 像素宽时，「紧凑隐私栏」开启后反而由 80 增至 108 像素。断点来自容器规则，具体高度受字体和状态影响。
@@ -91,4 +91,4 @@
 
 - Mac 主窗口及首页见 [KeyMouseRank.swift](../../App/KeyMouseRank.swift) 的 `workspaceContent`、`privacyShortcut`、`topBar`、`openPrivacy` 与首页 `PrivacyRoute(page: "home")`。另查[热力图](../../App/FunInsights.swift)、[隐私视图和保护幕布](../../App/PrivacyView.swift)、[悬浮窗](../../App/FloatingPanel.swift)与[好友榜](../../App/FriendsView.swift)。
 - Windows 见 [App.tsx](../../Windows/src/App.tsx)、[概览](../../Windows/src/components/TodayView.tsx)、[热力图](../../Windows/src/components/KeyboardHeatmap.tsx)、[隐私宿主](../../Windows/src/components/Privacy.tsx)、[保护与暂停](../../Windows/src/usePrivacy.tsx)、[设置](../../Windows/src/components/SettingsView.tsx)、[好友榜](../../Windows/src/components/FriendsView.tsx)、[托盘](../../Windows/src-tauri/src/tray.rs)与[窗口遮挡](../../Windows/src-tauri/src/privacy_api.rs)。
-- 共享层见 [privacy.js](../../Windows/src/studio/privacy.js) 的 `summary`、`home`、`tasks`、`statistics`、`detail`、`compare`、`overview`、`access`、`sharing`、`localData`、`showDialog`、`navigate`、`conceal`，以及 [privacy.css](../../Windows/src/studio/privacy.css) 的 `.kmrp`、`.summary.home`、`.tabs`、`.privacy-center`、`dialog` 与容器断点。
+- 共享层见 [privacy.js](../../Tests/fixtures/v173/privacy.js) 的 `summary`、`home`、`tasks`、`statistics`、`detail`、`compare`、`overview`、`access`、`sharing`、`localData`、`showDialog`、`navigate`、`conceal`，以及 [privacy.css](../../Tests/fixtures/v173/privacy.css) 的 `.kmrp`、`.summary.home`、`.tabs`、`.privacy-center`、`dialog` 与容器断点。

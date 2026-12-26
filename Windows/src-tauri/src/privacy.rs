@@ -1591,7 +1591,9 @@ impl Privacy {
             }
             selected.retain(|k| self.data.apps.contains_key(*k));
         }
-        let (start, end) = if !matches!(page, "apps" | "detail" | "reverse" | "compare") {
+        let (start, end) = if page == "home" {
+            (today.as_str(), today.as_str())
+        } else if !matches!(page, "apps" | "detail" | "reverse" | "compare") {
             ("0001-01-01", "9999-12-31")
         } else if req["currentDay"] == true {
             (
@@ -1732,10 +1734,10 @@ impl Privacy {
             }
             let mut rows = Vec::new();
             if !matches!(page, "access" | "identity") && (!comparing || selected.contains(&k.as_str())) {
-                for (date, r) in &a.rows {
-                    if (home && date != &today) || date.as_str() < start || date.as_str() > end {
-                        continue;
-                    }
+                // Bounds are validated above. Avoid scanning every hot day when
+                // serving Today or a short date range on the input engine lock.
+                use std::ops::Bound::Included;
+                for (date, r) in a.rows.range::<str, _>((Included(start), Included(end))) {
                     if let Some(key) = single {
                         if let Some(count) = r.key_counts.get(key).filter(|n| **n > 0) {
                             rows.push(json!({"date":date, "value":count}));
