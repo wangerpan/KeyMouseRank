@@ -461,7 +461,10 @@ struct R3PrivacyCenter:View {
                 ForEach(rows.indices,id:\.self) { i in
                     let s = rows[i]
                     Text("\(s.day)  ·  \(s.topKey ?? "–") × \(s.keyCount)  ·  \(s.altKey ?? "–") × \(s.altKeyCount)  ·  \(s.keyTotal)  ·  \(s.leftClicks)/\(s.rightClicks)")
-                    Text(String(format:"%.2f m",s.meters) + " · " + (s.scrollMeters.map { String(format:"%.2f m",$0) } ?? "–") + " · " + (s.scrollNotches.map(String.init) ?? "–"))
+                    let distance = String(format: "%.2f m", s.meters)
+                    let scrollDistance = s.scrollMeters.map { String(format: "%.2f m", $0) } ?? "–"
+                    let notches = s.scrollNotches.map { String($0) } ?? "–"
+                    Text(verbatim: "\(distance) · \(scrollDistance) · \(notches)")
                 }
             }
             if g.sharePlatform == true && g.privacy.remote?.sharePlatform == true { Text("macOS") }
