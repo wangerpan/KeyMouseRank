@@ -2,7 +2,7 @@
 
 **Approved R3 requirements** · [Development and verification](implementation.md#english-summary) · [Client acceptance](acceptance.md) · [macOS R2 reference](macOS-R2.html) · [Windows R2 reference](Windows-R2.html) · [Guide](PRODUCT.md) · [Detailed requirements and checks](roadmap_and_spec.md) · [R3 review and R2 results](review.md) · [UI checklist](../v1.7.1/UI_AUDIT.md) · [Series](../v1.7/README.md) · [Journal in V1.7.5](../v1.7.5/spec.en.md)
 
-R3 carries forward the five R2 decisions and replaces the earlier plan to restyle shared pages. The two offline R2 prototypes use fictional data and remain interaction references. The 1.7.3 working tree (macOS build 179) was archived and verified before starting the local 1.7.4 build (macOS 180). The `v1.7.4` tag archives the source only. The preview installers remain unpublished. The client must retain V1.7.3 capabilities and data even where the demos simplify a view. Journal, companion rotation and dashboard customization remain scheduled for V1.7.5–V1.7.7.
+R3 carries forward the five R2 decisions and replaces the earlier plan to restyle shared pages. The two offline R2 prototypes use fictional data and remain interaction references. The 1.7.3 working tree (macOS build 179) was archived and verified before starting the local 1.7.4 build (macOS 180). [v1.7.4](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4) includes the archived source and both desktop installers. The client must retain V1.7.3 capabilities and data even where the demos simplify a view. Journal, companion rotation and dashboard customization remain scheduled for V1.7.5–V1.7.7.
 
 ## Three groups and seven destinations
 

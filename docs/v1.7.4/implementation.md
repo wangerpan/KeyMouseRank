@@ -2,7 +2,7 @@
 
 [详细需求定稿](roadmap_and_spec.md) · [14 项签验表](acceptance.md) · [English summary](#english-summary)
 
-**2026-12-26，开发构建 1.7.4，macOS 主程序与小组件 180。** 用户已确认 R3。客户端本地开发及自动化回归已执行。实机、系统权限与覆盖升级仍有待验项，不具备发布结论。已在本机安装 macOS 体验版。`v1.7.4` 标签仅用于源码归档，最新正式安装包仍为 V1.7.2。
+**2026-12-27，正式版 1.7.4，macOS 主程序与小组件 180。** [双端安装包与校验文件](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4)来自[发布构建](https://github.com/wangerpan/KeyMouseRank/actions/runs/52045331724)。修复 Xcode 26.6 编译超时后，`v1.7.4` 标签从 `2449748` 更新到 `7db44cc`。旧源码归档保留。下文记录 12 月 26 日的开发构建和本机体验版，实机、系统权限与覆盖升级待验项仍保留。
 
 ## 先归档，再修改版本
 
@@ -102,6 +102,6 @@ node scripts/insight_buddies.mjs --check
 
 ## English summary
 
-The verified pre-development archive contains 1,481 files from the V1.7.3 working tree, macOS build 179. Both the macOS application and the Windows frontend built from the restored copy. V1.7.4 build 180 uses SwiftUI and React for feature controls. The platform editors retain offscreen artwork, companion animation and standalone game assets. Weekly exports recheck their source and discard superseded approvals. Both preview packages were built locally. The macOS preview was installed locally. The `v1.7.4` tag archives the source only. The latest published installer remains V1.7.2.
+The verified pre-development archive contains 1,481 files from the V1.7.3 working tree, macOS build 179. Both the macOS application and the Windows frontend built from the restored copy. V1.7.4 build 180 uses SwiftUI and React for feature controls. The platform editors retain offscreen artwork, companion animation and standalone game assets. Weekly exports recheck their source and discard superseded approvals. Both preview packages were built locally. The macOS preview was installed locally. On 2026-12-27 the [v1.7.4 release](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4) shipped both installers from [build 52045331724](https://github.com/wangerpan/KeyMouseRank/actions/runs/52045331724). The tag moved from `2449748` to `7db44cc` for Xcode 26.6 compatibility. The original archive is preserved.
 
 Local runs passed 63 XCTest, 17 frontend, 71 Rust and 31 server tests. Both clients passed eight loopback scenarios each. The universal macOS Release build and the Windows x64 cross-build linked successfully. The Windows UI ran in Chromium with synthetic system responses. The 14 cases still require desktop verification, including system accessibility, authorized live input, first usable frame, idle CPU and independent upgrades from 1.7.2 and 1.7.3. Two of four synthetic macOS accessibility samples slightly exceeded 100 ms. The production Windows entry script shrank from 1,277.90 to 659.21 kB. Neither measurement establishes real-device performance.

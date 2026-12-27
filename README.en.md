@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.7.2-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.2)
+[![Version](https://img.shields.io/badge/Release-v1.7.4-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,13 +17,13 @@
 
 **KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
 
-**[Download v1.7.2](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.2)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank-1.7.2-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank-1.7.2-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/KeyMouseRank_1.7.2_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.2/SHA256SUMS.txt)
+**[Download v1.7.4](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank-1.7.4-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank-1.7.4-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank_1.7.4_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/SHA256SUMS.txt)
+
+**v1.7.4** Seven destinations in three groups bring Today, Insights, Stopwatch and Privacy Center into one navigation system. Controls use SwiftUI on macOS and React with TypeScript on Windows. [Changelog](CHANGELOG.en.md#v174) · [Verification and outstanding checks](docs/v1.7.4/implementation.md#english-summary)
+
+**v1.7.3 (archived source, no separate installer release)** Adds Stopwatch review by Beijing completion date, category totals, cross-page comparison of 2–4 receipts, separately encrypted favorite categories, and menu bar/tray controls. [Implementation & verification](docs/v1.7.3/implementation.md#english-summary) · [Changelog](CHANGELOG.en.md#v173)
 
 **v1.7.2** Explore Key charts, compare app activity across weeks and review your last complete week in a personal report. [Changelog](CHANGELOG.en.md#v172)
-
-**[v1.7.4](https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4) (source archive only, no installer release)** Three navigation groups and seven destinations bring Today, Insights, Stopwatch and Privacy Center into the same window. Feature controls use SwiftUI on macOS and React with TypeScript on Windows. [Verification and outstanding checks](docs/v1.7.4/implementation.md#english-summary)
-
-**v1.7.3 (archived source, no installer release yet)** Adds Stopwatch review by Beijing completion date, category totals, cross-page comparison of 2–4 receipts, separately encrypted favorite categories, and menu bar/tray controls. [Implementation & verification](docs/v1.7.3/implementation.md#english-summary) · [Changelog](CHANGELOG.en.md#v173)
 
 App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it.
 

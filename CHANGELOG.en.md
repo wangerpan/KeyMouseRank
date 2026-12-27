@@ -2,23 +2,28 @@
 
 # Changelog
 
-The latest installer release is [v1.7.2](#v172). The latest source archive is [v1.7.4](#v174).
+The latest release is [v1.7.4](#v174). [Downloads and checksums](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4) · [Source](https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4)
 
 ---
 
 ## [v1.7.4]
 
-**2026-12-26** · macOS build 180 · Windows x64 ([source tag](https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4), no installer release)
+**2026-12-27** · macOS build 180 · Windows x64
 
-- Reorganized the sidebar and moved dashboard, privacy, app statistics, key charts, weekly reports and stopwatch controls into SwiftUI and React components.
-- Kept the privacy strip visible while scrolling. Temporary names expire on loss of focus. A changed report selection, source revision or closed preview invalidates pending output.
-- Retained the existing input and storage contracts. See [local verification](docs/v1.7.4/implementation.md#english-summary) for platform and upgrade checks still outstanding.
+- **Navigation and controls** The sidebar now has seven destinations in three groups. Today, Privacy Center, app statistics, Stopwatch, key charts and weekly reports use SwiftUI on macOS and React with TypeScript on Windows.
+- **Task review** Upgrading from v1.7.2 adds category totals and daily trends by Beijing completion date. Select 2–4 receipts across pages to compare them in Stopwatch. Task records stay on this device.
+- **Privacy and sharing** The privacy strip stays visible as you scroll. Temporarily revealed app names disappear when you leave Today or switch away from the window. Changing weekly report selections, closing the preview or revising the source invalidates pending exports. App statistics remain off by default.
+- **Compatibility** Fixed an Xcode 26.6 compiler timeout in the leaderboard sharing preview. The source tag moved from 2449748 to 7db44cc. The build fix leaves counting rules unchanged.
+
+On macOS 13 or later, choose the universal DMG or ZIP for Apple silicon and Intel. For Windows, use the x64 installer. The Mac app is ad hoc signed and has no Apple notarization. The Windows installer is unsigned. Verify your download against SHA256SUMS.txt. See the [verification record](docs/v1.7.4/implementation.md#english-summary) for live input and upgrade checks still outstanding.
+
+The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
 
 ## [v1.7.3]
 
-**2026-12-25** · macOS build 179 · Windows x64 (archived source, no installer release yet)
+**2026-12-25** · macOS build 179 · Windows x64 (archived source, no separate installer release)
 
-The current published installer release remains [v1.7.2](#v172). Source for v1.7.3 is archived locally and synced to `main` without a release tag.
+The installer release at the time was [v1.7.2](#v172). Source for v1.7.3 is archived locally and synced to `main` without a release tag.
 
 The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
 
