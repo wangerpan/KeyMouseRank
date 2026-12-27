@@ -17,7 +17,7 @@ The latest release is [v1.7.4](#v174). [Downloads and checksums](https://github.
 
 On macOS 13 or later, choose the universal DMG or ZIP for Apple silicon and Intel. For Windows, use the x64 installer. The Mac app is ad hoc signed and has no Apple notarization. The Windows installer is unsigned. Verify your download against SHA256SUMS.txt. See the [verification record](docs/v1.7.4/implementation.md#english-summary) for live input and upgrade checks still outstanding.
 
-The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
+The Python leaderboard server bundled with v1.7.4 supports protocol 1.7 and privacy receipts. If you still run a self-hosted 1.5 server, back up your data before upgrading. Server-side deletion is confirmed only when the receipt matches the withdrawal request and authorization version.
 
 ## [v1.7.3]
 

@@ -27,7 +27,7 @@
 
 App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it.
 
-The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.
+The Python leaderboard server bundled with v1.7.4 supports protocol 1.7 and privacy receipts. If you still run a self-hosted 1.5 server, back up your data before upgrading. Server-side deletion is confirmed only when the receipt matches the withdrawal request and authorization version.
 
 ## Key Features
 

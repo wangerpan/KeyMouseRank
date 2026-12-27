@@ -342,7 +342,7 @@ footer {
       </article>
       <article class="card">
         <h3 data-i18n="feat_friend_h">好友小组与双人猜默契</h3>
-        <p data-i18n="feat_friend_p">自建用户请注意，仓库随附的 1.5 版好友榜服务不支持新版隐私回执。缺少匹配回执时，不能确认服务端已删除数据。</p>
+        <p data-i18n="feat_friend_p">基础成绩、挑战成绩和平台标识分别授权。暂停后停止新增共享，撤回后可在隐私中心查看服务端确认状态。</p>
       </article>
     </div>
   </section>
@@ -468,14 +468,14 @@ footer {
       <details>
         <summary data-i18n="faq_4_q">4. 如何查看源码和自建好友榜？</summary>
         <p><a href="https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4" target="_blank" rel="noopener noreferrer" data-i18n="source">项目源码</a> · <a href="https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4/Server" target="_blank" rel="noopener noreferrer" data-i18n="server">好友榜自建说明</a></p>
-        <p data-i18n="faq_4_a">可在自己的电脑或服务器运行 Python 好友榜服务（协议 1.5 支持双人猜默契），默认只在本机监听。远程小组使用 HTTPS，加入前请核对服务地址。</p>
+        <p data-i18n="faq_4_a">随附的 Python 好友榜服务采用 1.7 协议，默认仅监听本机，远程访问请使用 HTTPS。旧版 1.5 自建服务需先备份再升级。只有收到匹配的隐私回执，才能确认服务端删除。</p>
       </details>
     </div>
   </section>
 </main>
 
 <footer class="wrap">
-  <span data-i18n="footer_left">KeyMouseRank v1.7.4 · 零外部请求静态官网</span>
+  <span data-i18n="footer_left">KeyMouseRank v1.7.4 · 从 GitHub 下载正式版</span>
   <a href="https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4" target="_blank" rel="noopener noreferrer" data-i18n="footer_link">GitHub Releases (v1.7.4)</a>
 </footer>
 
@@ -514,7 +514,7 @@ footer {
       feat_share_h: "17 Local Share Templates",
       feat_share_p: "All 17 share card templates render and export to PNG locally, using unified distance conversions across Overview, History, Share, Friends Leaderboard, and Challenges for matching device, range, and shared window. Exact hours, nicknames, ranks, group names, and invite codes are excluded by default.",
       feat_friend_h: "Friend Groups & Pair Guess",
-      feat_friend_p: "The bundled 1.5 leaderboard server lacks the new privacy receipts. Without a matching receipt, deletion on the server remains unconfirmed.",
+      feat_friend_p: "You control sharing for scores, challenges and platform badges separately. Pause to stop new sharing or check the status of a withdrawal in Privacy Center.",
       dl_title: "Choose Platform & Verify Checksums",
       dl_sub: "All links below point to official v1.7.4 (2026-12-27) release assets on GitHub. Match filenames against SHA256SUMS.txt before installing.",
       mac_dmg_meta: "Universal (arm64 + x86_64) · Disk Image",
@@ -555,8 +555,8 @@ footer {
       faq_3_a: "Verify the file against official SHA256SUMS.txt. If a direct link fails or you need to roll back, use GitHub Releases or download v1.7.2 from history.",
       source: "Source code", server: "Self-hosting",
       faq_4_q: "4. How can I host my own group?",
-      faq_4_a: "The Python group server (protocol 1.5 with pair guess support) listens locally by default. Use HTTPS for remote groups and check the host before joining.",
-      footer_left: "KeyMouseRank v1.7.4 · Zero-External-Request Product Site",
+      faq_4_a: "The bundled Python server uses protocol 1.7 and listens locally by default. Use HTTPS for remote connections. Back up self-hosted 1.5 servers before upgrading. A matching privacy receipt confirms server-side deletion.",
+      footer_left: "KeyMouseRank v1.7.4 · Official downloads on GitHub",
       footer_link: "GitHub Releases (v1.7.4)"
     }
   };
