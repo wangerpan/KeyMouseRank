@@ -91,6 +91,21 @@ final class CardRasterizer: NSObject, ObservableObject, WKNavigationDelegate {
         let value = try await ctx.callAsyncJavaScript("return drawKMRCompanion(key)", arguments:["key":key],in:nil,contentWorld:.page)
         return (value as? String).flatMap(pngData).flatMap(NSImage.init(data:))
     }
+    func portrait(_ gear: StudioGear, joy: Bool = false) async throws -> Data {
+        let ctx = try await prepare()
+        try Task.checkCancellation()
+        let encoded = try JSONEncoder().encode(gear)
+        let value = try await ctx.callAsyncJavaScript("""
+            const art = globalThis.KMRArt, look = JSON.parse(encoded);
+            if (!art.buddy(look.id)) return null;
+            const canvas = document.createElement('canvas');
+            art.paintBuddy(canvas, look, pose, '', 1, 256);
+            return canvas.toDataURL('image/png');
+            """,arguments:["encoded":String(decoding:encoded,as:UTF8.self),"pose":joy ? "joy" : "calm"],in:nil,contentWorld:.page)
+        try Task.checkCancellation()
+        guard let str = value as? String, let png = pngData(str), png.count < 1_000_000 else { throw Failure.unavailable }
+        return png
+    }
 }
 
 private func pngData(_ value: String) -> Data? {
@@ -181,8 +196,14 @@ struct Drawing: Decodable {
 struct StudioEditor: View {
     let source: Data
     let mode, appearance: String
+    let rotation: BuddyRotation?
+    let initialRole: String?
     let valid: () -> Bool
-    let close, saved, openCard: () -> Void
+    let close: () -> Void
+    let saved: (String) -> Void
+    let openCard: () -> Void
+    @State private var stamp: BuddyRotation.Stamp?
+    @State private var prompt: R3Prompt?
     @StateObject private var painter = CardRasterizer()
     @State private var selection = StudioSettings()
     @State private var model: Drawing?
@@ -217,6 +238,9 @@ struct StudioEditor: View {
     private func render(_ token: UUID) async {
         do {
             var config = selection
+            if closet, config.gear == nil, let initialRole, BuddyRoster.all.contains(initialRole) {
+                config.gear = rotation?.plan.look(initialRole)
+            }
             config.dark = appearance.hasSuffix("/dark")
             if config.palette == nil { config.palette = String(appearance.prefix(while: { $0 != "/" })) }
             let result = try await painter.raster(source,config)
@@ -275,11 +299,18 @@ struct StudioEditor: View {
             Divider()
             controls.padding(12)
         }
-        .onAppear { active = true }
+        .onAppear { active = true; stamp = rotation?.stamp }
+        .sheet(item:$prompt) { value in
+            if let controller { R3Confirmation(prompt:value,controller:controller) }
+        }
         .task(id:request) { await render(request) }
         .onChange(of:appearance) { _ in update { $0.palette = nil } }
         .onDisappear {
             active = false
+            prompt = nil
+            stamp = nil
+            search = ""
+            thumbnails = [:]
             request = UUID()
             image = nil
             output = nil
@@ -317,7 +348,9 @@ struct StudioEditor: View {
             Button(t("恢复默认","Reset")) { update { $0 = StudioSettings(id:$0.id,palette:$0.palette) } }
             if closet {
                 Button(t("伙伴名片","Companion card"),action:openCard)
-                Button(t("保存搭配","Save outfit"),action:saveLook).buttonStyle(.borderedProminent).disabled(output == nil)
+                Button(t("设为固定伙伴…","Set fixed…")) { askToSave(fixed:true) }.disabled(output == nil)
+                Button(t("保存这位的穿搭","Save this look")) { askToSave(fixed:false) }
+                    .buttonStyle(.borderedProminent).disabled(output == nil)
             } else {
                 Button(t("保存 PNG…","Save PNG…"),action:saveImage)
                     .keyboardShortcut("s",modifiers:.command).disabled(output == nil)
@@ -379,7 +412,7 @@ struct StudioEditor: View {
     }
     private func gearSelection(_ key: String, look: Drawing.Look) -> Binding<String> {
         Binding(get:{ look.gear[key] },set:{ value in
-            var gear = look.gear
+            var gear = key == "id" ? (rotation?.plan.look(value) ?? .plain(value)) : look.gear
             gear[key] = value
             update { $0.gear = gear }
         })
@@ -470,26 +503,42 @@ struct StudioEditor: View {
         Toggle(t("游戏联动","Game integration"),isOn:$gameLink)
         Toggle(t("摸头邀玩","Invite to play"),isOn:$gameInvite)
     }
-    private func saveLook() {
-        guard active,valid(),let png = output,let look = model?.outfit,
+    private func askToSave(fixed: Bool) {
+        guard let rotation, let look = model?.outfit, let stamp, stamp == rotation.stamp,
+              active, valid(), rotation.editable else {
+            notice = PrivacyFailure.outdated.localizedDescription
+            return
+        }
+        let updatesFixed = rotation.plan.fixed == look.gear.id
+        if !fixed && !updatesFixed { saveLook(fixed:false); return }
+        let token = request
+        var message = BuddyRoster.label(look.gear.id) + "\n"
+        message += fixed ?
+            t("保存这套穿搭并切换至固定模式，同时更新原分享模板。","Save this look, switch to fixed mode and update the existing sharing template.") :
+            t("更新原固定搭配及分享模板，轮班与今天固定保持不变。","Update your fixed look and sharing template. Your schedule and today’s pin stay unchanged.")
+        if fixed && (rotation.plan.mode != .fixed || !updatesFixed) && rotation.plan.pin != nil {
+            message += t("保存后将取消今天固定。"," Saving cancels today’s pin.")
+        }
+        prompt = R3Prompt(title:fixed ? t("设为固定伙伴","Set fixed companion") : t("更新固定搭配","Update fixed look"),
+                          detail:message) {
+            guard token == request else { return }
+            saveLook(fixed:fixed)
+        }
+    }
+
+    private func saveLook(fixed: Bool) {
+        guard active,valid(),let rotation,let stamp,let png = output,let look = model?.outfit,
               let joy = pngData(look.joy),let encoded = try? JSONEncoder().encode(look.gear),
               let gear = try? JSONSerialization.jsonObject(with:encoded) as? [String:Any],
               encoded.count < 1024, look.hello.count == 2, png.count < 1_000_000, joy.count < 1_000_000 else {
             notice = t("无法保存，请重试","Unable to save. Try again.")
             return
         }
-        let prefs = UserDefaults.standard
-        let keep = prefs.bool(forKey:SavedBuddy.modeKey) && prefs.object(forKey:SavedBuddy.visibleKey) as? Bool != false
-        prefs.set(encoded,forKey:SavedBuddy.key)
-        prefs.set(joy,forKey:SavedBuddy.joyKey)
-        prefs.set(look.hello,forKey:SavedBuddy.helloKey)
-        prefs.set(look.legend,forKey:SavedBuddy.legendKey)
-        prefs.set(png,forKey:SavedBuddy.imageKey)
-        prefs.set(true,forKey:SavedBuddy.visibleKey)
-        prefs.set(keep,forKey:SavedBuddy.modeKey)
-        MedalActions.outfit(gear,day:RankDay.key())
-        NotificationCenter.default.post(name:SavedBuddy.didSaveNotification,object:nil)
-        saved()
+        do {
+            try rotation.saveLook(look,png:png,joy:joy,setFixed:fixed,from:stamp)
+            MedalActions.outfit(gear,day:RankDay.key())
+            saved(look.gear.id)
+        } catch { notice = error.localizedDescription }
     }
     private func saveImage() {
         guard active,output != nil,valid(),let parent = NSApp.keyWindow,parent.attachedSheet == nil else { return }

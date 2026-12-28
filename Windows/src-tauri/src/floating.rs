@@ -47,7 +47,7 @@ pub struct Options {
     pub click_through: bool,
     x: f64,
     y: f64,
-    mode: Option<FloatingMode>,
+    pub(crate) mode: Option<FloatingMode>,
     snap_edge: bool,
     reduced_motion: bool,
     talk: u8,
@@ -266,7 +266,20 @@ impl Floating {
     }
 }
 
-static TICK_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+// Hidden events must invalidate even a frame already queued for the webview.
+static FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) fn next_frame() -> u64 {
+    FRAME.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+pub(crate) fn history_changed(app: &AppHandle) {
+    let _ = app.emit_to("floating","floating-hidden",next_frame());
+    let _ = app.emit_to("main","activity-tick",());
+    spawn_tick(app);
+}
+
+// Serialises existing ticks and retains only the last local totals to detect motion.
+static TICK_LOCK: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
 
 fn window_size(opts: Options) -> (f64, f64) {
     let scale: f64 = [0.86, 1.0, 1.2][opts.size.min(2) as usize];
@@ -277,7 +290,11 @@ fn window_size(opts: Options) -> (f64, f64) {
     ((272.0 * scale).round(), (base_h * scale).round())
 }
 
-fn spawn_tick(app: &AppHandle) {
+pub(crate) fn options(app:&AppHandle) -> Option<Options> {
+    app.state::<Mutex<Floating>>().lock().ok().map(|f| f.options)
+}
+
+pub(crate) fn spawn_tick(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ = tick(&handle);
@@ -381,7 +398,7 @@ fn apply_option(app: &AppHandle, action: &str, value: Option<f64>) -> Result<Opt
     drop(floating);
     if let Some(win) = app.get_webview_window("floating") {
         if !opts.enabled {
-            let _ = win.emit_to("floating", "floating-hidden", true);
+            let _ = win.emit_to("floating", "floating-hidden", next_frame());
             let _ = win.hide();
         }
         let ignore = if has_surface {
@@ -401,6 +418,11 @@ fn apply_option(app: &AppHandle, action: &str, value: Option<f64>) -> Result<Opt
         }
     }
     let _ = app.emit_to("main", "floating-settings", opts);
+    if !opts.enabled || opts.mode == Some(FloatingMode::Counts) {
+        if let Ok(mut e) = app.state::<AppState>().engine.lock() {
+            e.rotation.invalidate();
+        }
+    }
     if opts.enabled {
         spawn_tick(app);
     }
@@ -467,12 +489,17 @@ pub fn floating_open_closet(app: AppHandle, window: WebviewWindow) -> Result<(),
 }
 
 fn open_main_closet(app: &AppHandle) {
+    open_companions(app, "closet");
+}
+
+fn open_companions(app: &AppHandle, target:&str) {
+    if !app.state::<AppState>().engine.lock().is_ok_and(|e| !crate::rotation::blocked(&e)) {return}
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.unminimize();
         let _ = main.show();
         let _ = main.set_focus();
     }
-    let _ = app.emit_to("main", "floating-open-closet", ());
+    let _ = app.emit_to("main", "floating-open-closet", target);
 }
 
 fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> {
@@ -487,22 +514,21 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
     let Some(win) = app.get_webview_window("floating") else {
         return Ok(());
     };
-    let is_en = {
+    let (is_en,cur_mode,configured) = {
         let state = app.state::<AppState>();
         state
             .engine
             .lock()
-            .map(|e| tray::resolve_is_en(&e.settings.language))
-            .unwrap_or(false)
+            .map(|e| (tray::resolve_is_en(&e.settings.language),e.rotation.mode(opts),e.rotation.configured()))
+            .unwrap_or((false,FloatingMode::Counts,false))
     };
     let t = |zh: &'static str, en: &'static str| if is_en { en } else { zh };
-    let cur_mode = opts.mode.unwrap_or(FloatingMode::Counts);
 
     let mode_both = CheckMenuItem::with_id(
         app,
         "fctx-mode-both",
         t("伙伴与数字", "Buddy & counters"),
-        has_companion,
+        configured,
         cur_mode == FloatingMode::Both,
         None::<&str>,
     )?;
@@ -510,7 +536,7 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
         app,
         "fctx-mode-buddy",
         t("仅伙伴", "Buddy only"),
-        has_companion,
+        configured,
         cur_mode == FloatingMode::Buddy,
         None::<&str>,
     )?;
@@ -670,6 +696,12 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
     )?;
 
     let game = crate::worry_crusher::menu(app, is_en, "fctx-crusher")?;
+    let pinned_today = app.state::<AppState>().engine.lock().is_ok_and(|e|e.rotation.pinned());
+    let schedule = MenuItem::with_id(app, "fctx-rotation", t("打开轮班", "Open schedule"), true, None::<&str>)?;
+    let today = MenuItem::with_id(app, "fctx-today", t("今天固定此伙伴", "Keep this buddy today"),
+        has_companion && cur_mode!=FloatingMode::Counts && !pinned_today, None::<&str>)?;
+    let resume = MenuItem::with_id(app, "fctx-resume", t("取消今天固定", "Resume schedule"),
+        pinned_today, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let closet = MenuItem::with_id(
         app,
@@ -695,7 +727,7 @@ fn show_context_menu(app: &AppHandle, has_companion: bool) -> tauri::Result<()> 
 
     let root_items: &[&dyn IsMenuItem<tauri::Wry>] = &[
         &mode_sub, &size_sub, &op_sub, &talk_sub, &sep1, &pin, &snap, &auto_hide, &reduced, &pass,
-        &sep2, &closet, &game, &reset, &hide,
+        &sep2, &today, &resume, &schedule, &closet, &game, &reset, &hide,
     ];
     let menu = Menu::with_items(app, root_items)?;
     win.popup_menu(&menu)
@@ -782,6 +814,9 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
         }
         "fctx-crusher" => crate::worry_crusher::from_menu(app),
         "fctx-closet" => open_main_closet(app),
+        "fctx-rotation" => open_companions(app, "schedule"),
+        "fctx-today" => open_companions(app, "pin"),
+        "fctx-resume" => open_companions(app, "unpin"),
         "fctx-reset" => {
             let _ = apply_option(app, "reset", None);
         }
@@ -1510,7 +1545,7 @@ fn handle_surface(
 #[cfg(target_os = "windows")]
 fn moving(win: &WebviewWindow) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO, GUI_INMOVESIZE,
+        GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO, GUI_INMOVESIZE, GUI_INMENUMODE,
     };
     let Ok(hwnd) = win.hwnd() else { return true };
     // Only query the moving flag of this window's own GUI thread.
@@ -1518,7 +1553,7 @@ fn moving(win: &WebviewWindow) -> bool {
         let thread = GetWindowThreadProcessId(hwnd.0 as _, std::ptr::null_mut());
         let mut info: GUITHREADINFO = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-        thread == 0 || GetGUIThreadInfo(thread, &mut info) == 0 || info.flags & GUI_INMOVESIZE != 0
+        thread == 0 || GetGUIThreadInfo(thread, &mut info) == 0 || info.flags & (GUI_INMOVESIZE | GUI_INMENUMODE) != 0
     }
 }
 #[cfg(not(target_os = "windows"))]
@@ -1734,12 +1769,14 @@ pub fn scale_changed(win: &tauri::Window) {
     }
 }
 
-// Called by the existing one-second timer. No new input listener or history query.
+// Reuse the existing timer. Only a change of day, preferences, visibility or
+// trusted source invalidates a render. Never inspect key frequencies per tick.
 pub fn tick(app: &AppHandle) -> tauri::Result<()> {
-    let _guard = TICK_LOCK
-        .get_or_init(|| Mutex::new(()))
+    let mut last = TICK_LOCK
+        .get_or_init(|| Mutex::new(None))
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    let sequence=next_frame();
     let (
         opts,
         reset,
@@ -1766,6 +1803,11 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
         )
     };
     if !opts.enabled {
+        *last=None;
+        if let Ok(mut e)=app.state::<AppState>().engine.lock() {
+            crate::rotation::expire(&mut e, &today_key());
+            e.rotation.invalidate();
+        }
         if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
             f.surface_drag = None;
             f.surface_hit = false;
@@ -1773,40 +1815,59 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
         }
         if let Some(win) = app.get_webview_window("floating") {
             if win.is_visible().unwrap_or(false) {
-                let _ = win.emit_to("floating", "floating-hidden", true);
+                let _ = win.emit_to("floating", "floating-hidden", next_frame());
                 let _ = win.hide();
             }
         }
         return Ok(());
     }
+    let day = today_key();
     let summary = {
         let state = app.state::<AppState>();
-        let Ok(e) = state.engine.lock() else {
+        let Ok(mut e) = state.engine.lock() else {
             return Ok(());
         };
-        if e.privacy.concealed() || e.session_locked || e.session_disconnected || e.is_suspended {
+        crate::rotation::expire(&mut e,&day);
+        if crate::rotation::blocked(&e) {
+            e.rotation.invalidate();
+            *last=None;
             None
         } else {
+            let mode=e.rotation.mode(opts);
+            let previous=e.rotation.render_stamp();
+            let (gear, immediate)=crate::rotation::rendering(&mut e,&day,opts);
+            let stamp = e.rotation.render_stamp();
+            if previous!=stamp {
+                let _=app.emit_to("main","rotation-painted",());
+            }
             let active = e.status == TrackingStatus::Active;
-            let row = e.data.days.get(&today_key());
+            let row = e.data.days.get(&day);
             let goals = &e.settings.goals;
             let presses = row.map_or(0, |r| r.presses);
             let meters = row.map_or(0., |r| r.cursor_meters(e.estimated_meters_per_point));
-            let mode = opts.mode.unwrap_or(FloatingMode::Counts);
-            Some(serde_json::json!({
+            let numbers=mode!=FloatingMode::Buddy;
+            let rest = active && goals.hand_care_press_cap > 0 && presses >= goals.hand_care_press_cap;
+            let can_pulse = !numbers && active && !rest && gear.is_some();
+            let pulse = can_pulse && previous == stamp && last.is_some_and(|p| presses > p);
+            *last = can_pulse.then_some(presses);
+            (numbers || gear.is_some()).then(||(stamp,serde_json::json!({
+              "frame": sequence,
+              "activityPulse": pulse,
+              "gear": gear,
+              "immediate": immediate,
               "en": tray::resolve_is_en(&e.settings.language),
               "status": e.status,
               "size": opts.size,
               "opacity": opts.opacity,
               "theme": e.settings.theme,
               "appearance": e.settings.appearance,
-              "presses": active.then_some(presses),
-              "meters": active.then_some(meters),
-              "pressGoal": goals.daily_press_goal,
-              "meterGoal": goals.daily_cursor_goal_meters,
-              "rest": active && goals.hand_care_press_cap > 0 && presses >= goals.hand_care_press_cap,
+              "presses": (active && numbers).then_some(presses),
+              "meters": (active && numbers).then_some(meters),
+              "pressGoal": if numbers {goals.daily_press_goal} else {0},
+              "meterGoal": if numbers {goals.daily_cursor_goal_meters} else {0.},
+              "rest": rest,
               "mode": mode,
-              "modeSet": opts.mode.is_some(),
+              "modeSet": true,
               "pinned": opts.pinned,
               "clickThrough": opts.click_through,
               "snapEdge": opts.snap_edge,
@@ -1814,18 +1875,18 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
               "talk": opts.talk,
               "autoHide": opts.auto_hide,
               "hidden": false
-            }))
+            })))
         }
     };
     let existing = app.get_webview_window("floating");
-    let Some(summary) = summary else {
+    let Some((stamp,mut summary)) = summary else {
         if let Ok(mut f) = app.state::<Mutex<Floating>>().lock() {
             f.surface_drag = None;
             f.surface_hit = false;
             f.last_ignore_cursor = None;
         }
         if let Some(win) = existing {
-            let _ = win.emit_to("floating", "floating-hidden", true);
+            let _ = win.emit_to("floating", "floating-hidden", next_frame());
             if win.is_visible()? {
                 win.hide()?;
             }
@@ -1853,7 +1914,8 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
             builder.build()?
         }
     };
-    if !dragging && !surface_dragging && !moving(&win) {
+    let interacting=dragging || surface_dragging || moving(&win);
+    if !interacting {
         if win.is_always_on_top()? != opts.pinned {
             win.set_always_on_top(opts.pinned)?;
         }
@@ -1896,11 +1958,10 @@ pub fn tick(app: &AppHandle) -> tauri::Result<()> {
             position(&win, opts, reset || created, reset_primary, moved)?;
         }
     }
-    let still_visible = app
-        .state::<Mutex<Floating>>()
-        .lock()
-        .is_ok_and(|f| f.options.enabled);
-    if still_visible {
+    let still_visible = app.state::<AppState>().engine.lock().is_ok_and(|e|
+        today_key()==day && options(app)==Some(opts) && crate::rotation::valid(&e,&day,opts,&stamp));
+    if still_visible && FRAME.load(std::sync::atomic::Ordering::SeqCst)==sequence {
+        summary["hold"] = serde_json::json!(interacting);
         win.emit_to("floating", "floating-summary", summary)?;
         if !win.is_visible()? {
             win.show()?;

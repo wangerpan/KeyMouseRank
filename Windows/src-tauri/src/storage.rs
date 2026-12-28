@@ -66,10 +66,14 @@ pub struct ActivityEngine {
     pub active_challenge_member_ids: HashSet<String>,
     unreadable: bool,
     archive_warning: Option<String>,
+    archive_write_failed: bool,
+    failed_years: HashSet<String>,
     pub sync_dirty: bool,
     pub last_sync_at: Option<String>,
     pub sync_warning: Option<String>,
     pub history_revision: u64,
+    clear_generation: u64,
+    pub(crate) rotation: crate::rotation::Rotation,
     dirty: bool,
     ui_dirty: bool,
     last_point: Option<(f64, f64)>,
@@ -121,9 +125,11 @@ impl ActivityEngine {
             }
         };
         let (mut archived_days, failed) = safety::load(data_dir);
-        let mut archive_warning = failed.then(|| safety::ARCHIVE_ERROR.to_string());
+        let mut archive_write_failed = false;
+        let mut archive_warning = (!failed.is_empty()).then(|| safety::ARCHIVE_ERROR.to_string());
         if storage_warning.is_none() {
-            if let Err(e) = safety::roll(data_dir, &mut data, &mut archived_days, &today_key()[..4]) {
+            if let Err(e) = safety::roll(data_dir, &mut data, &mut archived_days, &failed, &today_key()[..4]) {
+                archive_write_failed = true;
                 archive_warning = Some(e);
             }
         }
@@ -144,6 +150,7 @@ impl ActivityEngine {
         };
 
         let engine = Self {
+            rotation: crate::rotation::Rotation::load(&privacy),
             privacy,
             #[cfg(windows)]
             policy_changed_at: unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() },
@@ -161,10 +168,13 @@ impl ActivityEngine {
             input_error: None,
             unreadable: storage_warning.is_some(),
             archive_warning,
+            archive_write_failed,
+            failed_years: failed,
             sync_dirty: true,
             last_sync_at: None,
             sync_warning: None,
             history_revision: 0,
+            clear_generation: 0,
             storage_warning,
             displays: Vec::new(),
             estimated_meters_per_point: REFERENCE_METERS_PER_POINT,
@@ -199,16 +209,23 @@ impl ActivityEngine {
         }
         self.flush_pending();
         let (archives, failed) = safety::load(&self.data_dir);
-        if failed {
+        // Install records and failure markers from the same scan. A second
+        // damaged year must not turn a newly verified day into an empty day.
+        self.archived_days = archives;
+        self.failed_years = failed;
+        if !self.failed_years.is_empty() {
+            self.archive_warning = Some(safety::ARCHIVE_ERROR.into());
+            self.history_revision += 1;
             return Err(safety::ARCHIVE_ERROR.into());
         }
-        self.archived_days = archives;
         let result = safety::roll(
             &self.data_dir,
             &mut self.data,
             &mut self.archived_days,
+            &self.failed_years,
             &today_key()[..4],
         );
+        self.archive_write_failed = result.is_err();
         self.archive_warning = result.clone().err();
         self.history_revision += 1;
         result
@@ -263,6 +280,7 @@ impl ActivityEngine {
     }
 
     fn session_changed(&mut self) {
+        self.rotation.invalidate();
         self.privacy.session(self.is_suspended || self.session_locked || self.session_disconnected);
         self.apply_privacy();
     }
@@ -741,8 +759,10 @@ impl ActivityEngine {
                         &self.data_dir,
                         &mut self.data,
                         &mut self.archived_days,
+                        &self.failed_years,
                         &beijing_day_key(now)[..4],
                     ) {
+                        self.archive_write_failed = true;
                         self.archive_warning = Some(e);
                     }
                 }
@@ -1017,9 +1037,12 @@ impl ActivityEngine {
         self.pending_scroll = None;
         self.archived_days.clear();
         self.archive_warning = None;
+        self.archive_write_failed = false;
+        self.failed_years.clear();
         self.unreadable = false;
         self.sync_dirty = true;
         self.history_revision += 1;
+        self.clear_generation += 1;
         self.rhythm_day = None;
         self.active_rhythm_minutes.clear();
         self.observed_at = None;
@@ -1029,10 +1052,41 @@ impl ActivityEngine {
         self.save();
         if self.dirty {return Err("清理结果未能核验，请按原范围重试。".into());}
         let result = self.privacy.finish_wipe();
+        self.rotation = crate::rotation::Rotation::cleared();
         self.apply_privacy();
         result
     }
 
+    pub(crate) fn journal_available(&self) -> bool {
+        !self.unreadable && self.storage_warning.is_none() && !self.session_locked
+            && !self.session_disconnected && !self.is_suspended && !self.privacy.local_review_blocked()
+    }
+    // A journal retry must never roll, rewrite, or clear a write failure.
+    pub(crate) fn journal_retry_path(&self, year: &str) -> Option<PathBuf> {
+        (self.journal_available() && !self.archive_write_failed && !self.failed_years.contains("")
+            && year.len() == 4 && year.bytes().all(|c| c.is_ascii_digit())
+            && self.failed_years.contains(year))
+            .then(|| self.data_dir.join(format!("archive-{year}.json")))
+    }
+
+    pub(crate) fn accept_journal_year(&mut self, year: &str, records: BTreeMap<String, DailyActivity>) {
+        self.archived_days.retain(|date, _| !date.starts_with(year));
+        self.archived_days.extend(records);
+        self.failed_years.remove(year);
+        if self.failed_years.is_empty() && !self.archive_write_failed {
+            self.archive_warning = None;
+        }
+        self.history_revision += 1;
+    }
+
+    pub(crate) fn journal_verified(&self, day:&str) -> bool {
+        self.data.days.contains_key(day) || self.archive_warning.is_none()
+            || (!self.failed_years.is_empty() && !self.failed_years.contains("")
+                && !self.failed_years.contains(day.get(..4).unwrap_or("")))
+    }
+    pub(crate) fn history_available(&self) -> bool {
+        !self.unreadable && self.storage_warning.is_none() && self.archive_warning.is_none()
+    }
     // Bounded reads only. Hot data wins at the archive boundary. No external snapshots.
     pub(crate) fn weekly_read(&self, req: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
@@ -1130,7 +1184,7 @@ impl ActivityEngine {
     }
 
     pub fn health_check(&self) -> Result<usize, String> {
-        if self.unreadable || safety::load(&self.data_dir).1 {
+        if self.unreadable || !safety::load(&self.data_dir).1.is_empty() {
             return Err(safety::ARCHIVE_ERROR.into());
         }
         safety::validate(&self.data.days, None)?;
@@ -1294,8 +1348,10 @@ impl ActivityEngine {
                 &self.data_dir,
                 &mut self.data,
                 &mut self.archived_days,
+                &self.failed_years,
                 &today_key()[..4],
             ) {
+                self.archive_write_failed = true;
                 self.archive_warning = Some(e);
             }
             self.sync_dirty = true;
@@ -1540,6 +1596,7 @@ impl ActivityEngine {
             continuous_active_minutes: self.continuous_minutes,
             storage_warning: self.storage_warning.clone().or(self.archive_warning.clone()),
             history_revision: self.history_revision,
+            clear_generation: self.clear_generation,
             last_sync_at: self.last_sync_at.clone(),
             sync_warning: self.sync_warning.clone(),
             has_rollback: self.data_dir.join("restore.rollback").is_file(),

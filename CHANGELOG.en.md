@@ -2,9 +2,20 @@
 
 # Changelog
 
-The latest release is [v1.7.4](#v174). [Downloads and checksums](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4) · [Source](https://github.com/wangerpan/KeyMouseRank/tree/v1.7.4)
+The latest release is [v1.7.5](#v175). [Downloads and checksums](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.5) · [Source](https://github.com/wangerpan/KeyMouseRank/tree/v1.7.5)
 
 ---
+
+## [v1.7.5]
+
+**2026-12-28** · macOS build 184 · Windows x64
+
+- **Journal**: Open **History → Journal** to review local Beijing-date months and days with a keyboard heatmap, tied leaders, busiest 15-minute slot, verified local unlocks and exact anniversaries where available. Trend device filters stay intact, tasks open by completion day, app names start hidden, and opening task or app details requires confirmation.
+- **Companion schedule**: Open **Desktop companion → Schedule** for fixed, daily favorites, weekly plan, ordered queue or opt-in yesterday’s winner (never promoting a runner-up). Preview seven days, save per-character outfits, exclude candidates or pin one companion through Beijing midnight. Saving a schedule keeps a closed overlay closed.
+- **Floating companion efficiency (build 184)**: Pointer movement updates distance without triggering typing animation. Key bursts share short animations, idle redraw frequency backs off, and docked idle stops unnecessary redraws. Closing the main window pauses background home rendering and extra polling while keeping emergency hide, stats notifications and break reminders active.
+- **Privacy and server**: Reuses existing read-only input listeners and encrypted local storage with no new sync routes, duty logs or shared fields. The bundled Python leaderboard server continues to use protocol 1.7 with privacy receipts; back up self-hosted 1.5 servers before upgrading.
+
+On macOS 13 or later, choose the universal DMG or ZIP for Apple silicon and Intel. For Windows, use the x64 installer. The Mac app is ad hoc signed and has no Apple notarization. The Windows installer is unsigned. Verify your download against `SHA256SUMS.txt`. Build 184 passed 214 automated tests (77 macOS XCTest, 87 Rust, 19 TypeScript, 31 Python) and met all five installed Mac mean CPU targets. Native Windows installation, live input, multi-monitor dragging and upgrade checks remain outstanding; see the [verification record](docs/v1.7.5/implementation.en.md).
 
 ## [v1.7.4]
 

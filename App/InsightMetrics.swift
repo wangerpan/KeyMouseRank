@@ -35,6 +35,11 @@ enum InsightMetrics {
         var scan = false
         var isWeekly: Bool { weeklyViews.contains(page) }
         var isGlobal: Bool { ["weekly","board","keyWeek","distribution"].contains(page) }
+        mutating func selectJournalDay(_ day: String) {
+            guard day.utf8.count == 10, InsightMetrics.dayCount(day,day) == 1 else { return }
+            if isWeekly { pinned = InsightMetrics.monday(day) }
+            if page == "apps" { period = "custom"; from = day; to = day }
+        }
         func dates(_ today: String) -> (String, String) {
             switch period {
             case "custom": return (from,to)
@@ -237,13 +242,16 @@ enum InsightMetrics {
         let id: String
         let total: Double
     }
+    static func keyOrder(_ a: String, _ b: String) -> Bool {
+        a.utf16.lexicographicallyPrecedes(b.utf16)
+    }
     static func keyTotals(_ rows: [Day], _ field: KeyPath<Day,[String:Int]>) -> [KeySum] {
         var totals: [String:Double] = [:]
         for row in rows {
             for (key,value) in row[keyPath:field] where !key.isEmpty && value > 0 { totals[key,default:0] += Double(value) }
         }
         return totals.map { KeySum(id:$0.key,total:$0.value) }.sorted { a,b in
-            a.total == b.total ? a.id.utf16.lexicographicallyPrecedes(b.id.utf16) : a.total > b.total
+            a.total == b.total ? keyOrder(a.id,b.id) : a.total > b.total
         }
     }
     struct Rank: Identifiable {

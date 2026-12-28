@@ -7,6 +7,7 @@ struct PrivacyRoute: Equatable {
     var metric: String?
     var focus: String?
     var completionDay: String?
+    var journalDay: String?
     // Only explicit navigation gets an ID. Dashboard ticks keep the same home surface.
     var navigationID: UUID?
 }
@@ -207,30 +208,49 @@ struct NativeSafetyBar: View {
 
 struct NativeHomeRanking: View {
     @ObservedObject var activity:ActivityStore
-    @ObservedObject var friends:FriendsStore
     let controller:AppController
     @State private var metric = "keys"
     @State private var visible = false
     @State private var confirm:R3Prompt?
-    @State private var rows:[R3Data] = []
     @State private var epoch = UUID()
-    @State private var total = 0
     @Environment(\.scenePhase) private var phase
+
+    // Seed the first layout anonymously, once per mounted surface. A parent
+    // update must not rebuild the ranking or bring back revealed names.
+    @MainActor private final class Ranking: ObservableObject {
+        @Published var rows:[AppPrivacy.RankingRow] = []
+        @Published var total = 0
+        init(_ activity:ActivityStore, _ controller:AppController) {
+            guard Self.allowed(activity, controller) else { return }
+            let initial = activity.privacy.homeRanking(metric:"keys", reveal:false)
+            rows = initial.rows
+            total = initial.total
+        }
+        static func allowed(_ activity:ActivityStore, _ controller:AppController) -> Bool {
+            controller.workspace.section == "today" && !activity.privacy.blocked &&
+            !activity.sessionHidden && !activity.presentation
+        }
+    }
+    @StateObject private var ranking:Ranking
+    private var rows:[AppPrivacy.RankingRow] { ranking.rows }
+
+    init(activity:ActivityStore, controller:AppController) {
+        self.activity = activity
+        self.controller = controller
+        _ranking = StateObject(wrappedValue:Ranking(activity, controller))
+    }
     private func hide() {
         epoch = UUID()
         visible = false
         confirm = nil
-        rows = []
+        if !rows.isEmpty { ranking.rows = [] }
+        if ranking.total != 0 { ranking.total = 0 }
     }
     private func load() {
-        guard controller.workspace.section == "today", !activity.privacy.blocked, !activity.sessionHidden, !activity.presentation else { hide();return }
-        let list = activity.privacy.snapshot(["page":"home","reveal":visible]).r3List("apps")
-        total = list.count
-        rows = Array(list.filter { value($0)>0 }.sorted { value($0)>value($1) }.prefix(5))
-    }
-    private func value(_ app:R3Data) -> Double {
-        guard let row = app.r3List("rows").first else { return 0 }
-        return metric == "clicks" ? Double(row.r3Int("left")+row.r3Int("middle")+row.r3Int("right")) : row.r3Number(metric)
+        guard Ranking.allowed(activity, controller) else { hide();return }
+        let current = activity.privacy.homeRanking(metric:metric, reveal:visible)
+        if ranking.total != current.total { ranking.total = current.total }
+        if rows != current.rows { ranking.rows = current.rows }
     }
     private func requestReveal() {
         if visible { hide(); load(); return }
@@ -252,29 +272,29 @@ struct NativeHomeRanking: View {
                     Text(r3t("光标移动","Cursor")).tag("meters")
                 }.pickerStyle(.segmented).labelsHidden()
                 if rows.isEmpty {
-                    Text(total > 0 ? r3t("此项暂无正值","No activity for this metric") :
+                    Text(ranking.total > 0 ? r3t("此项暂无正值","No activity for this metric") :
                             activity.privacy.state.enabled ? r3t("今天暂无记录","No records today") : r3t("按应用统计未开启","App stats are off"))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(rows.indices,id:\.self) { i in
                     let app = rows[i]
-                    let label = visible && !app.r3Text("name").isEmpty ? app.r3Text("name") : r3t("应用 ","App ") + String(i+1)
+                    let label = visible && !app.name.isEmpty ? app.name : r3t("应用 ","App ") + String(i+1)
                     Button {
-                        controller.openPrivacy("detail",id:app.r3Text("id"),source:"ranking")
+                        controller.openPrivacy("detail",id:app.id,source:"ranking")
                     } label: {
                         HStack {
                             Text(label).lineLimit(1).frame(width:100,alignment:.leading)
-                            if app.r3Int("mode") < 2 || !activity.privacy.state.enabled {
+                            if app.mode < 2 || !activity.privacy.state.enabled {
                                 Text(r3t("仅历史","History only")).font(.caption).foregroundStyle(.secondary)
                             }
-                            ProgressView(value:value(app),total:max(value(rows.first ?? [:]),0.01))
-                            Text(metric == "meters" ? String(format:"%.1f m",value(app)) : String(Int(value(app)))).monospacedDigit()
+                            ProgressView(value:app.value,total:max(rows.first?.value ?? 0,0.01))
+                            Text(metric == "meters" ? String(format:"%.1f m",app.value) : String(format:"%.0f",app.value)).monospacedDigit()
                             Image(systemName:"chevron.right").foregroundStyle(.secondary)
                         }
                     }.buttonStyle(.plain)
                 }
                 HStack {
-                    Text(r3t("今日有记录 \(total) 款 · 详情和列表会显示名称","\(total) recorded · Details and lists show names"))
+                    Text(r3t("今日有记录 \(ranking.total) 款 · 详情和列表会显示名称","\(ranking.total) recorded · Details and lists show names"))
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if !rows.isEmpty {
@@ -292,7 +312,7 @@ struct NativeHomeRanking: View {
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds:1_500_000_000) } catch { break }
-                guard let window = controller.mainWindow,window.isVisible,!window.isMiniaturized else { continue }
+                guard let window = controller.mainWindow,window.isVisible,!window.isMiniaturized,window.occlusionState.contains(.visible) else { continue }
                 load()
             }
         }

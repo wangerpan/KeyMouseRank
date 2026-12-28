@@ -1,0 +1,251 @@
+{
+  "timezone": "Asia/Shanghai",
+  "fallback": "C",
+  "yesterday": [
+    {
+      "case": "tie",
+      "total": 26,
+      "counts": {
+        "A": 8,
+        "B": 8,
+        "其他键": 10
+      },
+      "partial": false,
+      "source": "local",
+      "exclude": [],
+      "leaders": [
+        "A",
+        "B"
+      ],
+      "role": "A"
+    },
+    {
+      "case": "excludedFirst",
+      "total": 26,
+      "counts": {
+        "A": 8,
+        "B": 8,
+        "其他键": 10
+      },
+      "partial": false,
+      "source": "local",
+      "exclude": [
+        "A"
+      ],
+      "leaders": [
+        "A",
+        "B"
+      ],
+      "role": "B"
+    },
+    {
+      "case": "neverRunnerUp",
+      "total": 20,
+      "counts": {
+        "A": 8,
+        "B": 8,
+        "D": 4
+      },
+      "partial": false,
+      "source": "local",
+      "exclude": [
+        "A",
+        "B"
+      ],
+      "leaders": [
+        "A",
+        "B"
+      ],
+      "role": "C"
+    },
+    {
+      "case": "invalidTotal",
+      "total": 27,
+      "counts": {
+        "A": 8,
+        "B": 8,
+        "其他键": 10
+      },
+      "partial": false,
+      "source": "local",
+      "exclude": [],
+      "leaders": [],
+      "role": "C"
+    },
+    {
+      "case": "partial",
+      "total": 8,
+      "counts": {
+        "A": 8
+      },
+      "partial": true,
+      "source": "local",
+      "exclude": [],
+      "leaders": [],
+      "role": "C"
+    },
+    {
+      "case": "external",
+      "total": 8,
+      "counts": {
+        "A": 8
+      },
+      "partial": false,
+      "source": "external",
+      "exclude": [],
+      "leaders": [],
+      "role": "C"
+    },
+    {
+      "case": "zero",
+      "total": 0,
+      "counts": {},
+      "partial": false,
+      "source": "local",
+      "exclude": [],
+      "leaders": [],
+      "role": "C"
+    },
+    {
+      "case": "missing",
+      "total": null,
+      "counts": null,
+      "partial": false,
+      "source": "local",
+      "exclude": [],
+      "leaders": [],
+      "role": "C"
+    },
+    {
+      "case": "unknownOnly",
+      "total": 6,
+      "counts": {
+        "其他键": 6
+      },
+      "partial": false,
+      "source": "local",
+      "exclude": [],
+      "leaders": [],
+      "role": "C"
+    },
+    {
+      "case": "invalidCount",
+      "total": 8,
+      "counts": {
+        "A": 9,
+        "B": -1
+      },
+      "partial": false,
+      "source": "local",
+      "exclude": [],
+      "leaders": [],
+      "role": "C"
+    },
+    {
+      "case": "mappedKey",
+      "total": 13,
+      "counts": {
+        "0": 9,
+        "空格": 4
+      },
+      "partial": false,
+      "source": "local",
+      "exclude": [],
+      "leaders": [
+        "0"
+      ],
+      "role": "Digit0"
+    }
+  ],
+  "days": [
+    "2026-12-28",
+    "2026-12-29",
+    "2026-12-30",
+    "2026-12-31",
+    "2027-01-01",
+    "2027-01-02",
+    "2027-01-03"
+  ],
+  "randomFavorites": {
+    "seed": "demo-01",
+    "ids": [
+      "Space",
+      "A",
+      "B",
+      "Digit0"
+    ],
+    "expected": [
+      "B",
+      "A",
+      "Digit0",
+      "Space",
+      "Space",
+      "A",
+      "B"
+    ]
+  },
+  "rotation": {
+    "start": "2026-12-28",
+    "queue": [
+      "A",
+      "B",
+      "C"
+    ],
+    "pin": {
+      "2026-12-29": "D"
+    },
+    "expected": [
+      "A",
+      "D",
+      "C",
+      "A",
+      "B",
+      "C",
+      "A"
+    ]
+  },
+  "gates": [
+    {
+      "consent": true,
+      "display": "companion",
+      "hidden": false,
+      "pin": null,
+      "readYesterday": true
+    },
+    {
+      "consent": false,
+      "display": "both",
+      "hidden": false,
+      "pin": null,
+      "readYesterday": false
+    },
+    {
+      "consent": true,
+      "display": "off",
+      "hidden": false,
+      "pin": null,
+      "readYesterday": false
+    },
+    {
+      "consent": true,
+      "display": "digits",
+      "hidden": false,
+      "pin": null,
+      "readYesterday": false
+    },
+    {
+      "consent": true,
+      "display": "both",
+      "hidden": true,
+      "pin": null,
+      "readYesterday": false
+    },
+    {
+      "consent": true,
+      "display": "both",
+      "hidden": false,
+      "pin": "D",
+      "readYesterday": false
+    }
+  ]
+}

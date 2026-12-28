@@ -340,6 +340,9 @@ impl RhythmBucket {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyActivity {
+    /// Legacy days do not claim full coverage. Keep explicit partial evidence on restore.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     #[serde(default)]
     pub presses: u64,
     #[serde(default)]
@@ -400,6 +403,7 @@ impl DailyActivity {
     pub fn merge_additive(&mut self, other: &Self, estimated_meters_per_point: f64) {
         let self_meters = self.cursor_meters(estimated_meters_per_point);
         let other_meters = other.cursor_meters(estimated_meters_per_point);
+        self.partial |= other.partial;
         self.presses += other.presses;
         self.distance += other.distance;
         for (k, v) in &other.keys {
@@ -746,6 +750,7 @@ pub struct DashboardSnapshot {
     pub sedentary_banner_active: bool,
     pub continuous_active_minutes: u32,
     pub history_revision: u64,
+    pub clear_generation: u64,
     pub last_sync_at: Option<String>,
     pub sync_warning: Option<String>,
     pub has_rollback: bool,

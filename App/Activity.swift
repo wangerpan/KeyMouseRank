@@ -278,6 +278,8 @@ struct DailyActivity: Codable, Equatable {
     var rhythm: [Int: RhythmBucket]?
     var mouseClicks: MouseClicks?
     var scroll: MouseScroll?
+    // Only an explicit source flag establishes partial coverage on legacy days.
+    var partial: Bool?
 
     var favoriteKeys: [String] {
         guard let maximum = keys.values.max(), maximum > 0 else { return [] }
@@ -382,6 +384,7 @@ extension DailyActivity {
         rhythm = try values.decodeIfPresent([Int: RhythmBucket].self, forKey: .rhythm)
         mouseClicks = try values.decodeIfPresent(MouseClicks.self, forKey: .mouseClicks)
         scroll = try values.decodeIfPresent(MouseScroll.self, forKey: .scroll)
+        partial = try values.decodeIfPresent(Bool.self, forKey: .partial)
     }
 }
 
@@ -683,11 +686,13 @@ final class ActivityStore: ObservableObject {
     }
     @Published var onboardingFinished = UserDefaults.standard.bool(forKey: "onboardingFinished")
     let privacy: AppPrivacy
+    lazy var rotation = BuddyRotation(activity:self, defaults:fileURL == Self.defaultFileURL ? .standard : nil)
     var countsShortcuts: Bool { !privacy.blocked && privacy.state.globalShort }
     @Published private(set) var presentation = false
     @Published private(set) var presentationPaused = false
     @Published private(set) var privacyRevision = 0
     private var sensitiveDepth = 0
+    @Published private(set) var buddyShielded = false
     private var taskMoveReady = false
     private var ending = false
     var onHideShortcut: (() -> Void)?
@@ -700,11 +705,13 @@ final class ActivityStore: ObservableObject {
     }
     func beginSensitive() {
         sensitiveDepth += 1
+        if sensitiveDepth == 1 { buddyShielded = true }
         resetInput()
         tick()
     }
     func endSensitive() {
         sensitiveDepth = max(0, sensitiveDepth - 1)
+        if sensitiveDepth == 0 { buddyShielded = false }
         resetInput()
         tick()
     }
@@ -817,7 +824,8 @@ final class ActivityStore: ObservableObject {
             try privacy.wipe(request) { extended in
                 if extended { try friends.blockScores() }
                 clearLocalHistory(extended: extended)
-                guard storageWarning == nil && archiveWarning == nil else { throw PrivacyFailure.incomplete }
+                guard storageWarning == nil && archiveWarning == nil,
+                      fileURL != Self.defaultFileURL || SavedBuddy.cleared else { throw PrivacyFailure.incomplete }
             }
         } else {
             extra = try privacy.command(request, selectedApplication:selectedApplication)
@@ -844,6 +852,8 @@ final class ActivityStore: ObservableObject {
     @Published private(set) var historyRevision = 0
     @Published private(set) var archiveWarning: String?
     private var archivedDays: [String: DailyActivity] = [:]
+    private var unavailableArchiveYears = Set<Int>()
+    private var archiveWriteFailed = false
     private var dirty = false
     private var syncFolderDirty = false
     private var cannotReadHistory = false
@@ -1072,12 +1082,13 @@ final class ActivityStore: ObservableObject {
         return files
     }
 
-    private func loadYearlyArchivesIfPresent() {
+    private func loadYearlyArchivesIfPresent(only requestedYear: Int? = nil) {
         do {
             for url in try archiveFiles() where url.pathExtension == "json" {
+                let year = Int(url.deletingPathExtension().lastPathComponent.suffix(4))
+                if let requestedYear, year != requestedYear { continue }
                 do {
                     let archive = try JSONDecoder().decode([String: DailyActivity].self, from: Data(contentsOf: url))
-                    let year = Int(url.deletingPathExtension().lastPathComponent.suffix(4))
                     try HistorySafety.validate(archive, year: year)
                     for (day, record) in archive {
                         if let old = archivedDays[day] {
@@ -1086,9 +1097,15 @@ final class ActivityStore: ObservableObject {
                         }
                         archivedDays[day] = record
                     }
-                } catch { archiveWarning = Self.archiveError }
+                } catch {
+                    unavailableArchiveYears.insert(year ?? 0)
+                    archiveWarning = Self.archiveError
+                }
             }
-        } catch { archiveWarning = Self.archiveError }
+        } catch {
+            unavailableArchiveYears.insert(0)
+            archiveWarning = Self.archiveError
+        }
     }
 
     private static var archiveError: String {
@@ -1116,12 +1133,18 @@ final class ActivityStore: ObservableObject {
                 archivedDays.merge(merged) { _, new in new }
                 data = next
                 syncFolderDirty = true
-            } catch { archiveWarning = Self.archiveError }
+            } catch {
+                unavailableArchiveYears.insert(y)
+                archiveWriteFailed = true
+                archiveWarning = Self.archiveError
+            }
         }
     }
 
     func retryArchive() {
         archiveWarning = nil
+        archiveWriteFailed = false
+        unavailableArchiveYears.removeAll()
         loadYearlyArchivesIfPresent()
         rollPastYearsToArchives(currentYearKey: String(today.prefix(4)))
         publish(forceHistoryRebuild: true)
@@ -1187,6 +1210,8 @@ final class ActivityStore: ObservableObject {
         }
         data = replacement
         archivedDays.removeAll()
+        archiveWriteFailed = false
+        unavailableArchiveYears.removeAll()
         archiveWarning = nil
     }
 
@@ -1323,6 +1348,53 @@ final class ActivityStore: ObservableObject {
     }
 
     var localToday: DailyActivity { data.days[today] ?? DailyActivity() }
+
+    var journalReadable: Bool {
+        !ending && !sessionHidden && !presentation && !privacy.blocked && sensitiveDepth == 0 &&
+            !cannotReadHistory && storageWarning == nil
+    }
+
+    // Bounded, synchronous lookups on the main actor. No combined snapshots,
+    // task/app queries, or persisted journal cache participate in this path.
+    private func journalRecord(_ day: String) throws -> DailyActivity? {
+        guard journalReadable, HistorySafety.validDay(day), day <= RankDay.key() else { throw PrivacyFailure.unavailable }
+        if let hot = data.days[day] { return hot }
+        guard !unavailableArchiveYears.contains(0), !unavailableArchiveYears.contains(Int(day.prefix(4)) ?? 0)
+        else { throw PrivacyFailure.unavailable }
+        return archivedDays[day]
+    }
+
+    func localChampion(on day: String) throws -> JournalChampion {
+        JournalChampion(try journalRecord(day))
+    }
+
+    func journalSummary(_ day: String) throws -> JournalSummary? {
+        try journalRecord(day).map { JournalSummary($0, scale:estimatedMetersPerPoint) }
+    }
+
+    func journalDetail(_ day: String) throws -> JournalDetail? {
+        guard let record = try journalRecord(day) else { return nil }
+        return JournalDetail(day:day, record:record, unlocked:data.unlockedShortcuts ?? [:], read:journalRecord)
+    }
+
+    func journalActionDates(_ day: String) -> [String:String] {
+        guard fileURL == Self.defaultFileURL, journalReadable else { return [:] }
+        return MedalActions.earned.filter { $0.value == day }
+    }
+
+    // A manual retry can reload a repaired archive. Unlike retryArchive, it
+    // must not repartition, write or replace any file, or clear a write fault.
+    func retryJournalArchive(_ day: String) {
+        guard journalReadable, HistorySafety.validDay(day), let year = Int(day.prefix(4)),
+              !archiveWriteFailed, unavailableArchiveYears.contains(year),
+              let files = try? archiveFiles(),
+              files.contains(where:{ $0.pathExtension == "json" && Int($0.deletingPathExtension().lastPathComponent.suffix(4)) == year })
+        else { return }
+        unavailableArchiveYears.remove(year)
+        loadYearlyArchivesIfPresent(only:year)
+        if unavailableArchiveYears.isEmpty { archiveWarning = nil }
+        publish(forceHistoryRebuild:true)
+    }
 
     // Read calendar labels directly from the local hot file and archive. Never use mergedDays.
     func weeklyRead(_ request: [String: Any]) throws -> [String: Any] {

@@ -560,7 +560,14 @@ struct R3PrivacyCenter:View {
                     let extra = extended ? r3t("还将清除本机小组累计、挑战键频与待发批次。在途请求可能送达。","Also clear local group totals, challenge key counts and queued scores. In-flight requests may arrive.") :
                         r3t("保留本机小组累计，已授权成绩仍可能同步。","Local group totals stay. Eligible scores may still sync.")
                     let retained = r3t("保留好友授权、撤回待办、服务端记录、外部快照与已导出文件。","Group grants, pending withdrawals, server data, external snapshots and exports remain.")
-                    ask("wipe",r3t("清空本机历史","Erase local history"),[main,extra,retained].joined(separator:"\n"),["extended":extended],danger:true)
+                    let plan = activity.rotation.plan
+                    let rotation = r3t("同时清空全部伙伴轮班、收藏、排除、临时指定与冠军同意。",
+                                       "Also erase all rotations, companion favorites, exclusions, pins and winner consent.")
+                    let counts = activity.rotation.editable
+                        ? r3t("穿搭 \(plan.looks.count) 套，轮班收藏 \(plan.favorites.count) 位，排除 \(plan.excluded.count) 位。",
+                              "\(plan.looks.count) looks, \(plan.favorites.count) favorites, \(plan.excluded.count) exclusions.")
+                        : r3t("当前无法核实伙伴数量。","Companion counts unavailable.")
+                    ask("wipe",r3t("清空本机历史","Erase local history"),[main,rotation + " " + counts,extra,retained].joined(separator:"\n"),["extended":extended],danger:true)
                 }.disabled(extended && !friends.privacyAvailable)
             }
         }
@@ -629,6 +636,7 @@ struct R3PrivacyCenter:View {
         let checkGroups = ["group","wipe","restore","rule"].contains(action)
         let groupState = checkGroups ? boundary(groupID) : []
         let revision = activity.privacy.revision, day = RankDay.key(), status = activity.status, page = tab
+        let buddyStamp = action == "wipe" ? activity.rotation.stamp : nil
         let acknowledgement:String?
         if args.r3Bool("release") {
             acknowledgement = r3t("我同意解除原有保护，并已核对新的统计范围。","I agree to lift the existing protection and have reviewed the new scope.")
@@ -643,6 +651,7 @@ struct R3PrivacyCenter:View {
         } else { acknowledgement = nil }
         prompt = R3Prompt(title:title,detail:detail,destructive:danger,acknowledge:acknowledgement) {
             guard active, tab == page, day == RankDay.key(), status == activity.status,
+                  buddyStamp == nil || buddyStamp == activity.rotation.stamp,
                   revision == activity.privacy.revision, !checkGroups || groupState == boundary(groupID) else {
                 feedback = staleMessage;return
             }
@@ -652,6 +661,7 @@ struct R3PrivacyCenter:View {
     private func send(_ action:String,_ args:R3Data = [:],expand:Bool = false) {
         guard !busy,active else { return }
         let page = tab, rev = activity.privacy.revision
+        let buddyStamp = action == "wipe" ? activity.rotation.stamp : nil
         let checkedGroups = ["group","wipe","restore","rule"].contains(action)
         let groupID = args["groupId"] as? String
         let groupState = checkedGroups ? boundary(groupID) : []
@@ -664,6 +674,7 @@ struct R3PrivacyCenter:View {
         Task { @MainActor in
             defer { busy = false }
             guard active,tab == page,activity.privacy.revision == rev, !expand || !restricted,
+                  buddyStamp == nil || buddyStamp == activity.rotation.stamp,
                   !checkedGroups || groupState == boundary(groupID) else {
                 feedback = staleMessage; return
             }

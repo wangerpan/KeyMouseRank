@@ -553,6 +553,21 @@ enum DayTagEngine {
         )
     }
 
+    // A single-day reading can support absolute shares, never a claim about
+    // today's habits, goals or a comparison against another device.
+    static func journalTags(_ day: TagDay, theme: TagTheme) -> [DayTagMatch] {
+        let candidates = rules.compactMap { rule -> Candidate? in
+            guard let (ratio, inputShare, support) = rule.evidence(in:day),
+                  rule.observation(ratio:ratio,inputShare:inputShare,support:support) == nil else { return nil }
+            return Candidate(tag:rule.tag, family:rule.measure.family,
+                             reason:rule.reason(for:ratio,inputShare:inputShare,support:support?.0),
+                             observation:nil, strength:ratio.value / rule.threshold, broad:rule.broad, reference:nil)
+        }
+        return orderedWinners(candidates, theme:theme).prefix(2).map {
+            DayTagMatch(id:$0.tag, title:theme.title(for:$0.tag), reason:$0.reason, reference:nil, observation:nil)
+        }
+    }
+
     static func evaluate(_ day: TagDay, history: [TagDay], theme: TagTheme, live: Bool,
                          now: Date = .now) -> DayTagReport {
         let (comparable, minimumCoverage) = comparableHistory(for: day, history: history)

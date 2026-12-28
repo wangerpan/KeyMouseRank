@@ -2,7 +2,9 @@ import {privacyRequest} from "./privacyRequest";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { enableFloatingAfterOutfitSave, validateCompanionGear } from "./Floating";
+import { fixedGear, validateCompanionGear } from "./Floating";
+import { confirmAction } from "./TaskDialog";
+import { lookFor, requestRotation, type Schedule } from "./rotationModel";
 import { actionDates, markAction, savedOutfit } from "../utils/medalActions";
 import type { Gear, Choices, CanvasResult } from "../studio/loader";
 import "./StudioEditor.css";
@@ -26,6 +28,8 @@ import { normalizeThemeId } from "../utils/themes";
 import type { Card } from "./GrowthTools";
 
 interface Options {
+  schedule?:Schedule;
+  initialRole?:string;
   snapshot: DashboardSnapshot;
   close: () => void;
   catalog?: ShortcutDef[];
@@ -56,6 +60,7 @@ function appearance({settings}: DashboardSnapshot) {
 
 function projection({
   snapshot: snap,
+  schedule,
   friends,
   card,
   template,
@@ -78,7 +83,7 @@ function projection({
     gameLink = true,
     suggestions = true;
   try {
-    outfit = JSON.parse(localStorage.getItem("buddy.v1") ?? "null")?.gear;
+    outfit = template==="closet" && schedule ? schedule.fixed??undefined : fixedGear();
     gameInvite = localStorage.getItem("worryCrusher.invite") === "on";
     gameLink = localStorage.getItem("worryCrusher.link") !== "off";
     suggestions = localStorage.getItem("buddy.suggestions.v1") !== "false";
@@ -223,10 +228,11 @@ function projection({
 }
 
 // Keep one immutable snapshot for a preview. Invalidate on withdrawal, service changes or a new day.
-function identity({ snapshot, friends }: Options) {
+function identity({ snapshot, friends, schedule }: Options) {
   const { group, challenge, offline } = context(friends);
   return JSON.stringify([
     snapshot.today,
+    schedule?.fixed,
     snapshot.settings.language,
     snapshot.historyRevision,
     snapshot.storageWarning,
@@ -411,13 +417,14 @@ export function ShareCard(props: Options) {
   if (!data) return null;
   return <section className="inline-studio">
     {!native && <button className="btn" onClick={props.close}>{data.en ? "Back" : "返回"}</button>}
-    <Studio data={data} chrome={appearance(props.snapshot)} afterSave={() => setData(projection(latest.current))}
+    <Studio data={data} chrome={appearance(props.snapshot)} schedule={props.schedule} initialRole={props.initialRole}
+      afterSave={() => setData(projection(latest.current))}
       openCard={() => {void present({...latest.current,template:"buddy"}).catch(()=>setFailed(true));}} />
   </section>;
 }
 
-function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;afterSave?:()=>void;openCard?:()=>void}) {
-  const [choice,setChoice]=useState<Choices>({});
+function Studio({data,chrome,afterSave,openCard,schedule,initialRole}:{data:Projection;chrome:string;afterSave?:()=>void;openCard?:()=>void;schedule?:Schedule;initialRole?:string}) {
+  const [choice,setChoice]=useState<Choices>(()=>initialRole?{gear:lookFor(schedule,initialRole)}:{});
   const [preview,setPreview]=useState<CanvasResult>();
   const [message,notice]=useState("");
   const [query,search]=useState("");
@@ -486,20 +493,28 @@ function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;
     } finally {if(generation.current===current)setBusy(false)}
   }
   const outfit=preview?.outfit;
-  async function saveLook() {
+  async function saveLook(fixed=false) {
     if(!preview || !outfit || !("today" in data) || busy)return;
     const gear=validateCompanionGear(outfit.gear);
     if(!gear)return;
+    const seq=generation.current;
+    const name=outfit.roles.find(r=>r.id===gear.id)?.label||gear.id;
+    if(!schedule)return;
+    const cancelPin=schedule.pin&&(schedule.plan.fixed!==gear.id||schedule.plan.mode!=="fixed");
+    if((fixed||schedule.plan.fixed===gear.id)&&!await confirmAction(
+      name+" · "+(fixed?t("改为长期固定，分享中心使用这套搭配。","Use this fixed outfit on desktop and in Share Center.")+
+      (cancelPin?t("同时取消今天固定。","This also cancels today's override."):""):
+      t("将更新分享中心的固定搭配，排班不变。","Update the fixed outfit in Share Center. Your schedule stays.")),
+      fixed?t("设为固定伙伴","Set fixed buddy"):t("更新固定搭配","Update fixed outfit"),t("取消","Cancel"),false))return;
+    if(seq!==generation.current)return;
     setBusy(true);
     try {
-      const {hello,joy,legend}=outfit;
-      localStorage.setItem("buddy.v1",JSON.stringify({gear,hello,joy,legend,png:preview.png}));
+      await requestRotation(fixed?"fixed":"outfit",schedule,{gear,confirmed:true});
+      if(seq!==generation.current)return;
       savedOutfit(gear,data.today);
-      window.dispatchEvent(new Event("kmr-outfit"));
-      await enableFloatingAfterOutfitSave();
       afterSave?.();
-      notice(t("搭配已保存","Outfit saved"));
-    } catch {notice(t("保存或启用浮窗失败，请重试","Unable to save or enable the floating window."))}
+      notice(fixed?t("已设为固定伙伴，浮窗开关不变。","Fixed buddy saved. Visibility unchanged."):t("已保存这位的穿搭，排班不变。","Outfit saved. Schedule unchanged."));
+    } catch {notice(t("未能确认保存，请重新打开衣橱核对。","Save not verified. Reopen the closet to review."))}
     finally {setBusy(false)}
   }
   function toggleGame(isLink:boolean,value:boolean) {
@@ -549,7 +564,7 @@ function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;
               <button className="btn" disabled={(page+1)*8>=(matches?.length||0)} onClick={()=>setPage(p=>p+1)}>{t("下一页","Next")}</button></>}
           </div>
           <div className="kmr-album">{(album?matches:matches?.slice(page*8,page*8+8))?.map(b=>
-            <button className="btn" key={b.id} title={b.label} aria-label={b.label} aria-pressed={b.id===outfit.gear.id} onClick={()=>wear({...outfit.gear,id:b.id})}><CompanionIcon keyName={b.id} variant={look}/><small>{b.id}</small></button>)}</div>
+            <button className="btn" key={b.id} title={b.label} aria-label={b.label} aria-pressed={b.id===outfit.gear.id} onClick={()=>wear(lookFor(schedule,b.id))}><CompanionIcon keyName={b.id} variant={look}/><small>{b.id}</small></button>)}</div>
           </>}
       </div>
       <div className="kmr-options">
@@ -560,8 +575,8 @@ function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;
             {[...new Set(outfit.roles.map(r=>r.group))].map(g=><option key={g} value={g}>{g}</option>)}
           </select>
           {!!recommendations?.length && <div className="kmr-tools"><small>{t("最近常用","Recently used")}</small>
-            {recommendations.map(r=><button key={r.id} className="btn" onClick={()=>wear({...outfit.gear,id:r.id})}>{r.id}</button>)}</div>}
-          <select className="select" size={5} aria-label={t("伙伴","Companion")} value={outfit.gear.id} onChange={e=>wear({...outfit.gear,id:e.target.value})}>
+            {recommendations.map(r=><button key={r.id} className="btn" onClick={()=>wear(lookFor(schedule,r.id))}>{r.id}</button>)}</div>}
+          <select className="select" size={5} aria-label={t("伙伴","Companion")} value={outfit.gear.id} onChange={e=>wear(lookFor(schedule,e.target.value))}>
             {matches?.map(b=><option key={b.id} value={b.id}>{b.label}</option>)}</select>
           {!matches?.length && <small>{t("没有匹配的伙伴","No matches")}</small>}
           {outfit.options.map(o=><label key={o.id}>{o.label}
@@ -587,7 +602,8 @@ function Studio({data,chrome,afterSave,openCard}:{data:Projection;chrome:string;
     </div>}
     <div className="kmr-tools">
       <span role="status">{message||(!outfit&&t("仅在本机生成，不会自动发送","Created locally. Nothing is sent."))}</span>
-      {outfit?<><button className="btn btn-primary" disabled={busy} onClick={saveLook}>{t("保存搭配","Save outfit")}</button>
+      {outfit?<><button className="btn btn-primary" disabled={busy||!schedule||schedule.damaged} onClick={()=>void saveLook()}>{schedule?t("保存这位的穿搭","Save this outfit"):t("保存搭配","Save outfit")}</button>
+        {schedule&&<button className="btn" disabled={busy||schedule.damaged} onClick={()=>void saveLook(true)}>{t("设为固定伙伴","Set fixed buddy")}</button>}
         <button className="btn" onClick={openCard}>{t("伙伴名片","Companion card")}</button></>:<>
         <button className="btn btn-primary" disabled={!preview?.png||busy} onClick={()=>void output(true)}>{t("复制图片","Copy image")}</button>
         <button className="btn" disabled={!preview?.png||busy} onClick={()=>void output(false)}>{t("保存 PNG","Save PNG")}</button></>}

@@ -1,7 +1,9 @@
 mod floating;
+mod rotation;
 mod worry_crusher;
 pub mod friends;
 mod history_safety;
+mod journal;
 mod privacy;
 mod privacy_api;
 use privacy_api::stop_group;
@@ -56,12 +58,12 @@ fn insight_sources(state: State<'_, AppState>) -> Result<Vec<model::ExternalDevi
 }
 
 #[tauri::command]
-fn history_check(state: State<'_, AppState>, retry: bool) -> Result<usize, String> {
+fn history_check(app: tauri::AppHandle, state: State<'_, AppState>, retry: bool) -> Result<usize, String> {
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常")?;
-    if retry {
-        eng.retry_archive()?;
-    }
-    eng.health_check()
+    let result = if retry { eng.retry_archive().and_then(|_|eng.health_check()) } else { eng.health_check() };
+    drop(eng);
+    if retry { floating::history_changed(&app); }
+    result
 }
 
 #[tauri::command]
@@ -202,13 +204,20 @@ fn export_backup_json(state: State<'_, AppState>) -> Result<String, String> {
 
 #[tauri::command]
 fn import_backup_json(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     raw_json: String,
     mode: BackupImportMode,
     custom_label: Option<String>,
 ) -> Result<usize, String> {
     let mut eng = state.engine.lock().map_err(|_| "状态锁异常".to_string())?;
-    eng.import_backup_json(&raw_json, mode, custom_label)
+    let local=!matches!(mode,BackupImportMode::ExternalDevice);
+    let before=eng.history_revision;
+    let result=eng.import_backup_json(&raw_json, mode, custom_label);
+    let changed=before!=eng.history_revision;
+    drop(eng);
+    if local && changed { floating::history_changed(&app); }
+    result
 }
 
 #[tauri::command]
@@ -815,6 +824,9 @@ pub fn run() {
                 }
                 return;
             }
+            if let WindowEvent::Focused(true) = event {
+                floating::spawn_tick(window.app_handle());
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.emit("privacy-dismissed", ());
@@ -826,7 +838,8 @@ pub fn run() {
             privacy_api::privacy_request,
             present_share, dismiss_share, worry_crusher::open_crusher,
             floating::floating_options,
-            insight_sources, history_check, preview_restore, rollback_json,
+            rotation::rotation_request,
+            journal::journal_read, journal::journal_retry, insight_sources, history_check, preview_restore, rollback_json,
             get_snapshot,
             set_collect_activity,
             dismiss_sedentary_banner,

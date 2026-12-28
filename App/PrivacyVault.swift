@@ -23,6 +23,12 @@ final class PrivacyVault {
         var generation: UUID
         var running: Bool
         var replacing: Bool?
+        var buddy: BuddyPointer?
+    }
+    private struct BuddyPointer: Codable, Equatable {
+        let revision: UUID
+        let key: Data
+        var name: String { "buddy-v1-" + revision.uuidString + ".sealed" }
     }
     private var anchor: Anchor?
     private var liveParts: Set<String>?
@@ -253,12 +259,67 @@ final class PrivacyVault {
         guard let item=anchor, item.running, try credentials() == item else { throw PrivacyFailure.unavailable }
         try replaceFavorites(mask,secret:item.secret)
     }
+
+    // Write and verify a new immutable file before committing its key and revision.
+    // An interrupted write cannot grant consent by leaving a new file in the folder.
+    private func readBuddy(_ pointer: BuddyPointer) throws -> BuddyPlan {
+        let url = directory.appendingPathComponent(pointer.name)
+        try Self.secure(url,directory:false)
+        guard let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, (28...524288).contains(size)
+        else { throw PrivacyFailure.unavailable }
+        let box = try AES.GCM.SealedBox(combined:Data(contentsOf:url))
+        let data = try AES.GCM.open(box,using:SymmetricKey(data:pointer.key),authenticating:Data(pointer.name.utf8))
+        let value = try JSONDecoder().decode(BuddyPlan.self,from:data)
+        guard value.revision == pointer.revision, value.structurallyValid else { throw PrivacyFailure.unavailable }
+        return value
+    }
+    func buddy() throws -> BuddyPlan? {
+        guard let item = anchor, item.running, try credentials() == item else { throw PrivacyFailure.unavailable }
+        return try item.buddy.map(readBuddy)
+    }
+    private func collectBuddies(keeping current: String?) throws {
+        try Self.secure(directory,directory:true)
+        for name in try FileManager.default.contentsOfDirectory(atPath:directory.path)
+        where name != current && name.hasPrefix("buddy-v1-") && name.hasSuffix(".sealed") {
+            guard UUID(uuidString:String(name.dropFirst("buddy-v1-".count).dropLast(".sealed".count))) != nil else { continue }
+            let file = directory.appendingPathComponent(name)
+            try Self.secure(file,directory:false)
+            guard unlink(file.path) == 0 else { throw PrivacyFailure.incomplete }
+        }
+        guard fsync(writer) == 0 else { throw PrivacyFailure.incomplete }
+    }
+    func saveBuddy(_ plan: BuddyPlan, replacing previous: UUID?) throws {
+        guard var item = anchor, item.running, item.buddy?.revision == previous,
+              let revision = plan.revision, previous != revision, plan.structurallyValid,
+              try buddy()?.revision == previous else { throw PrivacyFailure.outdated }
+        let key = SymmetricKey(size:.bits256)
+        let pointer = BuddyPointer(revision:revision,key:key.withUnsafeBytes { Data($0) })
+        let box = try AES.GCM.seal(JSONEncoder().encode(plan),using:key,authenticating:Data(pointer.name.utf8))
+        guard let bytes = box.combined else { throw PrivacyFailure.unavailable }
+        try atomic(bytes,to:directory.appendingPathComponent(pointer.name))
+        guard try readBuddy(pointer) == plan, try credentials() == item else { throw PrivacyFailure.unavailable }
+        item.buddy = pointer
+        try publish(item)
+        // The old key was retired by publish. Retry leftover ciphertext on next save/wipe.
+        try? collectBuddies(keeping:pointer.name)
+    }
+    func wipeBuddy() throws {
+        guard var item = anchor, item.running, try credentials() == item else { throw PrivacyFailure.incomplete }
+        if item.buddy != nil {
+            item.buddy = nil
+            try publish(item)
+        }
+        try collectBuddies(keeping:nil)
+        guard try buddy() == nil else { throw PrivacyFailure.incomplete }
+    }
     func initialize(_ state: AppPolicy, replacing: Bool, favorites: UInt8 = 0) throws {
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let previous = try credentials()
         let add = previous == nil
         guard replacing || add else { throw PrivacyFailure.unavailable }
-        let item = Anchor(secret: secret, generation: state.generation, running: true)
+        // Normal application-permission resets do not change independent companion choices.
+        let item = Anchor(secret: secret, generation: state.generation, running: true,
+                          buddy: replacing && anchor == previous ? previous?.buddy : nil)
         if replacing {
             // Establish a durable stop before changing either the database or its key.
             // A failed reset can only be resumed by a new explicit reset.

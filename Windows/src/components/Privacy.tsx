@@ -31,13 +31,16 @@ type AppRow={date:string;keys:number;left:number;right:number;middle:number;mete
 type Candidate={name:string;id:string};
 type AppRecord=Candidate&{mode:number;short:boolean;star:boolean;category:string;conflict?:boolean;recordCount:number;rows?:AppRow[]};
 type Cleanup={count:number;appCount:number;token:string};
+type RotationScope={revision:string;outfits:number;favorites:number;excluded:number;queued:number;damaged:boolean};
 interface Ledger extends Status {
+  rotationScope?:RotationScope;
   enabled:boolean;appPaused:boolean;compact:boolean;duration:boolean;globalShort:boolean;logging:boolean;
   rowCount:number;appCount:number;excludedCount:number;detailCount:number;shortcutCount:number;folder:boolean;
   apps:AppRecord[];bytes?:number;checked?:boolean;log?:{date:string;kind:string;count:number}[];
   taskStatus?:string;taskCount?:number;candidate?:Candidate;preview?:Cleanup;restoreExclusions?:string[];
 }
 type Draft={action:string;title:string;body:string;revision:number;danger?:boolean;agree?:boolean;app?:AppRecord;scope?:object;
+  rotationScope?:RotationScope;today?:string;
   mode?:number;short?:boolean;category?:string;star?:boolean;from?:string;to?:string;type?:string;choice?:string;
   duration?:boolean;candidates?:Candidate[];extended?:boolean;preview?:Cleanup;keepExcluded?:boolean;clear?:boolean;stage?:boolean;rowCount?:number};
 
@@ -170,7 +173,8 @@ function PrivacyCenter({options:{page,en,id},onAction}:ToolProps) {
   const invalid=!d||d.revision!==revision||!!(d.action==="rule"&&expanding&&restricted)||
     (restricted&&(d.action==="enable"||d.action==="forget"&&!d.keepExcluded&&d.app!.mode<2))||
     (d.action==="delete"&&(!d.from||!d.to||d.from>d.to||d.to>today))||
-    (d.action==="disable"&&d.stage&&s.rowCount!==d.rowCount)||(d.action==="wipe"&&d.extended&&!groups)||(d.action==="resolve"&&!d.choice);
+    (d.action==="disable"&&d.stage&&s.rowCount!==d.rowCount)||(d.action==="wipe"&&(d.extended&&!groups||
+    d.today!==s.today||d.rotationScope?.revision!==s.rotationScope?.revision))||(d.action==="resolve"&&!d.choice);
   const needAgree=d&&!(d.action==="disable"&&d.clear&&!d.stage)&&d.action!=="reveal"&&!(d.action==="delete"&&!d.preview);
   async function submit(){
     if(!d||invalid||busy||(needAgree&&!d.agree))return;
@@ -195,7 +199,7 @@ function PrivacyCenter({options:{page,en,id},onAction}:ToolProps) {
       action==="rule"?{id:app!.id,mode,category,star,short:mode===3&&!!short,release:app!.mode===0&&mode!==0,detail:mode===3}:
       action==="forget"?{id:app!.id,keepExcluded:!!d.keepExcluded,release:!d.keepExcluded}:
       action==="resolve"?{id:app!.id,choice,release:choice!=="protect"}:
-      action==="wipe"?{extended:!!d.extended}:d.scope;
+      action==="wipe"?{extended:!!d.extended,rotationScope:d.rotationScope,today:d.today}:d.scope;
     const result=await run({action,revision,confirmed:true,...payload});
     if(result){cancel();if(action==="wipe"||action==="reset")onAction({action:"reset"})}
   }
@@ -204,6 +208,10 @@ function PrivacyCenter({options:{page,en,id},onAction}:ToolProps) {
     key={String(!!d.stage||!!d.preview)}
     label={d.action==="disable"&&d.clear?(d.stage?t("关闭并永久清空","Disable and delete permanently"):t("核对清理范围","Review deletion")):d.action==="delete"&&!d.preview?t("预览范围","Preview scope"):t("确认","Confirm")}>
     <p>{d.body}</p>
+    {d.action==="wipe"&&d.rotationScope&&<p className="r3-muted">{t("全部日期","All dates")} · {d.rotationScope.damaged?
+      t("轮班数据无法读取，清理将一并移除原件。","Unreadable schedule data will also be removed."):
+      t("穿搭 "+d.rotationScope.outfits+" 套，轮班收藏 "+d.rotationScope.favorites+" 位，排除 "+d.rotationScope.excluded+" 位，轮流名单 "+d.rotationScope.queued+" 位。",
+      d.rotationScope.outfits+" outfits, "+d.rotationScope.favorites+" favorites, "+d.rotationScope.excluded+" exclusions, "+d.rotationScope.queued+" in rotation.")}</p>}
     <fieldset className="r3-options" disabled={busy}>
       {d.action==="disable"&&(!d.stage?<label><input type="checkbox" checked={!!d.clear} onChange={e=>patch({clear:e.target.checked})}/>{t("另行核对并清空全部应用记录","Also review and delete all app records")}</label>:
         <div className="r3-alert">{d.rowCount} {t("条日记录。将永久清空所有应用、全部日期的汇总、明细与时长，不可撤销。","daily records. Permanently delete all totals, details and time across every app and date. Irreversible.")}</div>)}
@@ -266,7 +274,7 @@ function PrivacyCenter({options:{page,en,id},onAction}:ToolProps) {
           {nav("changes",t("变化分析","Changes"))}{nav("apps",t("查看全部","View all"))}</div>
       </section>{dialog}</>;
   }
-  const wipe=<button className="btn btn-danger" disabled={busy} onClick={()=>confirm("wipe",t("清除本机历史","Clear local history"),t("永久删除本机历史、归档、回滚、应用记录、任务草稿与结算单、常用类别、日志、成就进度、伙伴装扮和过往计划。撤销应用明细和时长授权。保留排除、仅全局、分类、收藏、暂停和应用开关。","Permanently delete local history, archives, rollbacks, app records, drafts, receipts, favorites for tasks, logs, progress, outfits and past plans. Revoke app detail and time grants. Keep exclusions, global-only rules, categories, app favorites, pauses and app switch."),{danger:true,extended:!!s.wipePending})}>{s.wipePending!=null?t("按原范围重试","Retry original scope"):t("清除本机历史","Clear local history")}</button>;
+  const wipe=<button className="btn btn-danger" disabled={busy} onClick={()=>confirm("wipe",t("清除本机历史","Clear local history"),t("永久删除本机历史、归档、回滚、应用记录、任务草稿与结算单、常用类别、日志、成就进度、伙伴穿搭、轮班、收藏与排除、今天固定、昨日冠军授权和过往计划。撤销应用明细和时长授权。保留应用排除、仅全局、分类、应用收藏、暂停和应用开关。","Permanently delete local history, archives, rollbacks, app records, drafts, receipts, favorites for tasks, logs, progress, outfits, schedules, buddy favorites and exclusions, today’s override, top-key consent and past plans. Revoke app detail and time grants. Keep exclusions, global-only rules, categories, app favorites, pauses and app switch."),{danger:true,extended:!!s.wipePending,today:s.today,rotationScope:s.rotationScope})}>{s.wipePending!=null?t("按原范围重试","Retry original scope"):t("清除本机历史","Clear local history")}</button>;
   return <div className="r3-stack">
     {protection}{risk}{notice}{showAll}
     {page==="center"&&<>

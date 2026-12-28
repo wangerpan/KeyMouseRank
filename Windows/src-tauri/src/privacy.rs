@@ -16,6 +16,7 @@ use vault::Vault;
 #[cfg(any(not(windows), test))]
 #[derive(Default)]
 struct Vault {
+    rotation: Option<crate::rotation::Preferences>,
     #[cfg(test)]
     parts: Map<Rows>,
     favorites: u8,
@@ -24,6 +25,22 @@ struct Vault {
 }
 #[cfg(any(not(windows), test))]
 impl Vault {
+    fn rotation(&self) -> Result<Option<crate::rotation::Preferences>, String> {
+        Ok(self.rotation.clone())
+    }
+    fn save_rotation(&mut self, expected:Option<&str>, prefs: &crate::rotation::Preferences) -> Result<(), String> {
+        #[cfg(test)]
+        if self.reject_writes { return Err(FAILED.into()); }
+        if self.rotation.as_ref().map(|p|p.revision.as_str())!=expected {return Err(FAILED.into())}
+        self.rotation = Some(prefs.clone());
+        Ok(())
+    }
+    fn clear_rotation(&mut self) -> Result<(), String> {
+        #[cfg(test)]
+        if self.reject_writes { return Err(FAILED.into()); }
+        self.rotation = Some(crate::rotation::Preferences::empty_after_wipe());
+        Ok(())
+    }
     fn favorites(&self) -> u8 {
         self.favorites
     }
@@ -811,6 +828,21 @@ impl Privacy {
     pub fn wipe_pending(&self) -> Option<bool> {
         self.data.wiping
     }
+    pub(crate) fn local_review_blocked(&self) -> bool {
+        self.closed || self.concealed() || self.sensitive || self.data.wipe_receipt.is_some()
+            || !self.fault(false).is_empty()
+    }
+    pub(crate) fn rotation(&self) -> Result<Option<crate::rotation::Preferences>, String> {
+        self.vault.as_ref().ok_or(FAILED)?.rotation()
+    }
+    pub(crate) fn verify_rotation(&mut self, expected:&str)->bool {
+        self.settle().is_ok() && self.rotation().is_ok_and(|value|value.is_some_and(|v|v.revision==expected))
+    }
+    pub(crate) fn save_rotation(&mut self, expected:Option<&str>, prefs: &crate::rotation::Preferences) -> Result<(), String> {
+        self.settle()?;
+        if self.local_review_blocked() {return Err(FAILED.into())}
+        self.vault.as_mut().ok_or(FAILED)?.save_rotation(expected,prefs)
+    }
     pub fn begin_wipe(&mut self, extended: bool) -> Result<(), String> {
         if self.hidden || self.data.wiping.is_some_and(|v| v != extended) {
             return Err(STALE.into());
@@ -821,6 +853,7 @@ impl Privacy {
     }
     pub fn finish_wipe(&mut self) -> Result<(), String> {
         self.settle()?;
+        self.vault.as_mut().ok_or(FAILED)?.clear_rotation()?;
         self.vault.as_mut().ok_or(FAILED)?.save_favorites(0)?;
         self.task_favorites = 0;
         self.data.wipe_receipt = Some(id());
@@ -1723,7 +1756,8 @@ impl Privacy {
             } else {
                 k.clone()
             };
-            let mut item = json!({"id":alias,"mode":a.mode,"name":if home && req["reveal"]!=true {""}else{a.identity.name.as_str()}});
+            let hide_name = if home { req["reveal"] != true } else { req["anonymousNames"] == true };
+            let mut item = json!({"id":alias,"mode":a.mode,"name":if hide_name {""}else{a.identity.name.as_str()}});
             if !home && !comparing {
                 item["short"] = json!(a.short);
                 item["category"] = json!(a.category);

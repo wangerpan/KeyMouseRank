@@ -213,6 +213,7 @@ const profiles={
   NumDot:{"version":"1.0.0","persona":{"title":"爱吐泡的珍珠潜水员","quote":"我是变成潜水珠的小数点，咕噜咕噜带你潜入海底！","accent":"#0f5e82"},"draw":"cap_NumDot","look":{"hat":"none","eyes":"goggles","neck":"watch","tone":0},"actions":{"near":["擦亮潜水镜","吐串小水泡","挥挥小脚蹼","探头看水面"],"hover":["水中轻浮沉","慢慢吐泡泡","拨水稳重心","擦拭珍珠壳"],"pat":["羞涩冒串泡","滚进你掌心","轻晃小脚蹼","闪出珍珠光"],"trick":["潜珠吐泡下潜","猛扎海底浪","圆珠滚海流","水母式漂浮"],"combo":["连吐大泡泡","珍珠急打滚","脚蹼拍水花","晕出小水圈"],"jump":["精准深水潜","吐泡跃水面","水花螺旋钻","浮力缓缓升"],"drag":["抓泡稳重心","悬空蹬脚蹼","缩进珍珠壳","随手晃水波"],"land":["水花轻弹跳","滚进细沙滩","抖干小脚蹼","亮出贝壳印"],"hide":["潜入边沿下","留串泡泡链","回头眨眨眼","探出通气管"],"peek":["通气管探头","冒出两粒泡","贴边眨眼看","脚蹼露一角"],"reunion":["破水喷彩虹","滚来蹭手心","吐泡欢呼跳","献上小贝壳"]},"motion":{"rig":"fin","fx":"bubble","water":true,"tip":-70,"vibe":"chill","tempo":0.9,"amp":1,"limb":"wave","tricks":[["act","bubble"],["dive","splash"],["roll","ring"],["hover","foam"]],"jumps":["dive","breach","spin","float"],"hide":"dive","reunion":"splash"},"dialogue":{"pat":["咕噜咕噜，被摸头会冒泡泡的！","圆滚滚的小数点，刚好躺你手心。","小脚蹼划两下，像在给你扇风。","擦亮一点，我可是货真价实的珍珠！","一串泡泡飘上去，替我打招呼！","手心好暖，比海底温泉还舒服。"],"trick":["咕噜，海底见！小数点开始下潜！","深吸一口气，一头扎进珊瑚丛！","顺着海底暗流滚一圈，超省力！","摊平漂着发呆，我是颗懒洋洋的珠。","看我吐出一串精准的泡泡点！","水压再大，珍珠壳也顶得住！","咕噜噜，滚着滚着就到深海了！","水波托着我晃啊晃，差点睡着。"],"combo":["咕噜噗噗！泡泡机被你拍开啦！","圆珠子滚太快，要撞上贝壳啦！","啪啪啪，溅起一朵大水花！","敲出三个小水圈，像省略号一样。","别急别急，氧气还够吐十串泡！","滚得我都分不清哪边是水面了！"],"jump":["头朝下压水花，裁判给满分吧？","哗啦！带着一串泡泡冲出水面！","拧着身子钻进浪里，零水花！","靠浮力慢悠悠飘上去，好惬意。","小数点落水，只激起一粒小水滴！","跃出水面透口气，太阳真亮！"],"land":["噗通落水再弹一下，Q弹得很！","滚到软绵绵的沙滩上，真舒服。","甩甩水珠，岸上的空气也不错嘛。","落地留下一枚圆圆的珍珠印！","这颗小数点落地，算不算整数？","先躺平晒会儿太阳，再接着潜。"],"hide":["慢慢潜进桌边下，眼睛还在找你。","留一串泡泡给你，顺着就能找到我。","水下雾蒙蒙的，还是舍不得你。","小通气管留在外面，随时听你喊我。","咕噜，我就在边边下面游着呢。","想我的时候，就戳破一颗泡泡吧。"],"reunion":["哗啦冲出水面，水花里全是彩虹！","咕噜噜滚回来，终于又见到你！","吐出十个爱心泡泡欢迎你！","看！这是我在海底替你捡的贝壳！","海底再亮，也不如看见你亮堂！","一听说你回来，我立刻浮出水面！","今天水温正好，要不要一起潜水？","小数点归位，只差你的点击啦！"],"wear":["潜水珠穿上新装备，深海最靓的仔！","这套衣服防水吗？我等下要下潜的！","配上圆滚滚的珍珠头盔，太酷啦！","换好新行头，咕噜，准备下海炫耀！"]},"hasReaction":false},
   NumEnter:{"version":"1.0.0","persona":{"title":"准点送达的回车吊梯","quote":"货梯往下一落再向左一拐，我把每份惊喜都挂在回车箭头上送到啦。","accent":"#a85513"},"draw":"cap_NumEnter","look":{"hat":"none","eyes":"pixel","neck":"longtie","tone":1},"actions":{"near":["吊钩轻敲两下","货梯亮起绿灯","弯出回车箭头","叮声礼貌报到"],"hover":["绞盘慢慢收绳","晃晃悬挂货箱","检查左拐轨道","货梯上下微调"],"pat":["吊钩挂住手指","货梯蹭蹭掌心","叮当摇响门铃","暖灯照亮包裹"],"trick":["吊钩起落送货","折角重拍确认","绞盘旋风收绳","左拐飞扑投递"],"combo":["连按三声叮响","绞盘嗡嗡急转","货箱啪嗒连弹","散出满屏礼花"],"jump":["货梯急升冲顶","吊钩重落砸地","钢索螺旋上吊","拐角后空翻钩"],"drag":["吊钩死死勾住","钢索紧绷打晃","货箱左右摇摆","左拐死守阵地"],"land":["叮咚精准到站","货箱稳稳卸下","吊钩收好归位","贴上签收贴纸"],"hide":["吊钩扒住桌沿","货梯倒升回仓","留截钢索给你","缩进拐角偷看"],"peek":["吊钩先垂下来","货梯探出拐角","绿灯一闪一闪","箭头露出一尖"],"reunion":["挂着礼物扑来","叮声敲响重逢","飞快甩绳转圈","递上头号包裹"]},"motion":{"rig":"mech","fx":"rope","water":false,"tip":-50,"vibe":"bold","tempo":1.05,"amp":1.05,"limb":"lift","tricks":[["act","rope"],["slam","spark"],["spin","gear"],["pounce","confetti"]],"jumps":["rocket","slam","spin","backflip"],"hide":"cling","reunion":"pounce"},"dialogue":{"pat":["吊钩轻轻勾住你，不会弄疼！","货梯贴着掌心，暖烘烘的。","叮！门铃响了，请查收开心。","小暖灯一亮，包裹更显眼啦。","钩子只勾住手指，绝不乱拉。","响一声叮，就多送一份好运。"],"trick":["叮，货物送到！吊钩稳稳降落！","往下再向左一拐，重拍确认！","绞盘旋风收绳，一秒不耽误！","左拐飞扑投递，使命必达！","今天这趟货箱装满了好消息。","回车箭头一拐，敲定所有约定！","钢索收得利索，半点不拖泥带水。","这件急件可是专程为你加急的！"],"combo":["叮叮叮！连续签收三份快乐！","绞盘转得飞起，钢索直冒风！","货箱在梯子里啪嗒连跳三下！","啪！包裹炸出满屏彩色礼花！","每叮一声，就有一件货送达。","别摇啦，箱子里的糖要洒出来！"],"jump":["货梯拉满马力，直冲顶楼！","吊钩带着分量，轰地砸下来！","钢索拧着往上，螺旋升吊！","顺着回车拐角，后空翻甩钩！","十楼直达，比火箭还快两秒！","这记重落，地基都抖了三抖。"],"land":["叮咚，精准停在一楼卸货区！","货箱轻手轻脚放好，没磕着吧？","吊钩收回原位，等下一单任务。","啪地贴上签收章，大功告成！","拐角稳稳卡住，货物零损坏。","请在本单上签下你的好心情。"],"hide":["吊钩扒住桌沿，挂在这儿等你。","货梯倒着往上升，舍不得走。","留一截钢索在外面，拉一下就来。","缩进左拐角里，偷偷探头望你。","钩子扣紧桌边，一有动静就降。","回仓库待命去咯，别忘了按我。"],"reunion":["叮！挂着头号礼物扑过来啦！","敲响回车键，重逢包裹已送达！","甩着钢索转圈，终于又开工啦！","这份特快专递，收件人是你！","等了好久，货物差点堆满仓库！","叮叮叮，全楼最响的欢迎铃！","钢索甩成风火轮，转给你看！","里面装的都是攒了好久的想念。"],"wear":["换上新工装，送货更有干劲！","这抹亮色，在仓库里一眼认出！","连吊钩都擦得锃亮反光啦。","新造型上线，今天免收运费！"]},"hasReaction":false}
 };
+const shifts={"A":["登山队报到！","旗子收好，下山啦！","Climber on duty!","Flag packed. Heading down!"],"B":["今日的蜜，我来采！","花篮满了，回巢啦。","First flower of my shift!","Basket full. Back to the hive!"],"C":["月牙岗，喵来啦！","月牙卷成小猫窝。","Crescent cat clocking in!","Curling up on the moon."],"D":["船长接舵，出港！","靠岸收帆啦。","Captain at the helm!","Docked. Sails down!"],"E":["送信的羽毛到齐啦。","最后一封已送达！","Feathers ready for mail duty!","Last letter delivered!"],"F":["风向交给我的耳朵！","风停了，尾巴盖好。","Ears tuned to the wind!","Calm skies. Tail blanket time."],"G":["尾巴卷好，准备出发！","卷成一团歇会儿。","Tail coiled, ready to roll!","Coiling up for a nap."],"H":["树屋瞭望员到岗。","树屋关灯，咕咕。","Treehouse lookout on duty.","Lights out in the treehouse."],"I":["我来牵线！","收好线头啦。","Thread duty starts here!","Loose ends tucked away."],"J":["拐杖糖补给到！","留点甜给明天。","Candy cane delivery!","Saving a sweet for tomorrow."],"K":["站稳马步，开练！","抱拳，收功！","Stance set. Let's train!","One last bow."],"L":["系好鞋带，开滑！","刹稳了，歇脚啦。","Laced up and rolling!","Brakes on. Feet up!"],"M":["月夜巡逻开始！","回去倒挂一会儿。","Moon patrol begins!","Off to hang upside down."],"N":["山谷第一声，嗷！","让回声送我回家。","First roar of my shift!","Following the echo home."],"O":["糖霜到位，开店！","打包最后一圈。","Glazed and open for business!","Last ring boxed up."],"P":["吹个泡泡开工！","最后一个泡泡，啵！","Bubble shift begins!","One last pop!"],"Q":["镜片擦亮，寻宝去！","宝箱锁好啦。","Lens clean. Treasure awaits!","Treasure chest locked."],"R":["起跑线见！","到终点，抖抖耳朵。","Ready at the starting line!","Finish line! Ear shake."],"S":["弯弯绕绕来上班。","吃饱盘起来。","Winding in for work!","Full belly, cozy coil."],"T":["蘑菇伞撑好啦。","收伞等明天。","Mushroom canopy up!","Folding up for the night."],"U":["吸住今天的好心情！","磁力休息一下。","Attracting a good day!","Magnet powering down."],"V":["高空巡视，交给我。","收翅回崖边。","Sky scout reporting!","Wings folded at the cliff."],"W":["两朵浪花一起值班！","一块儿退潮喽。","Two waves on duty!","Tide out, together."],"X":["五角齐了，出发！","趴在礁石上歇会儿。","All five points ready!","Resting on my reef."],"Y":["新枝报到！","落叶给鹿角盖被子。","New antler buds on duty!","Leaves tucked over my antlers."],"Z":["闪电到岗！","给尾巴充个电。","Lightning shift!","Recharging my tail."],"Digit0":["泳圈充好了！","漂回岸边。","Ring inflated. Let's float!","Drifting ashore."],"Digit1":["一号点火！","熄火入库。","One is ready for ignition!","Engines off in the hangar."],"Digit2":["带着小屋来上班。","缩回螺旋小屋。","Brought my house to work!","Back into my spiral shell."],"Digit3":["今天织哪朵云？","云毯织好啦。","Which cloud shall we knit?","Cloud blanket finished."],"Digit4":["小猪开张，叮当！","零钱收好，晚安。","Piggy bank open!","Coins tucked in tight."],"Digit5":["踩上滑板，开工！","滑板靠墙，歇会儿。","Skateboard ready!","Board parked by the wall."],"Digit6":["松果仓库开门！","尾巴抱紧松果。","Pinecone store open!","Tail wrapped around my cone."],"Digit7":["彩带起舞！","谢幕，收彩带。","Ribbons up!","Curtain call. Ribbons down."],"Digit8":["八只手都到齐啦！","八只手一起挥别。","Eight arms ready!","Eight little waves goodbye."],"Digit9":["月牙气球升空！","放低绳子，回家啦。","Moon balloon rising!","Reeling in for home."],"Grave":["踏浪来值班！","浪板冲干净啦。","Surfing in for my shift!","Board rinsed and ready."],"Minus":["两层饼干来报到。","饼干罐盖好。","Double biscuit shift!","Biscuit tin closed."],"Equal":["急救箱检查完毕！","绷带放回原位。","First aid kit checked!","Bandages stowed."],"BracketL":["翻开今天第一页。","夹好书签，合书。","Opening today's first page.","Bookmark in. Book closed."],"BracketR":["热茶泡好了！","壶里留一点花香。","Flower tea is ready!","A little jasmine lingers."],"Backslash":["竹节站直啦！","回竹林里躲一躲。","Standing tall as bamboo!","Back into the bamboo."],"Semi":["第一片雪来啦。","藏进雪窝里。","First snowflake on duty.","Tucked into my snowdrift."],"Quote":["开引号，我来了！","收个引号，明天见。","Opening quote!","Closing quote. See you soon."],"Comma":["小鱼起飞！","逗号停一停。","Flying fish taking off!","A comma for a pause."],"Period":["珍珠亮相！","合上贝壳，句号。","Pearl on display!","Shell closed. Full stop."],"Slash":["探险队集合！","恐龙脚印到这里。","Explorers, assemble!","The dino tracks end here."],"Esc":["从洞口跳来报到！","我先跳回洞里啦。","Hopping in from the burrow!","Back down the rabbit hole."],"Tab":["快件出发！","签收完毕，收工。","Parcel out for delivery!","Signed and delivered."],"Backspace":["橡皮准备擦擦！","橡皮屑扫干净啦。","Eraser at the ready!","Crumbs swept away."],"Enter":["转个弯，送信来。","回程也要拐个弯。","Mail around the bend!","Taking the bend home."],"Space":["鲸鱼留好云间空位！","潜入云海休息。","Cloud berth reserved!","Diving into the clouds."],"CapsLock":["值班灯亮啦。","调暗一点，晚安。","Duty light on!","Dimming the lamp."],"Shift":["火箭接班，升空！","平安着陆。","Rocket shift, liftoff!","Landed safely."],"Control":["风筝线交给我！","慢慢收线啦。","I've got the kite string!","Winding in the line."],"Option":["换条轨道来报到！","停进备用轨道。","Switching tracks for duty!","Parked on the spare track."],"Command":["幸运四叶结到位！","把好运留给你。","Lucky knot on duty!","Leaving you a little luck."],"Fn":["小行星进入轨道。","绕到星球背面啦。","Little planet in orbit.","Around the far side I go."],"Win":["窗边风车转起来！","风车停一停。","Window windmill spinning!","The windmill rests."],"Alt":["飞艇准备换航线。","系缆，泊在云边。","Airship changing course!","Moored beside a cloud."],"Delete":["鲨鱼向前巡航！","游回珊瑚礁。","Shark patrol ahead!","Swimming back to the reef."],"Clear":["泡泡清洁队上岗！","海绵晾好啦。","Bubble crew on duty!","Sponge hung to dry."],"F1":["问号灯点亮了！","灯芯休息一下。","Question lamp lit!","Wick cooling down."],"F2":["名签针线备好。","最后一针缝好啦。","Needle ready for name tags.","Last stitch in place."],"F3":["望远镜架起来！","镜筒收好了。","Telescope up!","Scope packed away."],"F4":["星光门开启。","星门轻轻关上。","Stargate opening.","Closing the gate softly."],"F5":["新一轮海浪到！","回到浪花里。","A fresh wave rolls in!","Back into the surf."],"F6":["弹簧靴上紧啦。","落地松松弹簧。","Boot springs primed!","Landed. Springs relaxed."],"F7":["校对雀来找错字。","红笔盖上啦。","Proofreader reporting!","Red pen capped."],"F8":["双柱琴调好音啦。","让尾音慢慢散去。","Twin strings tuned!","Let the last note fade."],"F9":["拉开幕布！","今天的幕布落下。","Curtain up!","Curtain down for today."],"F10":["号手静悄悄就位。","轻轻收起小号。","Silent trumpeter ready.","Horn tucked away."],"F11":["小丑把舞台撑开啦！","舞台收进帽子里。","Stage stretched wide!","Stage packed in my hat."],"F12":["带上矿镐出发！","水晶装满一袋。","Pickaxe ready!","A bag full of crystals."],"F13":["快门准备，一二三！","盖好镜头。","Shutter ready. Say cheese!","Lens cap on."],"F14":["卷轴展开听令！","封好卷轴啦。","Unrolling the scroll!","Scroll sealed."],"F15":["翻转沙漏，开始！","最后一粒沙落下。","Hourglass turned!","Last grain down."],"Left":["向左滑到岗！","滑回冰洞。","Sliding left into work!","Back to the ice cave."],"Up":["纸鹤乘风而上。","落在窗台上。","Paper crane riding high!","Perched on the sill."],"Down":["枫叶伞展开！","平安落到草地。","Maple parachute open!","Safe on the grass."],"Right":["向右跑，开工！","跑回沙丘后面。","Running right on duty!","Behind the dunes I go."],"Home":["小屋开门迎客。","缩回暖屋里。","Cozy house open!","Tucked back inside."],"End":["终点旗就位！","卷起小旗子。","Finish flag ready!","Rolling up the flag."],"PageUp":["纸鸢翻过一页。","收线留个记号。","Kite turning a page.","String wound, page marked."],"PageDown":["流星书签落位！","夹在这一页休息。","Meteor bookmark in place!","Resting on this page."],"Num0":["零号鸣笛出发！","汽笛到站啦。","Zero whistles away!","Whistling into the station."],"Num1":["领航灯亮起。","灯塔交班啦。","Beacon lit for duty.","Lighthouse signing off."],"Num2":["天鹅船下水！","脚踏板停稳啦。","Swan boat afloat!","Pedals at rest."],"Num3":["三叶风扇开转！","气垫车靠边停。","Three blades spinning!","Hovercraft parked."],"Num4":["四条纸腿齐步走！","折回小纸盒。","Four paper feet marching!","Folded back into my box."],"Num5":["潜艇发条拧紧！","上浮，发条放松。","Submarine wound up!","Surfaced and unwinding."],"Num6":["小履带开动！","履带卷回去啦。","Tracks rolling!","Tracks curled up."],"Num7":["吊钩准备上升！","落钩收车。","Hook ready to lift!","Hook down, crane parked."],"Num8":["双舱车开始漫游！","两舱一起熄灯。","Twin cabins ready to roam!","Lights out in both cabins."],"Num9":["小卫星开始绕行。","收起星星尾巴。","Satellite circling in!","Stardust tail tucked in."],"NumAdd":["旋翼转起来啦！","旋翼停稳啦。","Rotor spinning up!","Rotor at rest."],"NumSub":["滑翔翼展开。","收翼落地。","Glider wings open.","Wings folded on the ground."],"NumMul":["星涡点亮！","水母沉入星海。","Star vortex lit!","Drifting into the star sea."],"NumDiv":["滑浪小管就位！","水管吹干啦。","Wave tube ready!","Tube dry and packed."],"NumEq":["双轨缆车发车！","回到山脚总站。","Twin rails departing!","Back at the valley station."],"NumDot":["潜水找珍珠去！","珍珠装进口袋。","Diving for pearls!","Pearls in my pocket."],"NumEnter":["吊梯放下，欢迎上来！","收梯回舱啦。","Ladder down. Welcome aboard!","Ladder up. Back inside."]};
 const buddy=id=>companions.find(d=>d.id===id);
 function signature(id){
  const [hat,eyes,neck,tone]=buddy(id).look;
@@ -5206,6 +5207,9 @@ function mount(host){
   let timerId=0;
   let speakTimer=0;
   let typingUntil=0;
+  // Only passive feedback is coalesced. Pointer actions always wake the next frame.
+  const sleepAfter=36000,feedbackGap=3200;
+  let lastFeedback=-Infinity;
   let lastPetDim=dim;
   let lastLayerW=0;
   let lastLayerH=0;
@@ -6040,7 +6044,7 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
   }
   function pose(now){
    const f=neutral(),s=seq;
-   resting=!s&&!down&&!near&&!tucked&&now-lastInput>36000;
+   resting=!s&&!down&&!near&&!tucked&&now-lastInput>=sleepAfter;
    if(quiet){f.smile=!!s||!!down||over;f.rest=resting;f.wink=!!s}
    else idle(f,now);
    if(!quiet&&down&&down.zone!=='stats'){
@@ -6241,6 +6245,16 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     if(!s||s.silent||state.mode==='counts'||!state.gear)return;
     if(state.talk==='off')return;
     if(state.talk==='some'&&nextChoice('chance',3)!==1)return;
+    // Shift lines are alternate responses to intentional interactions only.
+    // Loading a new role, idling or automatic tucking never announces a shift.
+    if(!s.auto&&!s.passive&&!s.game&&shifts[id]&&(s.kind==='pat'||s.kind==='hide'||s.kind==='reunion')
+        &&nextChoice('duty-'+s.kind,3)===1){
+      const index=state.en?2:0;
+      const line=s.kind==='reunion'?(state.en?'Back again! ':'又见面啦！')+shifts[id][index]
+        :shifts[id][index+(s.kind==='hide'?1:0)];
+      showBubble(line);
+      return;
+    }
     if(state.en){
       const arr=englishLines(id,s.kind);
       const idx=nextChoice('en-'+s.kind,arr.length);
@@ -6270,6 +6284,10 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
   }
 
   function syncAria(){
+    if(state.hidden){
+      rootEl.removeAttribute('aria-label');
+      return;
+    }
     const b=state.gear?buddy(state.gear.id):null;
     const parts=[];
     if(visibleBuddy()&&b){
@@ -6483,6 +6501,7 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
         opts.entry={angle:edgeAngle()+tipAngle(old.v),visible:old.reveal,pose:old.v};
       }
     }
+    if(seq?.kind==='typing'&&seq.passive)typingUntil=0;
     if(!opts.passive){
       hideTalk();
       lastInput=when;
@@ -6532,6 +6551,13 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     dirty=true;
   }
 
+  function revealTarget(now){
+    if(seq?.kind==='hide')return 0;
+    if(tucked.on)return now-tucked.on>400?1:.27;
+    if(tucked.leave&&now-tucked.leave<3000)return tucked.reveal;
+    return near?.21:0;
+  }
+
   function stateTick(now){
     finishSeq(now);
     if(typingUntil&&now>=typingUntil){
@@ -6545,7 +6571,7 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
         tucked.rotateAt=now+4900;
         tucked.sincePose=now;
       }
-      const want=seq?.kind==='hide'?0:tucked.on?(now-tucked.on>400?1:.27):(tucked.leave&&now-tucked.leave<3000?tucked.reveal:near?.21:0);
+      const want=revealTarget(now);
       tucked.reveal+=quiet?want-tucked.reveal:(want-tucked.reveal)*.22;
       if(tucked.reveal<.001)tucked.reveal=0;
     }else if(state.autoHide&&state.mode==='buddy'&&isInteractive()&&!down&&!seq&&!near&&atEdge()&&!isSharedEdge()&&now-lastInput>=3000){
@@ -6800,7 +6826,7 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     near=false;
     zone='';
     aim={x:0,y:0};
-    lastInput=nowMs();
+    if(changed)lastInput=nowMs();
     if(tucked&&tucked.on){
       tucked.on=0;
       tucked.leave=lastInput;
@@ -6861,12 +6887,32 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
       }
       return;
     }
-    const tuckAnimating=Boolean(tucked&&((tucked.on&&tucked.reveal<.99)||(!tucked.on&&tucked.reveal>0)));
-    if(down||seq||tuckAnimating){
+    // A stationary peek (including the leave grace period) is not a transition.
+    const tuckAnimating=tucked&&abs(revealTarget(now)-tucked.reveal)>=.001;
+    const feedback=seq?.kind==='typing'&&seq.passive;
+    if(down||(seq&&!feedback)||tuckAnimating){
       scheduleFrame();
       return;
     }
-    const delay=resting?100:(near||tucked?32:48);
+    // Keep the last sharp frame and its matching hit mask while asleep.
+    // Input, hover, placement, resize and preference changes wake us directly.
+    if(resting&&!near&&!tucked&&typingUntil<=now)return;
+    const settledEdge=tucked&&!near&&!tucked.on&&!tucked.reveal&&now-(tucked.sincePose??0)>650;
+    // Finish each peek before resting at the edge. The native hit probe stays
+    // live: entering the canvas or grabbing the companion wakes it immediately.
+    const age=now-lastInput;
+    if(settledEdge&&age>=sleepAfter)return;
+    const edgeDelay=near||age<8500?78:196;
+    let delay=near&&age<2000?32:feedback?96:tucked?edgeDelay:age<2000?200:850;
+    // Hold the exact frame and mask between key bursts and after the initial
+    // idle animation. Wake once for the original sleep pose, or sooner on input.
+    if(!near&&!feedback&&!tucked&&(lastInput===lastFeedback||now-lastInput>=8500)){
+      delay=Math.max(16,Math.ceil(sleepAfter-(now-lastInput)));
+    }
+    if(settledEdge)delay=Math.max(16,Math.ceil(Math.min(tucked.rotateAt-now,sleepAfter-age)));
+    if(isInteractive()&&!tucked&&!near&&!seq&&state.autoHide&&state.mode==='buddy'&&atEdge()&&!isSharedEdge()){
+      delay=Math.max(16,Math.min(delay,3000-(now-lastInput)));
+    }
     timerId=win.setTimeout(()=>{
       timerId=0;
       if(!destroyed&&!state.hidden&&doc.hidden!==true)scheduleFrame();
@@ -6884,7 +6930,9 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     if(hasVectorBuddy()){
       const staticPose=state.reduced||isStopped();
       if(dirty||!staticPose){
+        const wasResting=resting;
         draw(now);
+        if(resting!==wasResting)syncDomState();
       }
     }else if(dirty){
       draw(now);
@@ -6922,6 +6970,9 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     if(destroyed)return;
     if(doc.hidden===true){
       cancelLoop();
+      typingUntil=0;
+      lastFeedback=-Infinity;
+      state.hasTotals=false;
       down=null;
       vel=0;
       if(seq&&seq.kind!=='hide')seq=null;
@@ -6998,10 +7049,10 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     const prevMode=state.mode;
     const prevScale=state.scale;
     const prevHidden=state.hidden;
+    const prevReduced=state.reduced,prevAutoHide=state.autoHide;
     const prevStopped=isStopped();
     const prevHasTotals=state.hasTotals;
     const prevPresses=state.presses;
-    const prevMeters=state.meters;
 
     if('gear' in data){
       state.gear=validateGear(data.gear);
@@ -7043,18 +7094,14 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     }
 
     let validPresses=false;
-    let validMeters=false;
     if('presses' in data&&typeof data.presses==='number'&&Number.isFinite(data.presses)&&data.presses>=0){
       state.presses=data.presses;
       validPresses=true;
     }
     if('meters' in data&&typeof data.meters==='number'&&Number.isFinite(data.meters)&&data.meters>=0){
       state.meters=data.meters;
-      validMeters=true;
     }
-    if(validPresses||validMeters){
-      state.hasTotals=true;
-    }
+
 
     const nowStopped=isStopped();
     const nextId=state.gear?state.gear.id:'';
@@ -7068,6 +7115,10 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
 
     if(state.hidden||nowStopped||!state.gear){
       cancelLoop();
+      over=near=false;
+      zone='';
+      aim={x:0,y:0};
+      typingUntil=0;
       down=null;
       vel=0;
       resting=false;
@@ -7085,21 +7136,35 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
         seq=null;
         hideTalk();
       }
-      if(prevHidden&&!state.hidden){
+      if(prevHidden||prevStopped||prevId!==nextId||prevMode!==state.mode){
         lastInput=now;
+        resting=false;
       }
     }
 
-    // Active typing feedback from real total deltas (never interrupts user actions)
-    const dp=validPresses?state.presses-prevPresses:0;
-    const dm=validMeters?state.meters-prevMeters:0;
-    if(prevHasTotals&&(dp>0||dm>0)&&!prevHidden&&!state.hidden&&!prevStopped&&!nowStopped&&!down){
-      lastInput=now;
+    // Totals go straight to the counter DOM. Never animate a cursor delta, a
+    // fresh authorization baseline or a catch-up across a change of companion.
+    const resetFeedback=prevHidden||state.hidden||prevStopped||nowStopped||doc.hidden||
+      prevGearKey!==nextGearKey||prevMode!==state.mode||prevReduced!==state.reduced;
+    if(resetFeedback){
+      lastFeedback=-Infinity;
+      typingUntil=0;
+      if(seq?.kind==='typing'&&seq.passive)seq=null;
+    }
+    if(resetFeedback)state.hasTotals=false;
+    if(validPresses&&!state.hidden&&!nowStopped&&!doc.hidden)state.hasTotals=true;
+    const pressed=state.mode==='buddy'?data.activityPulse===true:
+      validPresses&&prevHasTotals&&state.presses>prevPresses;
+    const eligible=pressed&&!resetFeedback&&hasVectorBuddy()&&!down&&!tucked&&!near;
+    // An edge companion must not tuck mid-burst while its animation is throttled.
+    if(eligible&&state.mode==='buddy'&&state.autoHide&&atEdge()&&!isSharedEdge())lastInput=now;
+    const feedback=eligible&&!seq&&now-lastFeedback>=feedbackGap;
+    if(feedback){
+      lastInput=lastFeedback=now;
       resting=false;
-      typingUntil=now+1470;
-      if(hasVectorBuddy()&&!tucked&&(!seq||seq.kind==='typing'||seq.passive)){
-        seq={kind:'typing',v:0,start:now,length:quiet?420:1470,delay:0,ms:0,passive:true,silent:true};
-      }
+      const length=quiet?420:580;
+      typingUntil=now+length;
+      seq={kind:'typing',v:0,start:now,length,delay:0,ms:0,passive:true,silent:true};
     }
 
     syncStatsDom();
@@ -7114,7 +7179,7 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
       cancelLoop();
       return;
     }
-    if(layoutChanged||prevHidden!==state.hidden||prevStopped!==nowStopped||(dp>0||dm>0)||dirty){
+    if(layoutChanged||prevReduced!==state.reduced||prevAutoHide!==state.autoHide||prevHidden!==state.hidden||prevStopped!==nowStopped||feedback||dirty){
       requestDraw();
     }
   }
@@ -7135,6 +7200,8 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     const top=Boolean(rect.top);
     const bottom=Boolean(rect.bottom);
     const shared=typeof rect.shared==='boolean'||(rect.shared&&typeof rect.shared==='object')?rect.shared:false;
+    const edgeChanged=left!==placement.left||right!==placement.right||
+      top!==placement.top||bottom!==placement.bottom;
     placement={x,y,left,right,top,bottom,shared};
     hasExplicitPlace=true;
     updatePosFromPlacement();
@@ -7143,7 +7210,9 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
       lastTucked=null;
     }
     if(!state.hidden){
+      if(edgeChanged)lastInput=nowMs();
       draw(nowMs());
+      if(edgeChanged)requestDraw();
     }else{
       dirty=true;
     }
@@ -7174,7 +7243,8 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
         const ay=(y-frame.t-frame.h/2)/(frame.h*.5);
         near=over||Math.hypot(ax,ay)<1.85;
         aim={x:clamp(ax,-1,1),y:clamp(ay,-1,1)};
-        if(near||prevNear){
+        const aimChanged=near&&(abs(aim.x-prevAx)>.04||abs(aim.y-prevAy)>.04);
+        if(over!==prevOver||near!==prevNear||aimChanged){
           lastInput=now;
           resting=false;
         }
@@ -7189,7 +7259,6 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
             startSeq('near',undefined,{passive:true,silent:true});
           }
         }
-        const aimChanged=near&&(abs(aim.x-prevAx)>.04||abs(aim.y-prevAy)>.04);
         if(over!==prevOver||near!==prevNear||aimChanged){
           syncDomState();
           requestDraw();
@@ -7261,6 +7330,8 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
     }
 
     if(name==='reset'){
+      typingUntil=0;
+      lastFeedback=-Infinity;
       clearMemory();
       tucked=null;
       lastTucked=null;
@@ -7282,6 +7353,7 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
 
     if(name==='press'){
       if(!isInteractive())return;
+      typingUntil=0;
       seq=null;
       hideTalk();
       lastInput=now;
@@ -7419,7 +7491,7 @@ function react_Space(f,k,{v,u,a,w,b,c,wave,sign,role,add,pressure,t,z,spin,dive,
       down=null;
       vel=0;
       if(!isInteractive())return;
-      startSeq('wear');
+      startSeq('wear',undefined,{silent:value===-1});
       return;
     }
 

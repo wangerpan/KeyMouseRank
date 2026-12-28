@@ -22,6 +22,8 @@ assert.deepEqual(readdirSync(file("roles"), {withFileTypes:true}).filter(d => d.
   [...ids].sort(), "Unexpected or missing role directory");
 const {closet, dyeBox} = json("engine/wardrobe.json");
 const engine = 1;
+const shifts = json("engine/shifts.json");
+assert.deepEqual(Object.keys(shifts), ids, "Shift dialogue roster");
 const groups = ["letters", "digits", "marks", "system", "function", "nav", "pad"];
 const scenes = ["near","hover","pat","trick","combo","jump","drag","land","hide","peek","reunion"];
 const sceneLabels = ["靠近","悬停","摸头","点身体","三连击","蓄力弹射","拖动","落地","躲藏","藏边探头","重逢"];
@@ -36,6 +38,8 @@ const names = new Set();
 function loadRole(id) {
   assert(/^[A-Za-z][A-Za-z0-9]*$/.test(id), id);
   const dir = "roles/" + id + "/";
+  assert(strings(shifts[id],4) && shifts[id].slice(0,2).every(x=>/\p{Script=Han}/u.test(x))
+    && shifts[id].slice(2).every(x=>/^[ -~]+$/.test(x)), id + " bilingual shifts");
   const c = json(dir + "character.json");
   const {actions, motion} = json(dir + "interaction.json");
   const dialogue = json(dir + "dialogue.json");
@@ -94,7 +98,7 @@ const core = roles.filter(r => !r.profile.motion.rig);
 const reactions = roles.filter(r => r.reaction);
 const manifest = {
   schema:1,engine,
-  engineSha256:hash(JSON.stringify(["portrait.js","motion.js","wardrobe.json"].map(f => read("engine/"+f)))),
+  engineSha256:hash(JSON.stringify(["portrait.js","motion.js","wardrobe.json","shifts.json"].map(f => read("engine/"+f)))),
   roles:Object.fromEntries(roles.map(r => [r.id,r.info]))
 };
 if (only) {
@@ -108,6 +112,7 @@ if (only) {
 function render(template, drawing) {
   const parts = {
     roster:"const companions=[\n" + roles.map(r => " "+JSON.stringify(r.record)).join(",\n") + "\n];",
+    shifts:"const shifts="+JSON.stringify(shifts)+";",
     profiles:"const profiles={\n" + roles.map(r => `  ${r.id}:${JSON.stringify(r.profile)}`).join(",\n") + "\n};",
     wardrobe:`const closet=${JSON.stringify(closet)};\nconst dyeBox=${JSON.stringify(dyeBox)};`,
     drawings:roles.map(r => r[drawing]).join("\n\n"),
@@ -122,7 +127,7 @@ function render(template, drawing) {
     used.add(name);
     return parts[name];
   });
-  assert.equal(used.size, drawing === "artwork" ? 4 : 7, "Missing engine markers");
+  assert.equal(used.size, drawing === "artwork" ? 4 : 8, "Missing engine markers");
   return result;
 }
 
@@ -149,7 +154,7 @@ for (const [name,body] of outputs) {
   assert(!check,"Stale "+name+" — run node Characters/build.mjs");
   writeFileSync(file(name),previous.includes("\r\n") ? body.replaceAll("\n","\r\n") : body);
 }
-console.log(`${check ? "Verified" : "Built"} ${roles.length} roles (${core.length} bespoke), ${roles.length * scenes.length * 4} actions, ${roles.length * Object.values(voices).reduce((a,b)=>a+b)} lines${only ? " · isolated "+only : ""}`);
+console.log(`${check ? "Verified" : "Built"} ${roles.length} roles (${core.length} bespoke), ${roles.length * scenes.length * 4} actions, ${roles.length * (4 + Object.values(voices).reduce((a,b)=>a+b))} lines${only ? " · isolated "+only : ""}`);
 
 function profilePage({id,record:b,profile:p,reaction}) {
   const {persona,look,actions,motion}=p;

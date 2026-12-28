@@ -324,11 +324,12 @@ struct KeyboardHeatmapView: View {
     var theme: AppTheme = .ocean
     var onDistribution: ((String,String) -> Void)?
     var returnWorkspace: MainWorkspaceModel?
+    var localLayout: Binding<String>?
     @State private var hoveredKey: KeySpec?
     @AppStorage("keyboardLayoutMode") private var layoutModeRaw = LayoutMode.macbook.rawValue
 
     private var layoutMode: LayoutMode {
-        LayoutMode(rawValue: layoutModeRaw) ?? .macbook
+        LayoutMode(rawValue: localLayout?.wrappedValue ?? layoutModeRaw) ?? .macbook
     }
 
     static let macLayoutRows: [[KeySpec]] = [
@@ -501,7 +502,7 @@ struct KeyboardHeatmapView: View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             if !compact {
                 HStack {
-                    Picker(L10n.t("键盘布局", "Keyboard Layout"), selection: $layoutModeRaw) {
+                    Picker(L10n.t("键盘布局", "Keyboard Layout"), selection: localLayout ?? $layoutModeRaw) {
                         ForEach(LayoutMode.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)

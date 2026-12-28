@@ -29,7 +29,7 @@ private func reading(_ n:Double?, _ metric:String) -> String {
     return number(n) + (unit.isEmpty ? "" : " " + unit)
 }
 private func signed(_ value:Double) -> String { (value < 0 ? "−" : value > 0 ? "+" : "") + number(abs(value)) }
-private struct BuddyLabel: Decodable {
+struct BuddyLabel: Decodable {
     let id:String, zh:String, en:String
     let line:[String], hello:[String]
     var name:String { tr(zh,en) }
@@ -71,6 +71,7 @@ struct NativeInsights: View {
     @State private var busy = false
     @State private var restoring: String?
     @State private var generation = 0
+    @State private var journalReveal = false
     @FocusState private var focused: String?
     private var page:String { state.q.page }
     private var metric:String { state.metric }
@@ -88,7 +89,9 @@ struct NativeInsights: View {
     init(activity:ActivityStore, friends:FriendsStore, controller:AppController, theme:AppTheme, route:PrivacyRoute) {
         self.activity = activity; self.friends = friends; self.controller = controller; self.theme = theme; self.route = route
         let previous = controller.workspace.returningInsight as? (InsightState,[InsightState])
-        _state = State(initialValue:previous?.0 ?? InsightState(route.page,id:route.id,metric:route.metric))
+        var initial = InsightState(route.page,id:route.id,metric:route.metric)
+        if let day = route.journalDay { initial.q.selectJournalDay(day) }
+        _state = State(initialValue:previous?.0 ?? initial)
         _trail = State(initialValue:previous?.1 ?? [])
         _restoring = State(initialValue:previous?.0.focus)
     }
@@ -98,7 +101,12 @@ struct NativeInsights: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
                     Color.clear.frame(height:0).id("insights-top")
-                    if state.q.isWeekly { weekPicker }
+                    if state.q.isWeekly {
+                        if route.journalDay != nil {
+                            Text(tr("已切换到整周 · 北京时间","Showing the full Beijing week")).font(.callout).foregroundStyle(.secondary)
+                        }
+                        weekPicker
+                    }
                     else { datePicker }
                     if !error.isEmpty {
                         R3Card(error,"exclamationmark.circle") {
@@ -133,7 +141,16 @@ struct NativeInsights: View {
             if controller.workspace.privacy?.navigationID == route.navigationID { controller.workspace.toolBack = nil }
             ShareWindow.closeWeekly()
         }
-        .onReceive(activity.$privacyRevision.dropFirst().removeDuplicates()) { _ in reload() }
+        .onReceive(activity.$privacyRevision.dropFirst().removeDuplicates()) { _ in
+            clearJournalNames()
+            reload()
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { event in
+            if event.object as? NSWindow === controller.mainWindow { clearJournalNames() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in
+            clearJournalNames()
+        }
         .onReceive(activity.$historyRevision.dropFirst().removeDuplicates()) { _ in
             if state.q.isGlobal { reload() }
         }
@@ -157,7 +174,9 @@ struct NativeInsights: View {
         do {
             let data = try await IM.read(q,cached:updated ? snapshot:nil) { query in
                 guard token == generation, canRead, state.q == q else { throw CancellationError() }
-                return try await activity.privacyRequest(query,friends:friends)
+                var request = query
+                if journalApps && !journalReveal { request["anonymousNames"] = true }
+                return try await activity.privacyRequest(request,friends:friends)
             }
             var result: IM.Board?
             if ["board","weekly","keyWeek","distribution"].contains(q.page) {
@@ -184,6 +203,18 @@ struct NativeInsights: View {
     }
     private func reload() {
         generation += 1; snapshot = nil; chart = nil; retry += 1
+    }
+    private var journalApps: Bool { route.page == "apps" && route.journalDay != nil }
+    private func clearJournalNames() {
+        guard journalApps, canRead, let day = route.journalDay else { return }
+        journalReveal = false
+        focused = nil; restoring = nil
+        trail = []
+        var initial = InsightState("apps")
+        initial.q.selectJournalDay(day)
+        state = initial
+        installBack()
+        reload()
     }
     private func installBack() {
         controller.workspace.visibleTool = page
@@ -219,7 +250,7 @@ struct NativeInsights: View {
         var current = state
         if page == "detail" { current.q.id = snapshot?.apps.first?.id }
         current.focus = app
-        controller.workspace.returningInsight = (current,trail)
+        if !journalApps { controller.workspace.returningInsight = (current,trail) }
         controller.openPrivacy(destination,id:app,source:destination == "access" ? "app-access":"app-local")
     }
     private func pin(_ date:String) {
@@ -721,6 +752,17 @@ struct NativeInsights: View {
         let total = found.reduce(0,+)
         let options = appMetrics(data)
         return R3Card(reverse ? tr("操作分布","Distribution"):tr("应用统计","App statistics"),"chart.bar") {
+            if journalApps && !reverse {
+                HStack {
+                    Text(tr("切出窗口或返回手账后恢复匿名。","Leaving this window or returning hides names."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(journalReveal ? tr("恢复匿名","Hide names") : tr("临时显示名称","Show names")) {
+                        if journalReveal { clearJournalNames() }
+                        else if NSApp.isActive && canRead { journalReveal = true; reload() }
+                    }
+                }
+            }
             HStack {
                 metricPicker(options)
                 Spacer()

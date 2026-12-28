@@ -1,26 +1,198 @@
 import { viewedMetric } from "../utils/medalActions";
-import { useEffect, useMemo, useState } from "react";
+import { displayKeyName, type ResolvedLang } from "../i18n";
+import { useMemo, useState, type KeyboardEvent, type Dispatch, type SetStateAction } from "react";
+import { Journal, type JournalProps } from "./Journal";
+import type { JournalPosition } from "./journalModel";
 import type { DailyActivity, DashboardSnapshot } from "../types";
 import { computeFunSummary, cursorMeters, formatContinuousPoints, formatDayLabel, formatMeters, formatScrollDetails, recentBeijingDays, scrollDiscreteNotches, scrollMeters, topKeys } from "../utils/metrics";
 import { KeyboardHeatmap } from "./KeyboardHeatmap";
 
 type Metric = "presses" | "distance" | "scroll" | "left" | "right" | "middle" | "active";
 
-export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
-  const [range, setRange] = useState<7 | 30 | 0>(30);
-  const [metric, setMetric] = useState<Metric>("presses");
-  useEffect(() => viewedMetric(metric, snapshot.today), [metric, snapshot.today]);
-  const [selectedDay, setSelectedDay] = useState<string>(snapshot.today);
+type MetricReading =
+  | { status: "value"; value: number }
+  | { status: "missing_day"; value: null }
+  | { status: "missing_metric"; value: null };
 
-  const allSortedDays = useMemo(
-    () => Object.keys(snapshot.days).filter((d) => d <= snapshot.today).sort(),
-    [snapshot.days, snapshot.today]
-  );
+const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatDayLabelLocalized(day: string, lang: ResolvedLang): string {
+  if (lang === "zh") return formatDayLabel(day);
+  const parts = day.split("-");
+  if (parts.length !== 3) return day;
+  const month = EN_MONTHS[Number(parts[1]) - 1];
+  const date = Number(parts[2]);
+  if (!month || !Number.isFinite(date)) return day;
+  return `${month} ${date}`;
+}
+
+function formatMetersLocalized(meters: number, lang: ResolvedLang): string {
+  if (lang === "zh") return formatMeters(meters);
+  if (meters <= 0) return "0 m";
+  if (meters < 0.01) return "<0.01 m";
+  const decimals = meters < 1 ? 2 : 1;
+  return `~${meters.toFixed(decimals)} m`;
+}
+
+function metricLabel(metric: Metric, lang: ResolvedLang): string {
+  switch (metric) {
+    case "presses": return lang === "en" ? "Key presses" : "按键次数";
+    case "distance": return lang === "en" ? "Screen cursor distance" : "屏幕光标距离";
+    case "scroll": return lang === "en" ? "Scroll distance (est.)" : "滚轮距离（估算）";
+    case "left": return lang === "en" ? "Left clicks" : "左键点击";
+    case "right": return lang === "en" ? "Right clicks" : "右键点击";
+    case "middle": return lang === "en" ? "Middle clicks" : "中键点击";
+    case "active": return lang === "en" ? "Active minutes" : "活跃分钟";
+  }
+}
+
+function formatMetricValue(metric: Metric, value: number, lang: ResolvedLang): string {
+  switch (metric) {
+    case "presses":
+      return lang === "en"
+        ? `${value.toLocaleString()} ${value === 1 ? "press" : "presses"}`
+        : `${value.toLocaleString()} 次`;
+    case "distance":
+    case "scroll":
+      return formatMetersLocalized(value, lang);
+    case "left":
+    case "right":
+    case "middle":
+      return lang === "en"
+        ? `${value.toLocaleString()} ${value === 1 ? "click" : "clicks"}`
+        : `${value.toLocaleString()} 次`;
+    case "active":
+      return lang === "en"
+        ? `${value.toLocaleString()} ${value === 1 ? "min" : "mins"}`
+        : `${value.toLocaleString()} 分钟`;
+  }
+}
+
+function readMetric(rec: DailyActivity | undefined, metric: Metric, estMetersPerPt: number): MetricReading {
+  if (!rec) return { status: "missing_day", value: null };
+  switch (metric) {
+    case "presses":
+      return { status: "value", value: rec.presses };
+    case "distance":
+      return { status: "value", value: cursorMeters(rec, estMetersPerPt) };
+    case "scroll":
+      return rec.scroll == null
+        ? { status: "missing_metric", value: null }
+        : { status: "value", value: scrollMeters(rec) };
+    case "left":
+      return rec.mouseClicks == null
+        ? { status: "missing_metric", value: null }
+        : { status: "value", value: rec.mouseClicks.left };
+    case "right":
+      return rec.mouseClicks == null
+        ? { status: "missing_metric", value: null }
+        : { status: "value", value: rec.mouseClicks.right };
+    case "middle":
+      return rec.mouseClicks == null || rec.mouseClicks.middle == null
+        ? { status: "missing_metric", value: null }
+        : { status: "value", value: rec.mouseClicks.middle };
+    case "active":
+      return rec.rhythm == null
+        ? { status: "missing_metric", value: null }
+        : { status: "value", value: Object.values(rec.rhythm).reduce((s, b) => s + b.activeMinutes, 0) };
+  }
+}
+
+function formatContribCellDescription(day: string, rec: DailyActivity | undefined, lang: ResolvedLang): string {
+  if (!rec) {
+    return lang === "en" ? `${day} · No record` : `${day} · 暂无记录`;
+  }
+  return lang === "en"
+    ? `${day} · ${rec.presses.toLocaleString()} ${rec.presses === 1 ? "press" : "presses"}`
+    : `${day} · ${rec.presses.toLocaleString()} 次按键`;
+}
+
+function formatTrendBarDescription(day: string, metric: Metric, reading: MetricReading, lang: ResolvedLang): string {
+  const label = metricLabel(metric, lang);
+  if (reading.status === "missing_day") {
+    return lang === "en" ? `${day} · ${label} · No record for this day` : `${day} · ${label} · 暂无当日记录`;
+  }
+  if (reading.status === "missing_metric") {
+    return lang === "en" ? `${day} · ${label} · Not recorded for this day` : `${day} · ${label} · 当日未记录此项`;
+  }
+  const formatted = formatMetricValue(metric, reading.value, lang);
+  return `${day} · ${label} · ${formatted}`;
+}
+
+// Keep one tab stop per chart. Enter/Space are handled by native buttons.
+function useDayNavigation(days:string[], selected:string, columns=false) {
+  const [focused,setFocused]=useState("");
+  const stop=days.includes(focused)?focused:days.includes(selected)?selected:days[days.length-1];
+  return (day:string)=>({
+    type:"button" as const,
+    tabIndex:stop===day?0:-1,
+    "aria-pressed":selected===day,
+    onFocus:()=>setFocused(day),
+    onKeyDown:(event:KeyboardEvent<HTMLButtonElement>)=>{
+      if(event.altKey||event.ctrlKey||event.metaKey)return;
+      const stride=columns?7:1;
+      const step=({ArrowLeft:-stride,ArrowRight:stride,ArrowUp:-1,ArrowDown:1} as Record<string,number>)[event.key];
+      const next=event.key==="Home"?0:event.key==="End"?days.length-1:days.indexOf(day)+step;
+      if(!Number.isFinite(next))return;
+      event.preventDefault();
+      event.currentTarget.closest('[role="group"]')?.querySelectorAll("button")[next]?.focus();
+    }
+  });
+}
+
+export type HistoryPosition = {
+  selectedDay?:string; range?:7|30|0; metric?:Metric; journal?:JournalPosition; scroll?:number;
+};
+type Props = Omit<JournalProps,"position"|"change"> & {
+  position:HistoryPosition; setPosition:Dispatch<SetStateAction<HistoryPosition>>;
+};
+
+export function HistoryView({position,setPosition,...props}:Props) {
+  const {snapshot,en}=props;
+  const {journal,selectedDay}=position;
+  function enter(detail=false) {
+    const root=document.querySelector(".content-scroll");
+    setPosition(old=>({...old,scroll:root?.scrollTop,journal:{
+      day:selectedDay && selectedDay<=snapshot.today?selectedDay:undefined,metric:"keys",detail
+    }}));
+    root?.scrollTo(0,0);
+  }
+  function leave(){
+    setPosition(old=>({...old,journal:undefined}));
+    const host=document.querySelector(".content-scroll");
+    requestAnimationFrame(()=>{
+      if(!host?.isConnected || document.hidden || !host.querySelector(".contrib-grid"))return;
+      host.scrollTo(0,position.scroll??0);
+      host.querySelector<HTMLElement>("[data-open-journal]")?.focus({preventScroll:true});
+    });
+  }
+  return <div className="r3-stack">
+    <div className="r3-tabs" role="group" aria-label={en?"History view":"历史视图"}>
+      <button aria-pressed={!journal} aria-selected={!journal} onClick={()=>journal&&leave()}>{en?"Trends":"趋势"}</button>
+      <button aria-pressed={!!journal} aria-selected={!!journal} onClick={()=>!journal&&enter()}>{en?"Journal":"手账"}</button>
+      {journal&&<span className="r3-muted" style={{marginInlineStart:"auto"}}>{en?"This device only · Beijing time":"仅本机 · 北京时间"}</span>}
+    </div>
+    {journal?<Journal {...props} position={journal} change={j=>setPosition(old=>({...old,journal:j}))}/>:
+      <Trends snapshot={snapshot} position={position} change={p=>setPosition(old=>({...old,...p}))}
+        open={()=>enter(true)} en={en}/>}
+  </div>;
+}
+
+function Trends({snapshot,position,change,open,en}:{snapshot:DashboardSnapshot;position:HistoryPosition;
+  change:(p:HistoryPosition)=>void;open:()=>void;en:boolean}){
+  const {range=30,metric="presses",selectedDay=snapshot.today}=position;
+  const lang=en?"en":"zh";
+  const t=(zh:string,english:string)=>en?english:zh;
+  const meters=(value:number)=>formatMetersLocalized(value,lang);
+  const noData=t("未记录","Not recorded");
+  const setRange=(range:7|30|0)=>change({range});
+  const setSelectedDay=(selectedDay:string)=>change({selectedDay});
+  const setMetric=(metric:Metric)=>{change({metric});viewedMetric(metric,snapshot.today)};
 
   const rangeDays = useMemo(() => {
-    if (range === 0) return allSortedDays;
+    if (range === 0) return Object.keys(snapshot.days).filter(d=>d<=snapshot.today).sort();
     return recentBeijingDays(range, snapshot.today).reverse();
-  }, [range, allSortedDays, snapshot.today]);
+  }, [range, snapshot.days, snapshot.today]);
 
   const recordsInRange: DailyActivity[] = useMemo(
     () => rangeDays.map((d) => snapshot.days[d]).filter(Boolean),
@@ -32,21 +204,10 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
     [recordsInRange, snapshot.estimatedMetersPerPoint]
   );
 
-  const metricVal = (rec: DailyActivity | undefined, m: Metric): number => {
-    if (!rec) return 0;
-    switch (m) {
-      case "presses": return rec.presses;
-      case "distance": return cursorMeters(rec, snapshot.estimatedMetersPerPoint);
-      case "scroll": return scrollMeters(rec);
-      case "left": return rec.mouseClicks?.left ?? 0;
-      case "right": return rec.mouseClicks?.right ?? 0;
-      case "middle": return rec.mouseClicks?.middle ?? 0;
-      case "active": return Object.values(rec.rhythm ?? {}).reduce((s, b) => s + b.activeMinutes, 0);
-    }
-  };
-
   const chartDays = rangeDays.slice(-30);
-  const maxChartVal = Math.max(1, ...chartDays.map((d) => metricVal(snapshot.days[d], metric)));
+  const bars = chartDays.map(d=>readMetric(snapshot.days[d],metric,snapshot.estimatedMetersPerPoint));
+  const maxChartVal=Math.max(1,...bars.map(b=>b.value??0));
+  const trendNav=useDayNavigation(chartDays,selectedDay);
 
   // 16-week contribution calendar
   const contribWeeks = useMemo(() => {
@@ -58,6 +219,7 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
     return weeks;
   }, [snapshot.today]);
 
+  const contribNav=useDayNavigation(contribWeeks.flat(),selectedDay,true);
   const maxContrib = Math.max(
     1,
     ...contribWeeks.flat().map((d) => snapshot.days[d]?.presses ?? 0)
@@ -67,35 +229,33 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
   const detailKeys = detailRecord ? topKeys(detailRecord, 8) : [];
   const totalPresses = recordsInRange.reduce((s, r) => s + r.presses, 0);
   const totalDist = recordsInRange.reduce((s, r) => s + cursorMeters(r, snapshot.estimatedMetersPerPoint), 0);
-  const totalScroll = recordsInRange.reduce((s, r) => s + scrollMeters(r), 0);
-  const totalScrollNotches = recordsInRange.reduce((s, r) => s + scrollDiscreteNotches(r.scroll), 0);
-  const totalContinuousPoints = recordsInRange.reduce(
-    (s, r) => s + (r.scroll?.continuousPoints != null && r.scroll.continuousPoints > 0 ? r.scroll.continuousPoints : 0),
-    0
-  );
-  const scrollSubParts: string[] = [];
-  if (totalScrollNotches > 0) {
-    scrollSubParts.push(`滚轮 ${totalScrollNotches.toLocaleString()} 格`);
-  }
-  if (totalContinuousPoints > 0) {
-    scrollSubParts.push(`连续滚动 ${formatContinuousPoints(totalContinuousPoints)} 等效点`);
-  }
-  if (fun.scrollHeightText) {
-    scrollSubParts.push(fun.scrollHeightText);
-  }
-  const scrollSubText = scrollSubParts.length ? scrollSubParts.join(" · ") : "累计垂直/水平滚动";
-  const totalClicks = recordsInRange.reduce(
-    (s, r) => s + (r.mouseClicks?.left ?? 0) + (r.mouseClicks?.right ?? 0) + (r.mouseClicks?.middle ?? 0),
-    0
-  );
+  const scrollRecords=recordsInRange.filter(r=>r.scroll!=null);
+  const totalScroll=scrollRecords.reduce((s,r)=>s+scrollMeters(r),0);
+  const ticks=scrollRecords.reduce((s,r)=>s+scrollDiscreteNotches(r.scroll),0);
+  const points=scrollRecords.reduce((s,r)=>s+(r.scroll?.continuousPoints??0),0);
+  const scrollSubParts:string[]=[];
+  if(ticks>0)scrollSubParts.push(t("滚轮 "+ticks.toLocaleString()+" 格",ticks.toLocaleString()+" wheel ticks"));
+  if(points>0)scrollSubParts.push(t("连续滚动 "+formatContinuousPoints(points)+" 等效点",formatContinuousPoints(points)+" scroll points"));
+  if(fun.scrollHeightText)scrollSubParts.push(t(fun.scrollHeightText,totalScroll>=3?"≈ "+(totalScroll/3).toFixed(1)+" floors":meters(totalScroll)));
+  const clicks=recordsInRange.flatMap(r=>r.mouseClicks?[r.mouseClicks]:[]);
+  const left=clicks.reduce((s,c)=>s+c.left,0),right=clicks.reduce((s,c)=>s+c.right,0);
+  const totalClicks=left+right+clicks.reduce((s,c)=>s+(c.middle??0),0);
+  const covered=recordsInRange.length;
+  const coverage=(count:number)=>count<rangeDays.length?t("有记录 "+count+"/"+rangeDays.length+" 天",count+"/"+rangeDays.length+" days recorded"):"";
+  const note=(text:string,count=covered)=>[text,coverage(count)].filter(Boolean).join(" · ");
+  const clickNote=clicks.some(c=>c.middle==null)?t("部分中键未记录","Some middle clicks not recorded"):
+    t(fun.clickRatioSummary??"左 / 右 / 中键合计",left&&right?"Left / right "+(left/right).toFixed(1)+" ∶ 1":"Left / right / middle");
+  const weight=totalPresses>=20000?(totalPresses/20000).toFixed(1)+" t":Math.round(totalPresses*.05)+" kg";
+  const laps=totalDist/400;
+  const noRange=t("区间内暂无记录","No records in range");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div className="row-bar">
         <div>
-          <strong style={{ fontSize: 17 }}>历史统计</strong>
+          <strong style={{ fontSize: 17 }}>{t("历史统计","History statistics")}</strong>
           {snapshot.externalDevices.length > 0 && (
-            <span className="badge-platform mac">已合账 {snapshot.externalDevices.length} 台其他设备</span>
+            <span className="badge-platform mac">{en?"Other devices merged · "+snapshot.externalDevices.length:"已合账 "+snapshot.externalDevices.length+" 台其他设备"}</span>
           )}
         </div>
         <div style={{ display: "flex", gap: 6 }}>
@@ -105,7 +265,7 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
               className={`btn ${range === r ? "btn-primary" : ""}`}
               onClick={() => setRange(r)}
             >
-              {r === 7 ? "最近 7 天" : r === 30 ? "最近 30 天" : "全部记录"}
+              {r === 7 ? t("最近 7 天","Last 7 days") : r === 30 ? t("最近 30 天","Last 30 days") : t("全部记录","All records")}
             </button>
           ))}
         </div>
@@ -113,30 +273,24 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
 
       <div className="card">
         <div className="row-bar" style={{ marginBottom: 8 }}>
-          <strong>活跃贡献图 · 近 16 周</strong>
+          <strong>{t("活跃贡献图 · 近 16 周","Activity · Last 16 weeks")}</strong>
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            工作日连胜 {snapshot.streak.currentStreak} 天 · 最长 {snapshot.streak.longestStreak} 天
-            {snapshot.streak.weekendBonusDays > 0 ? ` · 周末加练 ${snapshot.streak.weekendBonusDays} 天` : ""}
+            {t("工作日连胜 ","Workday streak ")}{snapshot.streak.currentStreak}{t(" 天 · 最长 "," days · Best ")}{snapshot.streak.longestStreak}{t(" 天"," days")}
+            {snapshot.streak.weekendBonusDays>0&&<>{t(" · 周末加练 "," · Weekend bonus ")}{snapshot.streak.weekendBonusDays}{t(" 天"," days")}</>}
           </span>
         </div>
-        <div className="contrib-grid">
+        <div className="contrib-grid" role="group" aria-label={t("活跃贡献图","Activity calendar")}>
           {contribWeeks.map((week, wi) => (
             <div className="contrib-col" key={wi}>
               {week.map((day) => {
-                const p = snapshot.days[day]?.presses ?? 0;
-                const alpha = p === 0 ? 0 : Math.min(1, 0.2 + (p / maxContrib) * 0.8);
-                return (
-                  <div
-                    key={day}
-                    className="contrib-cell"
-                    title={`${day} · ${p.toLocaleString()} 键`}
-                    onClick={() => setSelectedDay(day)}
-                    style={{
-                      background: p === 0 ? "var(--surface-muted)" : `rgba(var(--primary-rgb), ${alpha.toFixed(2)})`,
-                      outline: selectedDay === day ? "2px solid var(--highlight)" : undefined,
-                    }}
-                  />
-                );
+                const rec=snapshot.days[day];
+                const label=formatContribCellDescription(day,rec,lang);
+                const alpha=rec?.presses?Math.min(1,0.2+rec.presses/maxContrib*0.8):0;
+                return <button key={day} {...contribNav(day)} className="contrib-cell"
+                  title={label} aria-label={label} onClick={()=>setSelectedDay(day)}
+                  style={{padding:0,borderStyle:rec?"solid":"dashed",
+                    background:alpha?"rgba(var(--primary-rgb), "+alpha+")":rec?"var(--surface-muted)":"transparent",
+                    boxShadow:selectedDay===day?"inset 0 0 0 2px var(--highlight)":undefined}}/>;
               })}
             </div>
           ))}
@@ -145,84 +299,70 @@ export function HistoryView({ snapshot }: { snapshot: DashboardSnapshot }) {
 
       <div className="grid-4">
         <div className="kpi-card">
-          <div className="kpi-title">区间按键</div>
-          <div className="kpi-value">{totalPresses.toLocaleString()}</div>
-          <div className="kpi-sub">{fun.fingerWeightText ?? `覆盖 ${recordsInRange.length} 天`}</div>
+          <div className="kpi-title">{t("区间按键","Key presses")}</div>
+          <div className="kpi-value">{covered?totalPresses.toLocaleString():noData}</div>
+          <div className="kpi-sub">{!covered?noRange:fun.fingerWeightText?note(t(fun.fingerWeightText,"≈ "+weight+" cumulative force")):coverage(covered)||t("覆盖 "+covered+" 天",covered+" days")}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-title">区间屏幕光标</div>
-          <div className="kpi-value">{formatMeters(totalDist)}</div>
-          <div className="kpi-sub">{fun.trackLapsText ?? "物理尺寸换算"}</div>
+          <div className="kpi-title">{t("区间屏幕光标","Cursor distance")}</div>
+          <div className="kpi-value">{covered?meters(totalDist):noData}</div>
+          <div className="kpi-sub">{!covered?noRange:note(fun.trackLapsText?t(fun.trackLapsText,"≈ "+(laps<1?Math.round(laps*100)+"% of a lap":laps.toFixed(1)+" laps")+" (400 m)"):t("物理尺寸换算","Physical display estimate"))}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-title">区间滚轮（估算）</div>
-          <div className="kpi-value">{formatMeters(totalScroll)}</div>
-          <div className="kpi-sub">{scrollSubText}</div>
+          <div className="kpi-title">{t("区间滚轮（估算）","Scroll distance (est.)")}</div>
+          <div className="kpi-value">{scrollRecords.length?meters(totalScroll):noData}</div>
+          <div className="kpi-sub">{note(scrollSubParts.join(" · "),scrollRecords.length)}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-title">区间点击</div>
-          <div className="kpi-value">{totalClicks.toLocaleString()} 次</div>
-          <div className="kpi-sub">{fun.clickRatioSummary ?? "左 / 右 / 中键合计"}</div>
+          <div className="kpi-title">{t("区间点击","Clicks")}</div>
+          <div className="kpi-value">{clicks.length?totalClicks.toLocaleString()+t(" 次",""):noData}</div>
+          <div className="kpi-sub">{note(clicks.length?clickNote:"",clicks.length)}</div>
         </div>
       </div>
 
       <div className="card">
         <div className="row-bar" style={{ marginBottom: 12 }}>
-          <strong>每日趋势（点击柱条查看单日明细）</strong>
-          <select className="select" value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>
-            <option value="presses">按键次数</option>
-            <option value="distance">屏幕光标距离</option>
-            <option value="scroll">滚轮距离（估算）</option>
-            <option value="left">左键点击</option>
-            <option value="right">右键点击</option>
-            <option value="middle">中键点击</option>
-            <option value="active">活跃分钟</option>
+          <strong>{t("每日趋势（选择柱条查看单日明细）","Daily trend · Select a bar for details")}</strong>
+          <select aria-label={t("趋势指标","Trend metric")} className="select" value={metric} onChange={e=>setMetric(e.target.value as Metric)}>
+            {(["presses","distance","scroll","left","right","middle","active"] as Metric[]).map(m=>
+              <option key={m} value={m}>{metricLabel(m,lang)}</option>)}
           </select>
         </div>
-        <div style={{ display: "flex", alignItems: "flex-end", gap: 4, height: 120, paddingTop: 10 }}>
-          {chartDays.map((d) => {
-            const val = metricVal(snapshot.days[d], metric);
-            const h = Math.max(3, (val / maxChartVal) * 100);
-            const active = d === selectedDay;
-            return (
-              <div
-                key={d}
-                title={`${d}: ${metric === "distance" || metric === "scroll" ? formatMeters(val) : val.toFixed(0)}`}
-                onClick={() => setSelectedDay(d)}
-                style={{
-                  flex: 1,
-                  height: `${h}%`,
-                  background: active ? "var(--highlight)" : "var(--primary)",
-                  opacity: val === 0 ? 0.15 : active ? 1 : 0.72,
-                  borderRadius: "4px 4px 0 0",
-                  cursor: "pointer",
-                }}
-              />
-            );
+        <div role="group" aria-label={t("每日趋势","Daily trend")} style={{display:"flex",gap:4,height:120,paddingTop:10}}>
+          {chartDays.map((d,index)=>{
+            const reading=bars[index],n=reading.value;
+            const label=formatTrendBarDescription(d,metric,reading,lang);
+            return <button key={d} {...trendNav(d)} onClick={()=>setSelectedDay(d)} title={label} aria-label={label}
+              style={{display:"flex",alignItems:"end",justifyContent:"center",flex:1,minWidth:0,padding:0,border:0,
+                background:"transparent",color:d===selectedDay?"var(--highlight)":"var(--text-muted)",cursor:"pointer"}}>
+              {n==null?"—":<span style={{width:"100%",height:Math.max(3,n/maxChartVal*100)+"%",
+                background:d===selectedDay?"var(--highlight)":"var(--primary)",opacity:n===0?.45:1,borderRadius:"4px 4px 0 0"}}/>}
+            </button>;
           })}
         </div>
       </div>
 
       <div className="card">
         <div className="row-bar" style={{ marginBottom: 10, flexWrap: "wrap", gap: 6 }}>
-          <strong>单日明细 · {formatDayLabel(selectedDay)}（{selectedDay}）</strong>
+          <strong>{t("单日明细","Day details")} · {formatDayLabelLocalized(selectedDay,lang)} ({selectedDay})</strong>
+          <button className="btn" data-open-journal onClick={open}>{en?"Open day in journal":"看这天的手账"}</button>
           {detailRecord && (
             <span style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.4 }}>
-              按键 {detailRecord.presses.toLocaleString()} · 屏幕光标 {formatMeters(cursorMeters(detailRecord, snapshot.estimatedMetersPerPoint))} ·{" "}
-              {formatScrollDetails(detailRecord, "zh") ?? `滚轮估算 ${formatMeters(scrollMeters(detailRecord))}`}
+              {t("按键 ","Presses ")}{detailRecord.presses.toLocaleString()} · {t("屏幕光标 ","Cursor ")}{meters(cursorMeters(detailRecord,snapshot.estimatedMetersPerPoint))} ·{" "}
+              {formatScrollDetails(detailRecord,lang)??t("滚轮 ","Scroll ")+(detailRecord.scroll?meters(scrollMeters(detailRecord)):noData)}
             </span>
           )}
         </div>
         {!detailRecord ? (
-          <div style={{ color: "var(--text-muted)" }}>当天暂无统计记录。</div>
+          <div style={{ color: "var(--text-muted)" }}>{t("当天暂无统计记录。","No record for this day.")}</div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <KeyboardHeatmap keys={detailRecord.keys} compact />
+            <KeyboardHeatmap keys={detailRecord.keys} lang={lang} compact />
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
               {detailKeys.map((k) => (
                 <div key={k.name} className="row-bar" style={{ padding: "6px 10px", background: "var(--surface-muted)", borderRadius: 8, fontSize: 12 }}>
-                  <strong>{k.name}</strong>
-                  <span>{k.count.toLocaleString()} 次</span>
+                  <strong>{displayKeyName(k.name,lang)}</strong>
+                  <span>{k.count.toLocaleString()}{t(" 次"," presses")}</span>
                 </div>
               ))}
             </div>

@@ -1141,3 +1141,32 @@ button:focus-visible,select:focus-visible {outline:2px solid var(--accent,Highli
 }
 @media (max-height:560px){.r3-selection{position:static}}
 @media (forced-colors:active){.r3-tabs>button[aria-selected=true],.nav-btn.active{border-bottom:3px solid Highlight}}
+
+/* Local journal. Let the content area, including any scaling, decide its layout. */
+.journal-layout {display:grid;gap:14px;grid-template-columns:minmax(0,1fr);align-items:start}
+.journal-wide {grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+.journal-calendar {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center}
+.journal-cell {display:grid;gap:3px;grid-template-rows:auto auto 1fr;align-items:start;min-width:0;
+  text-align:start;border-radius:6px;cursor:pointer;color:var(--text);border:1px solid transparent;
+  font:inherit;font-size:12px;background:var(--surface-muted);padding:6px;min-height:76px;
+  background:color-mix(in srgb,var(--primary) var(--strength,0%),var(--surface-muted))}
+.journal-cell[data-level="1"] {--strength:9%}
+.journal-cell[data-level="2"] {--strength:18%}
+.journal-cell[data-level="3"] {--strength:29%}
+.journal-cell[data-level="4"] {--strength:40%}
+.journal-cell>span {display:flex;justify-content:space-between;gap:2px;align-items:center;min-width:0}
+.journal-cell kbd {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:11px}
+.journal-cell small {font-size:10px}
+.journal-cell:disabled {background:transparent;color:var(--text-muted);opacity:.65;cursor:default}
+.journal-cell:hover:not(:disabled) {border-color:var(--text)}
+.journal-cell[aria-pressed=true] {box-shadow:inset 0 0 0 2px var(--primary);border-color:var(--surface)}
+.journal-cell:focus-visible {outline:2px solid var(--text);outline-offset:1px}
+.journal-note,.journal-cell[aria-current=date]>span>b {color:var(--primary);font-weight:700}
+.journal-measures {max-width:100%;flex-wrap:wrap}
+.journal-measures .seg-btn {flex:1 1 auto;white-space:normal}
+.journal-values {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.journal-values>div {display:grid;gap:3px;background:var(--surface-muted);padding:10px;border-radius:6px}
+.journal-values strong {font-size:18px}
+.journal-values small,.journal-calendar>small {color:var(--text-muted)}
+.journal-rhythm {display:grid;grid-template-columns:repeat(96,1fr);height:44px;gap:1px;align-items:end}
+.journal-rhythm i {background:var(--primary);border-radius:1px}

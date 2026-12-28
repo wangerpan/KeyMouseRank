@@ -5,11 +5,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Journey } from "./components/Journey";
 import { CompanionDisplayControl, useCompanionPortrait } from "./components/Floating";
+import { Companions } from "./components/Rotation";
 import { cursorMeters } from "./utils/metrics";
 import { FirstWeekNotice } from "./components/InputCheck";
 import { appVersion } from "./utils/version";
 import { InsightView, insightLabels, type InsightTab } from "./components/InsightView";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, listenActivityTick, listenFriendsUpdated } from "./api";
 import type { DashboardSnapshot, FriendsStateSnapshot, GroupInvitation, ShortcutDef } from "./types";
 import { formatDayLabel } from "./utils/metrics";
@@ -25,7 +26,7 @@ import {
 import { resolveLang, t } from "./i18n";
 import { TodayView } from "./components/TodayView";
 import { RhythmView } from "./components/RhythmView";
-import { HistoryView } from "./components/HistoryView";
+import { HistoryView, type HistoryPosition } from "./components/HistoryView";
 import { FriendsView } from "./components/FriendsView";
 import { actionDates, confirmedResults } from "./utils/medalActions";
 import { journey } from "./utils/journey";
@@ -144,6 +145,8 @@ export function App() {
   type Origin={tab:Tab;route:PrivacyOptions|null;id?:string;scroll:number;group?:string};
   const stack=useRef<Origin[]>([]);
   const restore=useRef(0);
+  const [historyPosition, setHistoryPosition] = useState<HistoryPosition>({});
+  const clearGeneration=useRef<number>();
   function rememberSource() {
     restore.current++;
     const id=(document.activeElement as HTMLElement)?.dataset.origin;
@@ -153,6 +156,8 @@ export function App() {
   const [homeVersion, rebuildHome] = useState(0);
   const [returnFocus, setReturnFocus] = useState<string>();
   function setTab(next:Tab) {
+    if(next!=="closet")setCompanionIntent(prev=>prev.target==="closet"?prev:{target:"closet",id:prev.id});
+    setHistoryPosition({});
     restore.current++;stack.current=[];setVisibleTool(undefined);
     setRoute(null);
     setReturnFocus(undefined);
@@ -162,7 +167,15 @@ export function App() {
     document.querySelector(".content-scroll")?.scrollTo(0,0);
   }
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
-  const portrait = useCompanionPortrait(snapshot?.historyRevision);
+  useLayoutEffect(()=>{
+    if (clearGeneration.current!==snapshot?.clearGeneration) {
+      clearGeneration.current=snapshot?.clearGeneration;
+      setHistoryPosition({});
+      // An invalidated journal must not leave a shortcut back to a stale detail.
+      if (stack.current.some(o=>o.tab==="history")) setTab("history");
+    }
+  },[snapshot?.clearGeneration]);
+  const [companionIntent,setCompanionIntent]=useState({target:"closet",id:0});
   const [friends, setFriends] = useState<FriendsStateSnapshot | null>(null);
   const [catalog, setCatalog] = useState<ShortcutDef[]>([]);
   const [pendingInvite, setPendingInvite] = useState<GroupInvitation | null>(null);
@@ -178,6 +191,9 @@ export function App() {
     if(page==="weekly")stack.current=[{tab:"annual",route:null,scroll:0}];
     openPrivacy(page??"center",id,false);
   });
+  const companionBlocked=!guard.state || guard.state.protected || guard.error || guard.state.wipePending!=null ||
+    !!guard.state.fault && !["preview","permission"].includes(guard.state.fault);
+  const portrait = useCompanionPortrait(snapshot?.historyRevision,companionBlocked,snapshot?.today);
   const openPrivacy = (page: PrivacyOptions["page"], id?: string, remember=true) => {
     setInsight(null); setDayDetail(null); setStudio(null);
     if(remember)rememberSource();setVisibleTool(page);setReturnFocus(undefined);
@@ -204,7 +220,7 @@ export function App() {
       case "header": setVisibleTool(req.page,req.nested,req.taskView);break;
       case "navigate":
         if (req.page === "tasks" && (req.from !== undefined || req.to !== undefined)) {
-          if (typeof req.from !== "string" || req.from !== req.to || !isValidCompletionDay(req.from, guard.state?.today)) {
+          if (typeof req.from !== "string" || req.from !== req.to || !isValidCompletionDay(req.from, snapshot?.today)) {
             return;
           }
           nextNavigation(v=>v+1);rememberSource();
@@ -298,10 +314,12 @@ export function App() {
 
   useEffect(() => {
     let active = true;
+    let request=0;
     const refreshSnapshot = async () => {
+      const sequence=++request;
       try {
         const next = await api.getSnapshot();
-        if (active) setSnapshot(next);
+        if (active && sequence===request) setSnapshot(next);
       } catch {
         // Ignore transient ticks during shutdown
       }
@@ -315,7 +333,7 @@ export function App() {
         api.consumePendingInvite(),
       ]);
       if (!active) return;
-      setSnapshot(snap);
+      setSnapshot(existing=>existing??snap);
       setFriends(fr);
       setCatalog(cat);
       if (inv) {
@@ -325,6 +343,8 @@ export function App() {
     })();
 
     let unlisten: (() => void) | undefined;
+    // Native ticks also drive break reminders and the companion's celebration.
+    // Keep them live while hidden, and suspend only the extra visual polling.
     void listenActivityTick(refreshSnapshot).then((fn) => {
       if(active) unlisten=fn; else fn();
     });
@@ -341,18 +361,23 @@ export function App() {
       if(active) unlistenFriends=fn; else fn();
     });
 
-    const intervalId = window.setInterval(() => {
-      if (!document.hidden) void refreshSnapshot();
-    }, 1500);
-    const onFocus = () => void refreshSnapshot();
-    window.addEventListener("focus", onFocus);
+    let intervalId: number | undefined;
+    const updatePolling = () => {
+      window.clearInterval(intervalId);
+      intervalId = undefined;
+      if (!document.hidden) intervalId = window.setInterval(refreshSnapshot, 1500);
+    };
+    updatePolling();
+    document.addEventListener("visibilitychange", updatePolling);
+    window.addEventListener("focus", refreshSnapshot);
 
     return () => {
       active = false;
       unlisten?.();
       unlistenFriends?.();
       window.clearInterval(intervalId);
-      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", updatePolling);
+      window.removeEventListener("focus", refreshSnapshot);
     };
   }, []);
 
@@ -376,12 +401,16 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    const open = () => setTab("closet");
+    const openTarget = (target:string) => {
+      setTab("closet");
+      setCompanionIntent(prev=>({target,id:prev.id+1}));
+    };
+    const open = () => openTarget("closet");
     window.addEventListener("kmr-closet", open);
     let unlisten: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
       void getCurrentWebviewWindow()
-        .listen("floating-open-closet", open)
+        .listen<string>("floating-open-closet", ({payload})=>openTarget(payload||"closet"))
         .then((fn) => {
           if (active) unlisten = fn;
           else fn();
@@ -688,7 +717,9 @@ export function App() {
             : <Privacy key={navigationID} options={{...route,en,dark}} onAction={privacyAction} taskTabs={taskTabs}/> : <>
           {insight&&<InsightView {...insight} snapshot={snapshot} lang={lang} catalog={catalog} close={()=>setInsight(null)}/>}
           {!insight && <>
-          {tab === "closet" && <ShareCard key={snapshot.historyRevision} snapshot={snapshot} template="closet" catalog={catalog} close={()=>setTab("today")}/>}
+          {tab === "closet" && (companionBlocked ? <p role="alert">{t("请先在隐私中心核对保护状态。","Review protection in Privacy first.",lang)}</p> :
+            <Companions key={snapshot.historyRevision} snapshot={snapshot} en={en} intent={companionIntent}
+              catalog={catalog} close={()=>setTab("today")}/>)}
           {tab === "today" && guard.state.fault!=="preview" && <Privacy key={homeVersion} options={{page:"home",en,dark,focus:returnFocus}} onAction={privacyAction}/>}
           {tab==="today"&&<div className="r3-today">
           <div className="r3-card" style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -745,7 +776,16 @@ export function App() {
             {(["rhythm","history"] as const).map(id=><button key={id} className={"seg-btn"+(id===tab?" active":"")} onClick={()=>setTab(id)}>{tabTitles[id]}</button>)}
           </div>}
           {tab === "rhythm" && <RhythmView snapshot={snapshot} lang={lang} />}
-          {tab === "history" && <HistoryView snapshot={snapshot} />}
+          {tab === "history" && <HistoryView snapshot={snapshot} catalog={catalog} en={en}
+            position={historyPosition} setPosition={setHistoryPosition}
+            unavailable={guard.error || guard.state.wipePending!=null}
+            revision={guard.state.revision} onHide={()=>void guard.run("hide")}
+            open={(dest,date,id)=>{
+              if(guard.error||guard.state?.protected||!isValidCompletionDay(date,snapshot.today))return;
+              if(dest==="atlas"||dest==="journey"){
+                rememberSource();selectTab(dest);document.querySelector(".content-scroll")?.scrollTo(0,0);
+              } else privacyAction({action:"navigate",page:dest,from:date,to:date,id});
+            }} />}
           {tab === "annual" && <AnnualReportView scope={reportScope} setScope={setReportScope} openWeek={()=>openPrivacy("weekly")} snapshot={snapshot} lang={lang} />}
           {tab==="journey"&&!dayDetail&&<div className="r3-card r3-row" style={{marginBottom:14}}><strong>{t("工作日连胜","Workday streak",lang)} · {snapshot.streak.currentStreak} {t("天","days",lang)}</strong>{t("最长","Longest",lang)} {snapshot.streak.longestStreak} {t("天","days",lang)}</div>}
           {tab==="settings"&&<button className="btn" style={{marginBottom:12}} onClick={()=>setStudio({template:"classic"})}>{t("分享中心","Share center",lang)}</button>}

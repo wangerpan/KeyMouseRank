@@ -1,0 +1,18 @@
+.rot-page,.rot-form{display:flex;flex-direction:column;gap:14px;min-width:0}
+.rot-page{container-type:inline-size}
+.rot-page .rot-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.rot-page .rot-current p{margin:6px 0}
+.rot-page small,.rot-page .rot-current p{color:var(--text-muted);font-size:12px}
+.rot-page legend{font-weight:600;padding:0 4px}
+.rot-page label{display:inline-flex;align-items:center;gap:6px}
+.rot-page .select{width:auto;max-width:100%;min-width:0;color:var(--text);background:var(--surface-solid)}
+.rot-page .rot-week,.rot-page .rot-days{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:8px}
+.rot-week label{width:100%;justify-content:space-between}
+.rot-page .rot-days{grid-template-columns:repeat(7,minmax(0,1fr))}
+@container(max-width:669px){.rot-page .rot-days{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container(max-width:414px){.rot-page .rot-days{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.rot-page .rot-days button:first-child{border-color:var(--primary);background:var(--primary-soft)}
+.rot-page .rot-days button{display:flex;flex-direction:column;height:auto;white-space:normal;overflow-wrap:anywhere;justify-content:flex-start;padding:9px 6px;gap:6px;font-size:12px}
+.rot-days button:disabled{opacity:1;cursor:default}
+.rot-page .rot-actions{position:sticky;bottom:0;padding:10px 2px;background:var(--bg);border-top:1px solid var(--border)}
+.rot-actions span{margin-right:auto}

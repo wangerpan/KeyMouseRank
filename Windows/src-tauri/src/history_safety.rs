@@ -1,7 +1,7 @@
 use crate::model::{ActivityFile, DailyActivity};
 use crate::time_util::is_valid_day_key;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -90,33 +90,36 @@ fn archive_name(path: &Path) -> Option<&str> {
     (y.len() == 4 && y.bytes().all(|c| c.is_ascii_digit())).then_some(y)
 }
 
-pub fn load(dir: &Path) -> (Days, bool) {
+// A read error in an older year must not mask a verified hot day.
+// The empty label denotes a directory-level failure, affecting every cold day.
+// A missing file after a read failure is not evidence of a valid empty archive.
+pub(crate) fn read_year(path: &Path, year: &str) -> Result<Days, String> {
+    let bytes = fs::read(path).map_err(|_| ARCHIVE_ERROR.to_string())?;
+    let records: Days = serde_json::from_slice(&bytes).map_err(|_| ARCHIVE_ERROR.to_string())?;
+    validate(&records, Some(year))?;
+    Ok(records)
+}
+
+pub fn load(dir: &Path) -> (Days, HashSet<String>) {
     let mut days = Days::new();
-    let mut failed = false;
+    let mut failed = HashSet::new();
     let Ok(entries) = fs::read_dir(dir) else {
-        return (days, dir.exists());
+        if !matches!(dir.try_exists(),Ok(false)) {failed.insert(String::new());}
+        return (days, failed);
     };
     for entry in entries {
         let Ok(entry) = entry else {
-            failed = true;
+            failed.insert(String::new());
             continue;
         };
         let path = entry.path();
         let Some(year) = archive_name(&path) else {
             continue;
         };
-        let Some(records) = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Days>(&bytes).ok())
-        else {
-            failed = true;
-            continue;
-        };
-        if validate(&records, Some(year)).is_err() {
-            failed = true;
-            continue;
+        match read_year(&path, year) {
+            Ok(records) => days.extend(records),
+            Err(_) => { failed.insert(year.to_owned()); }
         }
-        days.extend(records);
     }
     (days, failed)
 }
@@ -125,11 +128,15 @@ pub fn roll(
     dir: &Path,
     data: &mut ActivityFile,
     archived: &mut Days,
+    failed_years: &HashSet<String>,
     year: &str,
 ) -> Result<(), String> {
     let mut groups: BTreeMap<String, Days> = BTreeMap::new();
     for (day, r) in &data.days {
         if let Some(y) = day.get(..4).filter(|y| *y < year) {
+            // Leave hot records intact until the existing archive is readable.
+            // A known read failure must not be mistaken for a failed write.
+            if failed_years.contains("") || failed_years.contains(y) { continue; }
             groups
                 .entry(y.into())
                 .or_default()

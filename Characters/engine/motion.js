@@ -6,6 +6,7 @@ const smooth=t=>(t=clamp(t),t*t*(3-2*t));
 const pi=Math.PI;
 /*@roster*/
 /*@profiles*/
+/*@shifts*/
 const buddy=id=>companions.find(d=>d.id===id);
 function signature(id){
  const [hat,eyes,neck,tone]=buddy(id).look;
@@ -1315,6 +1316,9 @@ function mount(host){
   let timerId=0;
   let speakTimer=0;
   let typingUntil=0;
+  // Only passive feedback is coalesced. Pointer actions always wake the next frame.
+  const sleepAfter=36000,feedbackGap=3200;
+  let lastFeedback=-Infinity;
   let lastPetDim=dim;
   let lastLayerW=0;
   let lastLayerH=0;
@@ -1766,7 +1770,7 @@ function mount(host){
   }
   function pose(now){
    const f=neutral(),s=seq;
-   resting=!s&&!down&&!near&&!tucked&&now-lastInput>36000;
+   resting=!s&&!down&&!near&&!tucked&&now-lastInput>=sleepAfter;
    if(quiet){f.smile=!!s||!!down||over;f.rest=resting;f.wink=!!s}
    else idle(f,now);
    if(!quiet&&down&&down.zone!=='stats'){
@@ -1967,6 +1971,16 @@ function mount(host){
     if(!s||s.silent||state.mode==='counts'||!state.gear)return;
     if(state.talk==='off')return;
     if(state.talk==='some'&&nextChoice('chance',3)!==1)return;
+    // Shift lines are alternate responses to intentional interactions only.
+    // Loading a new role, idling or automatic tucking never announces a shift.
+    if(!s.auto&&!s.passive&&!s.game&&shifts[id]&&(s.kind==='pat'||s.kind==='hide'||s.kind==='reunion')
+        &&nextChoice('duty-'+s.kind,3)===1){
+      const index=state.en?2:0;
+      const line=s.kind==='reunion'?(state.en?'Back again! ':'又见面啦！')+shifts[id][index]
+        :shifts[id][index+(s.kind==='hide'?1:0)];
+      showBubble(line);
+      return;
+    }
     if(state.en){
       const arr=englishLines(id,s.kind);
       const idx=nextChoice('en-'+s.kind,arr.length);
@@ -1996,6 +2010,10 @@ function mount(host){
   }
 
   function syncAria(){
+    if(state.hidden){
+      rootEl.removeAttribute('aria-label');
+      return;
+    }
     const b=state.gear?buddy(state.gear.id):null;
     const parts=[];
     if(visibleBuddy()&&b){
@@ -2209,6 +2227,7 @@ function mount(host){
         opts.entry={angle:edgeAngle()+tipAngle(old.v),visible:old.reveal,pose:old.v};
       }
     }
+    if(seq?.kind==='typing'&&seq.passive)typingUntil=0;
     if(!opts.passive){
       hideTalk();
       lastInput=when;
@@ -2258,6 +2277,13 @@ function mount(host){
     dirty=true;
   }
 
+  function revealTarget(now){
+    if(seq?.kind==='hide')return 0;
+    if(tucked.on)return now-tucked.on>400?1:.27;
+    if(tucked.leave&&now-tucked.leave<3000)return tucked.reveal;
+    return near?.21:0;
+  }
+
   function stateTick(now){
     finishSeq(now);
     if(typingUntil&&now>=typingUntil){
@@ -2271,7 +2297,7 @@ function mount(host){
         tucked.rotateAt=now+4900;
         tucked.sincePose=now;
       }
-      const want=seq?.kind==='hide'?0:tucked.on?(now-tucked.on>400?1:.27):(tucked.leave&&now-tucked.leave<3000?tucked.reveal:near?.21:0);
+      const want=revealTarget(now);
       tucked.reveal+=quiet?want-tucked.reveal:(want-tucked.reveal)*.22;
       if(tucked.reveal<.001)tucked.reveal=0;
     }else if(state.autoHide&&state.mode==='buddy'&&isInteractive()&&!down&&!seq&&!near&&atEdge()&&!isSharedEdge()&&now-lastInput>=3000){
@@ -2526,7 +2552,7 @@ function mount(host){
     near=false;
     zone='';
     aim={x:0,y:0};
-    lastInput=nowMs();
+    if(changed)lastInput=nowMs();
     if(tucked&&tucked.on){
       tucked.on=0;
       tucked.leave=lastInput;
@@ -2587,12 +2613,32 @@ function mount(host){
       }
       return;
     }
-    const tuckAnimating=Boolean(tucked&&((tucked.on&&tucked.reveal<.99)||(!tucked.on&&tucked.reveal>0)));
-    if(down||seq||tuckAnimating){
+    // A stationary peek (including the leave grace period) is not a transition.
+    const tuckAnimating=tucked&&abs(revealTarget(now)-tucked.reveal)>=.001;
+    const feedback=seq?.kind==='typing'&&seq.passive;
+    if(down||(seq&&!feedback)||tuckAnimating){
       scheduleFrame();
       return;
     }
-    const delay=resting?100:(near||tucked?32:48);
+    // Keep the last sharp frame and its matching hit mask while asleep.
+    // Input, hover, placement, resize and preference changes wake us directly.
+    if(resting&&!near&&!tucked&&typingUntil<=now)return;
+    const settledEdge=tucked&&!near&&!tucked.on&&!tucked.reveal&&now-(tucked.sincePose??0)>650;
+    // Finish each peek before resting at the edge. The native hit probe stays
+    // live: entering the canvas or grabbing the companion wakes it immediately.
+    const age=now-lastInput;
+    if(settledEdge&&age>=sleepAfter)return;
+    const edgeDelay=near||age<8500?78:196;
+    let delay=near&&age<2000?32:feedback?96:tucked?edgeDelay:age<2000?200:850;
+    // Hold the exact frame and mask between key bursts and after the initial
+    // idle animation. Wake once for the original sleep pose, or sooner on input.
+    if(!near&&!feedback&&!tucked&&(lastInput===lastFeedback||now-lastInput>=8500)){
+      delay=Math.max(16,Math.ceil(sleepAfter-(now-lastInput)));
+    }
+    if(settledEdge)delay=Math.max(16,Math.ceil(Math.min(tucked.rotateAt-now,sleepAfter-age)));
+    if(isInteractive()&&!tucked&&!near&&!seq&&state.autoHide&&state.mode==='buddy'&&atEdge()&&!isSharedEdge()){
+      delay=Math.max(16,Math.min(delay,3000-(now-lastInput)));
+    }
     timerId=win.setTimeout(()=>{
       timerId=0;
       if(!destroyed&&!state.hidden&&doc.hidden!==true)scheduleFrame();
@@ -2610,7 +2656,9 @@ function mount(host){
     if(hasVectorBuddy()){
       const staticPose=state.reduced||isStopped();
       if(dirty||!staticPose){
+        const wasResting=resting;
         draw(now);
+        if(resting!==wasResting)syncDomState();
       }
     }else if(dirty){
       draw(now);
@@ -2648,6 +2696,9 @@ function mount(host){
     if(destroyed)return;
     if(doc.hidden===true){
       cancelLoop();
+      typingUntil=0;
+      lastFeedback=-Infinity;
+      state.hasTotals=false;
       down=null;
       vel=0;
       if(seq&&seq.kind!=='hide')seq=null;
@@ -2724,10 +2775,10 @@ function mount(host){
     const prevMode=state.mode;
     const prevScale=state.scale;
     const prevHidden=state.hidden;
+    const prevReduced=state.reduced,prevAutoHide=state.autoHide;
     const prevStopped=isStopped();
     const prevHasTotals=state.hasTotals;
     const prevPresses=state.presses;
-    const prevMeters=state.meters;
 
     if('gear' in data){
       state.gear=validateGear(data.gear);
@@ -2769,18 +2820,14 @@ function mount(host){
     }
 
     let validPresses=false;
-    let validMeters=false;
     if('presses' in data&&typeof data.presses==='number'&&Number.isFinite(data.presses)&&data.presses>=0){
       state.presses=data.presses;
       validPresses=true;
     }
     if('meters' in data&&typeof data.meters==='number'&&Number.isFinite(data.meters)&&data.meters>=0){
       state.meters=data.meters;
-      validMeters=true;
     }
-    if(validPresses||validMeters){
-      state.hasTotals=true;
-    }
+
 
     const nowStopped=isStopped();
     const nextId=state.gear?state.gear.id:'';
@@ -2794,6 +2841,10 @@ function mount(host){
 
     if(state.hidden||nowStopped||!state.gear){
       cancelLoop();
+      over=near=false;
+      zone='';
+      aim={x:0,y:0};
+      typingUntil=0;
       down=null;
       vel=0;
       resting=false;
@@ -2811,21 +2862,35 @@ function mount(host){
         seq=null;
         hideTalk();
       }
-      if(prevHidden&&!state.hidden){
+      if(prevHidden||prevStopped||prevId!==nextId||prevMode!==state.mode){
         lastInput=now;
+        resting=false;
       }
     }
 
-    // Active typing feedback from real total deltas (never interrupts user actions)
-    const dp=validPresses?state.presses-prevPresses:0;
-    const dm=validMeters?state.meters-prevMeters:0;
-    if(prevHasTotals&&(dp>0||dm>0)&&!prevHidden&&!state.hidden&&!prevStopped&&!nowStopped&&!down){
-      lastInput=now;
+    // Totals go straight to the counter DOM. Never animate a cursor delta, a
+    // fresh authorization baseline or a catch-up across a change of companion.
+    const resetFeedback=prevHidden||state.hidden||prevStopped||nowStopped||doc.hidden||
+      prevGearKey!==nextGearKey||prevMode!==state.mode||prevReduced!==state.reduced;
+    if(resetFeedback){
+      lastFeedback=-Infinity;
+      typingUntil=0;
+      if(seq?.kind==='typing'&&seq.passive)seq=null;
+    }
+    if(resetFeedback)state.hasTotals=false;
+    if(validPresses&&!state.hidden&&!nowStopped&&!doc.hidden)state.hasTotals=true;
+    const pressed=state.mode==='buddy'?data.activityPulse===true:
+      validPresses&&prevHasTotals&&state.presses>prevPresses;
+    const eligible=pressed&&!resetFeedback&&hasVectorBuddy()&&!down&&!tucked&&!near;
+    // An edge companion must not tuck mid-burst while its animation is throttled.
+    if(eligible&&state.mode==='buddy'&&state.autoHide&&atEdge()&&!isSharedEdge())lastInput=now;
+    const feedback=eligible&&!seq&&now-lastFeedback>=feedbackGap;
+    if(feedback){
+      lastInput=lastFeedback=now;
       resting=false;
-      typingUntil=now+1470;
-      if(hasVectorBuddy()&&!tucked&&(!seq||seq.kind==='typing'||seq.passive)){
-        seq={kind:'typing',v:0,start:now,length:quiet?420:1470,delay:0,ms:0,passive:true,silent:true};
-      }
+      const length=quiet?420:580;
+      typingUntil=now+length;
+      seq={kind:'typing',v:0,start:now,length,delay:0,ms:0,passive:true,silent:true};
     }
 
     syncStatsDom();
@@ -2840,7 +2905,7 @@ function mount(host){
       cancelLoop();
       return;
     }
-    if(layoutChanged||prevHidden!==state.hidden||prevStopped!==nowStopped||(dp>0||dm>0)||dirty){
+    if(layoutChanged||prevReduced!==state.reduced||prevAutoHide!==state.autoHide||prevHidden!==state.hidden||prevStopped!==nowStopped||feedback||dirty){
       requestDraw();
     }
   }
@@ -2861,6 +2926,8 @@ function mount(host){
     const top=Boolean(rect.top);
     const bottom=Boolean(rect.bottom);
     const shared=typeof rect.shared==='boolean'||(rect.shared&&typeof rect.shared==='object')?rect.shared:false;
+    const edgeChanged=left!==placement.left||right!==placement.right||
+      top!==placement.top||bottom!==placement.bottom;
     placement={x,y,left,right,top,bottom,shared};
     hasExplicitPlace=true;
     updatePosFromPlacement();
@@ -2869,7 +2936,9 @@ function mount(host){
       lastTucked=null;
     }
     if(!state.hidden){
+      if(edgeChanged)lastInput=nowMs();
       draw(nowMs());
+      if(edgeChanged)requestDraw();
     }else{
       dirty=true;
     }
@@ -2900,7 +2969,8 @@ function mount(host){
         const ay=(y-frame.t-frame.h/2)/(frame.h*.5);
         near=over||Math.hypot(ax,ay)<1.85;
         aim={x:clamp(ax,-1,1),y:clamp(ay,-1,1)};
-        if(near||prevNear){
+        const aimChanged=near&&(abs(aim.x-prevAx)>.04||abs(aim.y-prevAy)>.04);
+        if(over!==prevOver||near!==prevNear||aimChanged){
           lastInput=now;
           resting=false;
         }
@@ -2915,7 +2985,6 @@ function mount(host){
             startSeq('near',undefined,{passive:true,silent:true});
           }
         }
-        const aimChanged=near&&(abs(aim.x-prevAx)>.04||abs(aim.y-prevAy)>.04);
         if(over!==prevOver||near!==prevNear||aimChanged){
           syncDomState();
           requestDraw();
@@ -2987,6 +3056,8 @@ function mount(host){
     }
 
     if(name==='reset'){
+      typingUntil=0;
+      lastFeedback=-Infinity;
       clearMemory();
       tucked=null;
       lastTucked=null;
@@ -3008,6 +3079,7 @@ function mount(host){
 
     if(name==='press'){
       if(!isInteractive())return;
+      typingUntil=0;
       seq=null;
       hideTalk();
       lastInput=now;
@@ -3145,7 +3217,7 @@ function mount(host){
       down=null;
       vel=0;
       if(!isInteractive())return;
-      startSeq('wear');
+      startSeq('wear',undefined,{silent:value===-1});
       return;
     }
 

@@ -9,7 +9,9 @@ export interface DayTagBadge {
 }
 
 export function computeDayTags(
-  stats: DailyActivity,
+  stats: Pick<DailyActivity,"presses"|"shortcuts"> & {
+    rhythm?: Record<string, Pick<NonNullable<DailyActivity["rhythm"]>[string],"presses"|"activeMinutes">>
+  },
   cursorMetersValue: number,
   scrollMetersValue: number,
   lang: ResolvedLang

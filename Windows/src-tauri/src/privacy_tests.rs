@@ -1355,6 +1355,11 @@ fn t24_t33_t39_t51_hide_freezes_disclosure_not_collection() {
     p.key(&today_key(), "A", None);
     let k = p.data.find(&fake("X")).unwrap().to_owned();
     let revealed = p.snapshot(&json!({"page":"home","reveal":true}), false, false);
+    let anonymous = p.snapshot(&json!({"page":"apps","anonymousNames":true,"currentDay":true}), false, false);
+    assert_eq!(anonymous["apps"][0]["name"], "");
+    assert_eq!(anonymous["apps"][0]["rows"][0]["keys"], 1);
+    assert!(!anonymous.to_string().contains("Fixture"));
+    assert_ne!(revealed["apps"][0]["name"], "");
     let alias = revealed["apps"][0]["id"].as_str().unwrap().to_owned();
     assert_ne!(alias, k);
     let _ = preview(&mut p, &k, &today_key(), &today_key(), "rows", 1);

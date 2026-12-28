@@ -231,3 +231,30 @@ test("action medals require distinct actions and current personal confirmation",
     else delete globalThis.localStorage;
   }
 });
+
+import {calendar,clock,grades,priorYear,shiftMonth} from "../src/components/journalModel.ts";
+test("R74-02/08 Monday calendar, cross-year clamps and exact anniversaries",()=>{
+  for(const [date,n] of [["2021-02-01",28],["2024-02-01",35],["2026-03-01",42]]) {
+    const cells=calendar(date);
+    assert.equal(cells.length,n);
+    assert.equal(cells.find(Boolean),date);
+    assert.equal(cells.filter(Boolean).length,date==="2026-03-01"?31:date==="2024-02-01"?29:28);
+  }
+  assert.equal(priorYear("2024-02-29"),null);
+  assert.equal(priorYear("2025-02-28"),"2024-02-28");
+  assert.equal(shiftMonth("2024-01-31",1,"2026-01-04"),"2024-02-29");
+  assert.equal(shiftMonth("2025-12-31",1,"2026-01-04"),"2026-01-04");
+  assert.equal(shiftMonth("2025-01-01",-1,"2026-01-04"),"2024-12-01");
+  assert.equal(clock(95)+"–"+clock(96),"23:45–24:00");
+});
+test("R74-03 ties, partial, missing, live maximum and zero are distinct",()=>{
+  const keys=[0,25,50,75,100,100,300,null,65];
+  const cells=Object.fromEntries(keys.map((n,i)=>[String(i),{keys:n,status:i===6?"partial":"ranked"}]));
+  const scale=grades(cells,"keys","8");
+  assert.deepEqual(keys.map((_,i)=>scale(String(i)).level),[0,1,2,3,4,4,0,0,3]);
+  assert.deepEqual(Object.keys(cells).filter(d=>scale(d).high),["4","5"]);
+  assert.equal(grades(cells,"clicks","8")("4").high,false);
+  cells["8"].keys=200;
+  assert.equal(grades(cells,"keys","8")("8").high,false);
+  assert.equal(grades(cells,"keys","8")("4").high,true);
+});

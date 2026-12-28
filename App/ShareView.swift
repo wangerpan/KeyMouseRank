@@ -16,8 +16,12 @@ enum SavedBuddy {
   static let didClearNotification = Notification.Name("com.opc.keymouserank.buddyDidClear")
   static let openCompanionsNotification = Notification.Name("com.opc.keymouserank.openCompanions")
 
+  private static let fields = [key, imageKey, joyKey, helloKey, legendKey, modeKey, visibleKey]
+  static var cleared: Bool {
+    UserDefaults.standard.synchronize() && fields.allSatisfy { UserDefaults.standard.object(forKey: $0) == nil }
+  }
   static func clear() {
-    for field in [key, imageKey, joyKey, helloKey, legendKey, modeKey, visibleKey] { UserDefaults.standard.removeObject(forKey: field) }
+    for field in fields { UserDefaults.standard.removeObject(forKey: field) }
     NotificationCenter.default.post(name: didClearNotification, object: nil)
   }
 }
@@ -147,6 +151,7 @@ struct ShareView: View {
   let theme: AppTheme
   var friends: FriendsStore? = nil
   var template = "classic"
+  var wardrobeID: String?
   var weeklyData: Data?
   private var weeklyValid: Bool {
     guard let weeklyData else { return true }
@@ -170,6 +175,7 @@ struct ShareView: View {
   @State private var revision: [String?]?
   @State private var failed = false
   @State private var saveNotice: UUID?
+  @State private var editedRole: String?
 
   private var appearance: String {
     String(describing: AppTheme(rawValue: appTheme) ?? theme) + (scheme == .dark ? "/dark" : "/light")
@@ -217,12 +223,13 @@ struct ShareView: View {
         }.padding()
       } else if let snapshot {
         StudioEditor(source: snapshot, mode: template, appearance: appearance,
+          rotation:template == "closet" ? activity.rotation : nil, initialRole:editedRole ?? wardrobeID,
           valid: {
             revision == version && !activity.presentation && !activity.sessionHidden
               && activity.today == RankDay.key() && weeklyValid
           },
           close: finish,
-          saved: { saveNotice = UUID(); reload() },
+          saved: { editedRole = $0; saveNotice = UUID(); reload() },
           openCard: { ShareWindow.present(ShareView(activity: activity, theme: theme, template: "buddy")) })
           .id(generation)
       } else {
@@ -232,7 +239,7 @@ struct ShareView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .overlay(alignment: .bottom) {
       if let saveNotice {
-        Label(L10n.t("搭配已保存，桌面与侧栏已更新", "Outfit saved. Desktop and sidebar updated."), systemImage: "checkmark.circle.fill")
+        Label(L10n.t("已保存这位的穿搭，浮窗开关保持不变", "Outfit saved. Window visibility unchanged."), systemImage: "checkmark.circle.fill")
           .font(.callout.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 8)
           .background(.regularMaterial, in: Capsule()).padding(.bottom, 16)
           .allowsHitTesting(false)
@@ -244,6 +251,14 @@ struct ShareView: View {
     }
     .onAppear { if snapshot == nil { reload() } }
     .onChange(of: version) { _ in finish() }
+    .onReceive(NotificationCenter.default.publisher(for:SavedBuddy.didSaveNotification)) { _ in
+      if template != "closet" && weeklyData == nil { finish() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for:SavedBuddy.didClearNotification)) { _ in
+      editedRole = nil
+      saveNotice = nil
+      if template != "closet" { finish() }
+    }
     .onReceive(groupChanges.receive(on: RunLoop.main)) { _ in
       if let revision, revision != version { finish() }
     }
@@ -302,8 +317,9 @@ struct ShareView: View {
       "reliable": reliable, "earned": state.earned, "keyTotals": totals,
       "tracking": tracking, "suggestions": suggestions,
     ]
-    if let outfit = UserDefaults.standard.data(forKey: SavedBuddy.key) {
-      src["outfit"] = try? JSONSerialization.jsonObject(with: outfit)
+    if !activity.privacy.blocked, let outfit = UserDefaults.standard.data(forKey: SavedBuddy.key),
+       let gear = try? JSONDecoder().decode(StudioGear.self,from:outfit), BuddyRoster.all.contains(gear.id) {
+      src["outfit"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(gear))
     }
     if template == "closet" {
       // Recommendations only need the previous seven completed local days.

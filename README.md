@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.7.4-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4)
+[![Version](https://img.shields.io/badge/Release-v1.7.5-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.5)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,7 +17,9 @@
 
 **键鼠趣味榜（KeyMouseRank）** 是一款注重隐私的桌面应用，在 **macOS 13+**（AppKit + SwiftUI + WidgetKit）与 **Windows**（Tauri + Rust + React）上以只读方式实时汇总每天的敲击次数、鼠标移动距离、点击、滚轮与常用键帽分布，并可选择与好友组队参加每日排行榜和每周趣味挑战。
 
-**[下载 v1.7.4](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank-1.7.4-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank-1.7.4-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank_1.7.4_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/SHA256SUMS.txt)
+**[下载 v1.7.5](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.5)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/KeyMouseRank-1.7.5-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/KeyMouseRank-1.7.5-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/KeyMouseRank_1.7.5_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/SHA256SUMS.txt)
+
+**v1.7.5** 新增按北京日期浏览的本机手账与桌面伙伴轮班（支持固定、每日随机、每周排班、轮流上班与单独同意的昨日冠军），并大幅降低伙伴浮窗与后台待机的 CPU 占用。[更新日志](CHANGELOG.md#v175) · [实施与待验项](docs/v1.7.5/implementation.md)
 
 **v1.7.4** 侧栏整合为 3 组 7 项。今日概览、统计洞察、键鼠秒表与隐私中心统一导航，macOS 使用 SwiftUI，Windows 使用 React 与 TypeScript。[更新日志](CHANGELOG.md#v174) · [实施与待验项](docs/v1.7.4/implementation.md)
 
@@ -27,7 +29,7 @@
 
 应用统计默认关闭。应用标识、排除规则、授权和按日汇总仅在本机加密保存，逐键统计需逐款同意，快捷键和时长另行授权。历史保留至手动清理。
 
-V1.7.4 随附的 Python 好友榜服务使用 1.7 协议，支持隐私回执。自建服务若仍运行 1.5 版，请先备份再升级。只有收到与本次撤回请求及授权版本匹配的回执，才能确认服务端已删除相应数据。
+V1.7.5 随附的 Python 好友榜服务使用 1.7 协议，支持隐私回执。自建服务若仍运行 1.5 版，请先备份再升级。只有收到与本次撤回请求及授权版本匹配的回执，才能确认服务端已删除相应数据。
 
 ## 核心特性
 

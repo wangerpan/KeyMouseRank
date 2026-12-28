@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows-informational)](docs/v1.5.2/roadmap_and_spec.md)
-[![Version](https://img.shields.io/badge/Release-v1.7.4-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4)
+[![Version](https://img.shields.io/badge/Release-v1.7.5-success)](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.5)
 [![Server](https://img.shields.io/badge/Server-Python%20Stdlib%20%2B%20SQLite-yellow)](Server/server.py)
 
 </div>
@@ -17,7 +17,9 @@
 
 **KeyMouseRank** is a privacy-focused desktop companion for **macOS 13+** (AppKit + SwiftUI + WidgetKit) and **Windows** (Tauri + Rust + React). It aggregates daily keystrokes, mouse cursor distance, clicks, scroll activity, and keycap usage distributions locally in memory—with optional friends leaderboards and weekly group challenges.
 
-**[Download v1.7.4](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.4)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank-1.7.4-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank-1.7.4-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/KeyMouseRank_1.7.4_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.4/SHA256SUMS.txt)
+**[Download v1.7.5](https://github.com/wangerpan/KeyMouseRank/releases/tag/v1.7.5)** · [macOS DMG](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/KeyMouseRank-1.7.5-universal.dmg) · [macOS ZIP](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/KeyMouseRank-1.7.5-universal.zip) · [Windows x64](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/KeyMouseRank_1.7.5_x64-setup.exe) · [SHA-256](https://github.com/wangerpan/KeyMouseRank/releases/download/v1.7.5/SHA256SUMS.txt)
+
+**v1.7.5** Adds the local Beijing-date Journal and desktop companion scheduling (fixed, daily favorites, weekly plan, ordered queue and opt-in yesterday’s winner), plus major CPU efficiency improvements for the floating companion and idle state. [Changelog](CHANGELOG.en.md#v175) · [Verification and outstanding checks](docs/v1.7.5/implementation.en.md)
 
 **v1.7.4** Seven destinations in three groups bring Today, Insights, Stopwatch and Privacy Center into one navigation system. Controls use SwiftUI on macOS and React with TypeScript on Windows. [Changelog](CHANGELOG.en.md#v174) · [Verification and outstanding checks](docs/v1.7.4/implementation.md#english-summary)
 
@@ -27,7 +29,7 @@
 
 App statistics are off by default. Minimal app identifiers, exclusions, permissions and daily summaries stay encrypted on this device. Per-key counts require consent for each app. Shortcuts and duration require separate consent. History is kept until you clear it.
 
-The Python leaderboard server bundled with v1.7.4 supports protocol 1.7 and privacy receipts. If you still run a self-hosted 1.5 server, back up your data before upgrading. Server-side deletion is confirmed only when the receipt matches the withdrawal request and authorization version.
+The Python leaderboard server bundled with v1.7.5 supports protocol 1.7 and privacy receipts. If you still run a self-hosted 1.5 server, back up your data before upgrading. Server-side deletion is confirmed only when the receipt matches the withdrawal request and authorization version.
 
 ## Key Features
 

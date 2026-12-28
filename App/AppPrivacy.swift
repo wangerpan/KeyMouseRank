@@ -444,6 +444,10 @@ final class AppPrivacy {
     #if KMR_FIXTURES
     convenience init(testDirectory: URL) throws {
         self.init(persistent: false)
+        try attachTestVault(testDirectory)
+    }
+    func attachTestVault(_ testDirectory: URL) throws {
+        guard !persistent, vault == nil else { throw PrivacyFailure.denied }
         let testVault = try PrivacyVault(syntheticDirectory: testDirectory)
         vault = testVault
         state = try testVault.begin()
@@ -937,6 +941,14 @@ final class AppPrivacy {
         try persist(next, replacing: action == "reset")
         return [:]
     }
+    func buddyPlan() throws -> BuddyPlan? {
+        guard !blocked, let vault else { throw PrivacyFailure.unavailable }
+        return try vault.buddy()
+    }
+    func saveBuddy(_ plan: BuddyPlan, replacing previous: UUID?) throws {
+        guard !blocked, let vault else { throw PrivacyFailure.unavailable }
+        try vault.saveBuddy(plan,replacing:previous)
+    }
     func wipe(_ request: [String: Any], clear: (Bool) throws -> Void) throws {
         try validate(request)
         guard request["confirmed"] as? Bool == true, let extended = request["extended"] as? Bool,
@@ -950,17 +962,67 @@ final class AppPrivacy {
         next.clearRows()
         next.taskDraft = nil; next.taskHistory = nil
         try vault?.saveFavorites(0)
+        try vault?.wipeBuddy()
         taskFavorites = 0
         next.wipePending = nil
         try persist(next)
     }
-    func snapshot(_ request: [String: Any]) -> [String: Any] {
-        let page = request["page"] as? String ?? "summary"
+    private func homeAlias(_ id: String) -> String {
+        if let alias = aliasesByApp[id] { return alias }
+        let alias = UUID().uuidString
+        aliasesByApp[id] = alias
+        return alias
+    }
+
+    struct RankingRow: Equatable {
+        let id: String
+        let name: String
+        let mode: Int
+        let value: Double
+    }
+
+    // Keep at most five entries on refresh. History metadata and past rows are
+    // irrelevant here. Only issue opaque aliases for the visible entries.
+    func homeRanking(metric: String, reveal: Bool) -> (total: Int, rows: [RankingRow]) {
+        let today = checkedSnapshotDay()
+        guard !blocked else { return (0, []) }
+        var total = 0
+        var best = [(id: String, value: Double)]()
+        for (id, app) in state.apps {
+            guard let row = app.rows[today] else { continue }
+            total += 1
+            let value: Double
+            switch metric {
+            case "meters": value = row.meters
+            case "clicks": value = Double(row.left) + Double(row.middle) + Double(row.right)
+            default: value = Double(row.keys)
+            }
+            guard value.isFinite && value > 0 else { continue }
+            let index = best.firstIndex { value > $0.value || (value == $0.value && id < $0.id) } ?? best.count
+            if index >= 5 { continue }
+            best.insert((id, value), at:index)
+            if best.count > 5 { best.removeLast() }
+        }
+        let rows = best.compactMap { entry -> RankingRow? in
+            guard let app = state.apps[entry.id] else { return nil }
+            return RankingRow(id:homeAlias(entry.id), name:reveal ? app.identity.name : "",
+                              mode:app.mode, value:entry.value)
+        }
+        return (total, rows)
+    }
+
+    private func checkedSnapshotDay() -> String {
         let today = RankDay.key()
         if timingTask, let r=state.taskDraft, r.day > today {
             interruptTask()
             flush()
         }
+        return today
+    }
+
+    func snapshot(_ request: [String: Any]) -> [String: Any] {
+        let page = request["page"] as? String ?? "summary"
+        let today = checkedSnapshotDay()
         var out: [String: Any] = ["today":today,"revision":revision,"fault":fault,"paused":state.paused,
                                   "hotkey":state.hotkey,"compact":state.compact,"apps":[]]
         guard !locked && !failed else { return out }
@@ -1050,13 +1112,13 @@ final class AppPrivacy {
             var value: [String: Any] = ["mode":app.mode]
             if page == "home" {
                 guard let row = app.rows[today] else { continue }
-                let alias = aliasesByApp[id] ?? UUID().uuidString
-                aliasesByApp[id] = alias
-                value["id"] = alias
+                value["id"] = homeAlias(id)
                 value["name"] = request["reveal"] as? Bool == true ? app.identity.name : ""
                 value["rows"] = [row.snapshot(date: today, page: page)]
             } else {
-                value["id"] = id; value["name"] = app.identity.name
+                value["id"] = id
+                value["name"] = request["anonymousNames"] as? Bool == true
+                    ? L10n.t("应用 \(items.count + 1)", "App \(items.count + 1)") : app.identity.name
                 if comparing {
                     guard !app.rows.isEmpty || historical[id] != nil else { continue }
                 } else {

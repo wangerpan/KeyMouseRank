@@ -134,8 +134,22 @@ struct HistoryTimeline {
     }
 }
 
+// Kept only for a visible navigation chain. The workspace drops the session
+// when leaving history, closing the window, locking or using emergency hide.
+final class HistorySession: ObservableObject {
+    @Published var metric = HistoryMetric.presses
+    @Published var detail = HistoryView.Detail.keys
+    @Published var selectedDay = RankDay.key()
+    @Published var range = 30
+    @Published var keysExpanded = false
+    @Published var journal = false
+    @Published var selection = JournalSelection()
+    let trendPosition = HistoryScrollPosition()
+    var recordedTrend = false
+}
+
 struct HistoryView: View {
-    private enum Detail: String, CaseIterable, Identifiable {
+    enum Detail: String, CaseIterable, Identifiable {
         case keys = "常用按键", heatmap = "键盘热力图", shortcuts = "快捷键", rhythm = "使用节奏", tags = "标签"
         var id: Self { self }
         var displayName: String {
@@ -152,11 +166,15 @@ struct HistoryView: View {
     @ObservedObject var activity: ActivityStore
     var controller: AppController? = nil
     var theme: AppTheme = .ocean
-    @State private var metric = HistoryMetric.presses
-    @State private var detail = Detail.keys
-    @State private var selectedDay = RankDay.key()
-    @State private var range = 30
-    @State private var keysExpanded = false
+    @ObservedObject var session = HistorySession()
+    private var metric: HistoryMetric { session.metric }
+    private var detail: Detail { session.detail }
+    private var selectedDay: String {
+        get { session.selectedDay }
+        nonmutating set { session.selectedDay = newValue }
+    }
+    private var range: Int { session.range }
+    private var keysExpanded: Bool { session.keysExpanded }
     @Environment(\.colorScheme) private var colorScheme
 
     private var timeline: HistoryTimeline {
@@ -165,13 +183,42 @@ struct HistoryView: View {
     }
 
     var body: some View {
+        VStack(spacing:0) {
+            HStack {
+                Picker(L10n.t("历史视图","History view"), selection:Binding(get:{ session.journal }, set:{ journal in
+                    if journal { openJournal(detail:false) }
+                    else { session.journal = false }
+                })) {
+                    Text(L10n.t("趋势","Trends")).tag(false)
+                    Text(L10n.t("手账","Journal")).tag(true)
+                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                if session.journal {
+                    Label(L10n.t("手账 · 仅本机 · 北京时间","Journal · This device · Beijing time"),systemImage:"desktopcomputer")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }.padding(.horizontal,18).padding(.top,10)
+            if session.journal {
+                JournalView(activity:activity, controller:controller, theme:theme, selection:$session.selection)
+            } else { trend }
+        }
+    }
+
+    private func openJournal(detail: Bool) {
+        let today = RankDay.key()
+        let day = HistorySafety.validDay(selectedDay) && selectedDay <= today ? selectedDay : today
+        session.selection = JournalSelection(day:day, following:day == today && !detail, detail:detail)
+        session.journal = true
+    }
+
+    private var trend: some View {
         let timeline = timeline
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 15) {
                 header(timeline)
                 ContributionCalendarView(days: activity.days, today: activity.today,
                                          estimatedMetersPerPoint: activity.estimatedMetersPerPoint,
-                                         selectedDay: $selectedDay,
+                                         selectedDay: $session.selectedDay,
                                          theme: theme)
                 Divider()
                 overview(timeline)
@@ -179,7 +226,7 @@ struct HistoryView: View {
                 HistoryTrend(dates: timeline.dates, today: timeline.today, days: activity.days,
                              estimatedMetersPerPoint: activity.estimatedMetersPerPoint,
                              accentColor: theme.primary,
-                             metric: $metric, selectedDay: $selectedDay)
+                             metric: $session.metric, selectedDay: $session.selectedDay)
                 if range == 0 {
                     paging(timeline)
                 }
@@ -188,6 +235,7 @@ struct HistoryView: View {
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HistoryScrollKeeper(position:session.trendPosition))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: timeline.first) { first in
@@ -196,7 +244,9 @@ struct HistoryView: View {
         .onChange(of: activity.today) { previous in
             if selectedDay == previous || selectedDay > activity.today { selectedDay = activity.today }
         }
-        .onAppear { recordView(metric) }
+        .onAppear {
+            if !session.recordedTrend { session.recordedTrend = true; recordView(metric) }
+        }
         .onChange(of: metric, perform: recordView)
     }
 
@@ -221,7 +271,7 @@ struct HistoryView: View {
                 Button { controller.open(.report) } label: { Label(L10n.t("个人报告", "Report"), systemImage: "chart.bar.doc.horizontal") }
                 Button { controller.open(.atlas) } label: { Label(L10n.t("图鉴", "Atlas"), systemImage: "trophy") }
             }
-            Picker(L10n.t("范围", "Range"), selection: $range) {
+            Picker(L10n.t("范围", "Range"), selection: $session.range) {
                 Text(L10n.t("最近 7 天", "Last 7 Days")).tag(7)
                 Text(L10n.t("最近 30 天", "Last 30 Days")).tag(30)
                 Text(L10n.t("全部记录", "All Time")).tag(0)
@@ -349,6 +399,7 @@ struct HistoryView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button(L10n.t("看这天的手账","Open day in journal")) { openJournal(detail:true) }
                 Button(L10n.t("前一天", "Prev")) { selectedDay = HistoryTimeline.shift(selectedDay, by: -1) }
                     .disabled(selectedDay <= timeline.first)
                 Button(L10n.t("后一天", "Next")) { selectedDay = HistoryTimeline.shift(selectedDay, by: 1) }
@@ -368,7 +419,7 @@ struct HistoryView: View {
                     }
                 }
             }
-            Picker(L10n.t("明细类别", "Detail Tab"), selection: $detail) {
+            Picker(L10n.t("明细类别", "Detail Tab"), selection: $session.detail) {
                 ForEach(Detail.allCases) { option in Text(option.displayName).tag(option) }
             }
             .labelsHidden()
@@ -408,7 +459,7 @@ struct HistoryView: View {
                 KeyFrequencyRows(keys: keys, totalPresses: record.presses, limit: keysExpanded ? nil : 3, accentColor: theme.primary)
                 if keys.count > 3 {
                     Button {
-                        keysExpanded.toggle()
+                        session.keysExpanded.toggle()
                     } label: {
                         Label(keysExpanded
                               ? L10n.t("收起其他常用按键", "Collapse other keys")

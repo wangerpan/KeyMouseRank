@@ -1,6 +1,7 @@
 //! Windows-only. The payload and its replacement are always AEAD ciphertext.
 //! A separately persisted control record guards clean shutdown and generation.
-//! Credential Manager holds only a current-user DPAPI wrapped random key.
+//! Credential Manager holds a DPAPI-wrapped random key and a separate
+//! DPAPI-wrapped companion revision pointer, with no user or activity fields.
 use super::{HistoryPart, Ledger, Rows, FAILED};
 use ring::{
     aead,
@@ -202,10 +203,10 @@ fn wrap(bytes: &[u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
         Ok(data)
     }
 }
-fn read_key() -> Result<Option<Zeroizing<Vec<u8>>>> {
+fn read_protected(target: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
     unsafe {
         let mut p = null_mut();
-        if CredReadW(wide(CRED).as_ptr(), CRED_TYPE_GENERIC, 0, &mut p) == 0 {
+        if CredReadW(wide(target).as_ptr(), CRED_TYPE_GENERIC, 0, &mut p) == 0 {
             return if GetLastError() == ERROR_NOT_FOUND {
                 Ok(None)
             } else {
@@ -222,23 +223,30 @@ fn read_key() -> Result<Option<Zeroizing<Vec<u8>>>> {
             )
         };
         CredFree(p.cast());
-        let key = result?;
-        require(key.len() == 32)?;
-        Ok(Some(key))
+        result.map(Some)
     }
 }
-fn rotate() -> Result<()> {
-    let mut key = Zeroizing::new([0u8; 32]);
-    SystemRandom::new().fill(key.as_mut()).map_err(|_| FAILED)?;
-    let mut wrapped = wrap(key.as_ref(), true)?;
+fn read_key() -> Result<Option<Zeroizing<Vec<u8>>>> {
+    let key = read_protected(CRED)?;
+    require(key.as_ref().is_none_or(|k| k.len()==32))?;
+    Ok(key)
+}
+fn write_protected(name:&str, bytes:&[u8]) -> Result<()> {
+    let mut wrapped = wrap(bytes, true)?;
+    require(wrap(&wrapped,false)?.as_slice()==bytes)?;
     let mut cred: CREDENTIALW = unsafe { zeroed() };
-    let mut target = wide(CRED);
+    let mut target = wide(name);
     cred.TargetName = target.as_mut_ptr();
     cred.Type = CRED_TYPE_GENERIC;
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
     cred.CredentialBlob = wrapped.as_mut_ptr();
     cred.CredentialBlobSize = wrapped.len() as u32;
-    require(unsafe { CredWriteW(&cred, 0) } != 0)?;
+    require(unsafe { CredWriteW(&cred, 0) } != 0)
+}
+fn rotate() -> Result<()> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    SystemRandom::new().fill(key.as_mut()).map_err(|_| FAILED)?;
+    write_protected(CRED,key.as_ref())?;
     require(read_key()?.ok_or(FAILED)?.as_slice() == key.as_ref())
 }
 
@@ -454,7 +462,78 @@ impl Vault {
         self.activate(&mut data)?;
         Ok(data)
     }
-    // A separate, authenticated preference. No additions to the v1 Ledger.
+    // A file restore cannot revive a granted mode. Credential Manager owns the
+    // sole pointer to the verified slot, outside this directory and independent
+    // of the existing Ledger and Control formats. No role or grant in the pointer.
+    const ROTATION_CONTROL: &'static str = "KeyMouseRank:rotation-revision-v1";
+    const SLOTS: [&'static str;2] = ["companion-rotation-v1-a.bin","companion-rotation-v1-b.bin"];
+    fn rotation_pointer(&self) -> Result<crate::rotation::Pointer> {
+        let protected=read_protected(Self::ROTATION_CONTROL)?;
+        match protected {
+            Some(bytes)=>serde_json::from_slice(&bytes).map_err(|_|FAILED.into()),
+            None=>Ok(crate::rotation::Pointer::Legacy),
+        }
+    }
+    pub(super) fn rotation(&self) -> Result<Option<crate::rotation::Preferences>> {
+        self.validate_control()?;
+        let pointer=self.rotation_pointer()?;
+        let Some(slot)=pointer.slot() else {
+            if pointer==crate::rotation::Pointer::StagingFirstSave {
+                return Ok(None);
+            }
+            if pointer==crate::rotation::Pointer::Legacy {
+                for name in Self::SLOTS {
+                    require(!self.dir.join(name).try_exists().map_err(|_| FAILED)?)?;
+                }
+                return Ok(None);
+            }
+            return Ok(Some(crate::rotation::Preferences::empty_after_wipe()));
+        };
+        let name=Self::SLOTS[slot];
+        let value=unseal::<crate::rotation::Preferences>(&self.dir,name,name)?;
+        pointer.verify(&value)?;
+        Ok(Some(value))
+    }
+    pub(super) fn save_rotation(&mut self, expected:Option<&str>, value: &crate::rotation::Preferences) -> Result<()> {
+        let current=self.rotation()?;
+        require(current.as_ref().map(|v|v.revision.as_str())==expected)?;
+        let mut pointer=self.rotation_pointer()?;
+        if pointer==crate::rotation::Pointer::Legacy {
+            // A first-write crash leaves only an unapproved candidate. Allow
+            // retry and import of the original manual look, never the candidate.
+            pointer=crate::rotation::Pointer::StagingFirstSave;
+            write_protected(Self::ROTATION_CONTROL,&serde_json::to_vec(&pointer).map_err(|_|FAILED)?)?;
+            require(self.rotation_pointer()?==pointer)?;
+        }
+        let next=pointer.next(value);
+        let slot=next.slot().ok_or(FAILED)?;
+        let bytes=serde_json::to_vec(&next).map_err(|_|FAILED)?;
+        self.write_slot(slot,value)?;
+        require(self.rotation_pointer()?==pointer)?;
+        // Final atomic publication. No fallible post-commit verification can
+        // turn this into a reported failure after the new grant took effect.
+        write_protected(Self::ROTATION_CONTROL,&bytes)
+    }
+    fn write_slot(&self, slot:usize,value:&crate::rotation::Preferences) -> Result<()> {
+        let name=Self::SLOTS[slot];
+        atomic(&self.dir,name,&seal(value,name)?)?;
+        require(unseal::<crate::rotation::Preferences>(&self.dir,name,name)?==*value)
+    }
+    pub(super) fn clear_rotation(&mut self) -> Result<()> {
+        self.validate_control()?;
+        let empty=crate::rotation::Pointer::Cleared;
+        write_protected(Self::ROTATION_CONTROL,&serde_json::to_vec(&empty).map_err(|_|FAILED)?)?;
+        require(self.rotation_pointer()?==empty)?;
+        for name in Self::SLOTS {
+            let file=self.dir.join(name);
+            if file.try_exists().map_err(|_| FAILED)? {
+                verify_acl(&file,false)?;
+                fs::remove_file(&file).map_err(|_|FAILED)?;
+            }
+            require(!file.try_exists().map_err(|_|FAILED)?)?;
+        }
+        Ok(())
+    }
     const FAVORITES: &'static str = "task-favorites-v1.bin";
     pub(super) fn favorites(&self) -> u8 {
         unseal::<(u8, String, u8)>(&self.dir, Self::FAVORITES, Self::FAVORITES)
@@ -527,11 +606,17 @@ impl Vault {
         }
         if reset {
             let favorites = self.favorites();
+            // Re-seal only the approved current slot. A broken optional
+            // preference must not prevent an unrelated app permission reset.
+            let rotation = self.rotation().ok().flatten().and_then(|value| {
+                self.rotation_pointer().ok()?.slot().map(|slot|(slot,value))
+            });
             self.control.resetting = true;
             self.control.clean = false;
             atomic(&self.dir, STATE, &seal(&self.control, STATE)?)?;
             rotate()?;
             self.replace_favorites(favorites)?;
+            if let Some((slot,value)) = rotation { self.write_slot(slot,&value)?; }
         }
         let yesterday =
             crate::time_util::beijing_day_key(super::beijing_now() - chrono::Duration::days(1));

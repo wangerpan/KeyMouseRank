@@ -14,6 +14,9 @@ export async function acknowledgePrivacyWipe({wipeReceipt, today}: WipeSnapshot)
   clearJourneyPreferences();
   clearActions();
   ["buddy.v1", "buddy.visible.v1", "buddy.only.v1"].forEach(key => localStorage.removeItem(key));
+  window.dispatchEvent(new Event("kmr-rotation-reset"));
+  if (["buddy.v1", "buddy.visible.v1", "buddy.only.v1"].some(key=>localStorage.getItem(key)!==null))
+    throw new Error("Companion cleanup incomplete");
   const result = invoke<WipeSnapshot>("privacy_request", {request:{action:"wipeAck",token:wipeReceipt}})
     .then(current=>{if(current?.wipeReceipt) throw new Error("Cleanup still pending")})
     .finally(() => acknowledgements.delete(wipeReceipt));

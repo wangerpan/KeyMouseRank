@@ -1,3 +1,4 @@
+import { requestRotation, type Meta } from "./rotationModel";
 import { confirmAction } from "./TaskDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -26,6 +27,7 @@ interface KMRMotionUpdate {
   active: boolean;
   rest: boolean;
   status: string;
+  activityPulse?: boolean;
   presses: number;
   meters: number;
   pressGoal: number;
@@ -188,6 +190,8 @@ type Options = {
 };
 
 type Summary = {
+  frame:number;
+  activityPulse?:boolean;
   en: boolean;
   status: TrackingStatus;
   size: number;
@@ -200,7 +204,9 @@ type Summary = {
   meterGoal: number;
   rest: boolean;
   mode?: FloatingMode;
-  modeSet?: boolean;
+  gear?: CompanionGear | null;
+  hold?: boolean;
+  immediate?: boolean;
   pinned?: boolean;
   clickThrough?: boolean;
   snapEdge?: boolean;
@@ -253,22 +259,42 @@ export function validateCompanionGear(raw: unknown): CompanionGear | null {
   };
 }
 
-function readSavedCompanion(): SavedCompanion | null {
+function readLegacyCompanion(): SavedCompanion | null {
   try {
     const saved = JSON.parse(localStorage.getItem("buddy.v1") ?? "null");
     if (!saved || typeof saved !== "object") return null;
-    const gear = validateCompanionGear((saved as { gear?: unknown }).gear);
+    const raw = (saved as { gear?: Partial<CompanionGear> }).gear;
+    const gear = raw && validateCompanionGear({
+      id:raw.id,
+      hat:typeof raw.hat==="string"&&raw.hat.trim()?raw.hat:"none",
+      neck:typeof raw.neck==="string"&&raw.neck.trim()?raw.neck:"none",
+      eyes:typeof raw.eyes==="string"&&raw.eyes.trim()?raw.eyes:"none",
+      tone:Number.isInteger(Number(raw.tone))&&Number(raw.tone)>=0&&Number(raw.tone)<=4?Number(raw.tone):0,
+      finish:typeof raw.finish==="number"&&Number.isInteger(raw.finish)&&raw.finish>=0&&raw.finish<=5?raw.finish:0,
+    });
     const rawPng = (saved as { png?: unknown }).png;
     const png = typeof rawPng === "string" && rawPng.startsWith("data:image/png;base64,") ? rawPng : null;
     if (!gear && !png) return null;
     return {
-      gear,
+      gear:gear??null,
       png,
       legend: String((saved as { legend?: unknown }).legend ?? ""),
     };
   } catch {
     return null;
   }
+}
+
+// The main window keeps only the explicit, host-verified fixed look. The
+// configured flag allows a schedule without changing that sharing preference.
+let fixedLook: SavedCompanion | null = null;
+let configured = false;
+export function fixedGear() {
+  return ("__TAURI_INTERNALS__" in window ? fixedLook : readLegacyCompanion())?.gear;
+}
+function readSavedCompanion(): SavedCompanion | null {
+  if (!("__TAURI_INTERNALS__" in window)) return readLegacyCompanion();
+  return fixedLook ?? (configured ? {gear:null,png:null,legend:""} : null);
 }
 
 export function modeToCode(mode: FloatingMode): number {
@@ -298,41 +324,48 @@ function writeStoredMode(mode: FloatingMode, dispatch = true) {
   }
 }
 
-export async function enableFloatingAfterOutfitSave(): Promise<void> {
-  let buddyOnly = false;
-  try {
-    buddyOnly = localStorage.getItem("buddy.only.v1") === "true";
-  } catch {
-    buddyOnly = false;
-  }
-  const mode: FloatingMode = buddyOnly ? "buddy" : "both";
-  writeStoredMode(mode, true);
-  if ("__TAURI_INTERNALS__" in window) {
-    try {
-      await invoke("floating_options", { action: "mode", value: modeToCode(mode) });
-      await invoke("floating_options", { action: "show" });
-    } catch {
-      // Outfit save already succeeded locally; floating panel activation is best-effort.
-    }
-  }
-}
-
-export function useCompanionPortrait(revision: number | string | undefined) {
+export function useCompanionPortrait(history: number | undefined, blocked:boolean, today?:string) {
   const [portrait, setPortrait] = useState<string>();
   useEffect(() => {
-    const refresh = () => setPortrait(readSavedCompanion()?.png ?? undefined);
-    refresh();
-    const onStorage = (event: StorageEvent) => {
-      if (!event.key || event.key === "buddy.v1") refresh();
+    if (!("__TAURI_INTERNALS__" in window)) {setPortrait(readLegacyCompanion()?.png ?? undefined);return}
+    let generation=0;
+    let live=true;
+    const reset=()=>{
+      generation++;
+      fixedLook=null;
+      configured=false;
+      setPortrait(undefined);
+      window.dispatchEvent(new Event("kmr-outfit"));
     };
-    window.addEventListener("kmr-outfit", refresh);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener("kmr-outfit", refresh);
-      window.removeEventListener("storage", onStorage);
+    const refresh=async()=>{
+      if(!live||blocked||history==null) return;
+      const seq=++generation;
+      const legacy=readLegacyCompanion();
+      try {
+        const next=await requestRotation<Meta>("init",undefined,{history,legacy:legacy?.gear,legacyMode:resolveStoredMode(legacy)});
+        if(!live||seq!==generation||next.history!==history||next.today!==today)return;
+        const gear=next.fixed;
+        fixedLook=gear?{gear,png:null,legend:gear.id}:null;
+        configured=next.configured;
+        window.dispatchEvent(new Event("kmr-outfit"));
+        setPortrait(undefined);
+        if(!gear)return;
+        const {portraitOf}=await import("../studio/loader");
+        if(live&&seq===generation)setPortrait(portraitOf(gear));
+      }catch{if(live&&seq===generation)reset()}
     };
-  }, [revision]);
-  return portrait;
+    reset();
+    void refresh();
+    const off=[listen("rotation-changed",refresh),listen("rotation-reset",reset)];
+    window.addEventListener("kmr-rotation-reset",reset);
+    return ()=>{
+      live=false;
+      generation++;
+      window.removeEventListener("kmr-rotation-reset",reset);
+      off.forEach(handle=>void handle.then(fn=>fn()));
+    };
+  }, [history,blocked,today]);
+  return blocked?undefined:portrait;
 }
 
 export function CompanionDisplayControl({ en }: { en: boolean }) {
@@ -446,8 +479,8 @@ interface QueuedSurfaceOp {
 
 export function FloatingView() {
   const [data, setData] = useState<Summary>();
-  const [companion, setCompanion] = useState<SavedCompanion | null>(() => readSavedCompanion());
-  const [storedMode, setStoredMode] = useState<FloatingMode>(() => resolveStoredMode(readSavedCompanion()));
+  const lastFrame = useRef(0);
+  const [companion, setCompanion] = useState<SavedCompanion | null>(null);
   const [nativeHidden, setNativeHidden] = useState(false);
   const [docHidden, setDocHidden] = useState(() => document.hidden);
   const [sysDark, setSysDark] = useState(
@@ -473,10 +506,9 @@ export function FloatingView() {
   const motionRef = useRef<KMRMotionInstance | null>(null);
   const motionFailedRef = useRef(false);
   const aliveRef = useRef(true);
-  const syncedLegacyRef = useRef(false);
-  const lastSummaryModeRef = useRef<FloatingMode | undefined>(undefined);
+
   const companionSigRef = useRef<string>(companionSignature(companion));
-  const wearReadyRef = useRef(false);
+  const lastVisibleId = useRef<string>();
   const doubleMsRef = useRef(DEFAULT_DOUBLE_CLICK_MS);
   const lastPlaceRef = useRef<KMRMotionPlace | null>(null);
   const lastSurfaceRef = useRef<SurfaceResponse | null>(null);
@@ -484,6 +516,7 @@ export function FloatingView() {
   const lastHitRef = useRef(false);
   const pointerNearRef = useRef(false);
   const surfaceInFlightRef = useRef(false);
+  const surfaceEpoch = useRef(0);
   const pendingLayoutRef = useRef<KMRMotionBounds | null>(null);
   const gestureQueueRef = useRef<QueuedSurfaceOp[]>([]);
   const draggingRef = useRef(false);
@@ -588,8 +621,10 @@ export function FloatingView() {
 
     surfaceInFlightRef.current = true;
     const currentItem = item;
+    const epoch=surfaceEpoch.current;
     void invoke<unknown>("floating_control", { action: "surface", surface: currentItem.op })
       .then((raw) => {
+        if(epoch!==surfaceEpoch.current)return;
         const res = parseSurfaceResponse(raw);
         if (aliveRef.current && res) {
           applySurfacePlace(res);
@@ -599,7 +634,7 @@ export function FloatingView() {
         }
       })
       .catch(() => {
-        if (aliveRef.current) {
+        if (aliveRef.current && epoch===surfaceEpoch.current) {
           currentItem.onDone?.(null);
         }
       })
@@ -697,17 +732,20 @@ export function FloatingView() {
 
     surfaceInFlightRef.current = true;
     const hit = lastHitRef.current;
+    const epoch=surfaceEpoch.current;
     void invoke<unknown>("floating_control", {
       action: "surface",
       surface: { op: "poll", hit },
     })
       .then((raw) => {
-        if (!aliveRef.current || stateRef.current.hidden || stateRef.current.clickThrough) return;
+        if (epoch!==surfaceEpoch.current || !aliveRef.current || stateRef.current.hidden || stateRef.current.clickThrough) return;
         const res = parseSurfaceResponse(raw);
         if (!res) return;
         applySurfacePlace(res);
         if (downRef.current !== null || draggingRef.current) return;
-        if (res.px <= -999 || res.py <= -999) {
+        // Keep full-rate hit tests inside the canvas. The outer proximity
+        // margin only needs a single leave, including the native away sentinel.
+        if (res.px < 0 || res.py < 0 || res.px > window.innerWidth || res.py > window.innerHeight) {
           notifyPointerAway();
         } else {
           pointerNearRef.current = true;
@@ -795,31 +833,12 @@ export function FloatingView() {
     }
   }, []);
 
-  // Listen to cross-window localStorage updates (outfit saves, mode preferences).
   useEffect(() => {
-    const refreshBuddy = () => {
-      const next = readSavedCompanion();
-      const nextSig = companionSignature(next);
-      if (nextSig !== companionSigRef.current) {
-        companionSigRef.current = nextSig;
-        setCompanion(next);
-      }
-      setStoredMode(resolveStoredMode(next));
-    };
     const onStorage = (event: StorageEvent) => {
       if (event.key === "worryCrusher.link" && event.newValue === "off") motionRef.current?.signal("game-start");
-      if (!event.key || event.key.startsWith("buddy.")) {
-        refreshBuddy();
-      }
     };
     window.addEventListener("storage", onStorage);
-    window.addEventListener("kmr-outfit", refreshBuddy);
-    window.addEventListener("kmr-floating-pref", refreshBuddy);
-    return () => {
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("kmr-outfit", refreshBuddy);
-      window.removeEventListener("kmr-floating-pref", refreshBuddy);
-    };
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // Listen to native Tauri events pushed specifically to the floating window.
@@ -828,52 +847,42 @@ export function FloatingView() {
     let alive = true;
     const unlisteners = Promise.all([
       listen<Summary>("floating-summary", ({ payload }) => {
-        if (!alive) return;
+        if (!alive || !Number.isSafeInteger(payload.frame) || payload.frame<=lastFrame.current) return;
+        lastFrame.current=payload.frame;
         document.documentElement.dataset.theme = normalizeThemeId(payload.theme);
         document.documentElement.dataset.appearance = normalizeAppearanceId(payload.appearance);
         setNativeHidden(Boolean(payload.hidden));
         setData(payload);
 
-        const curCompanion = readSavedCompanion();
-        const nextSig = companionSignature(curCompanion);
-        if (nextSig !== companionSigRef.current) {
-          companionSigRef.current = nextSig;
-          setCompanion(curCompanion);
-        }
-        if (!payload.modeSet) {
-          const desired = resolveStoredMode(curCompanion);
-          setStoredMode(desired);
-          if (!syncedLegacyRef.current) {
-            syncedLegacyRef.current = true;
-            void invoke("floating_control", { action: "sync_mode", value: modeToCode(desired) }).catch(
-              () => {},
-            );
-          }
-        } else if (payload.mode) {
-          if (!curCompanion && payload.mode !== "counts") {
-            lastSummaryModeRef.current = "counts";
-            setStoredMode("counts");
-            void invoke("floating_control", { action: "sync_mode", value: 0 }).catch(() => {});
-          } else {
-            if (lastSummaryModeRef.current !== payload.mode) {
-              lastSummaryModeRef.current = payload.mode;
-              const currentStored = resolveStoredMode(curCompanion);
-              if (payload.mode !== currentStored) {
-                writeStoredMode(payload.mode, false);
-              }
-            }
-            setStoredMode(payload.mode);
-          }
-        }
+        // Hold the last drawing through an ordinary gesture, edge snap or
+        // native menu. Each subsequent summary supersedes any queued change.
+        const gear = validateCompanionGear(payload.gear);
+        const next = gear ? {gear, png:null, legend:gear.id} : null;
+        const nextSig = companionSignature(next);
+        if (nextSig === companionSigRef.current) return;
+        if (next && !payload.immediate && (payload.hold || downRef.current || draggingRef.current)) return;
+        surfaceEpoch.current++;
+        gestureQueueRef.current=[];
+        pendingLayoutRef.current=null;
+        cancelGesture();
+        lastHitRef.current=false;
+        lastLayoutRef.current=null;
+        companionSigRef.current=nextSig;
+        setCompanion(next);
       }),
-      listen<boolean>("floating-hidden", ({ payload }) => {
-        if (!alive) return;
-        const isHidden = Boolean(payload);
-        setNativeHidden(isHidden);
-        if (isHidden) {
-          cancelGesture();
-          notifyPointerAway();
-        }
+      listen<number>("floating-hidden", ({ payload }) => {
+        if (!alive || !Number.isSafeInteger(payload) || payload<=lastFrame.current) return;
+        lastFrame.current=payload;
+        setNativeHidden(true);
+        surfaceEpoch.current++;
+        gestureQueueRef.current=[];
+        pendingLayoutRef.current=null;
+        setCompanion(null);
+        setData(undefined);
+        companionSigRef.current="";
+        lastVisibleId.current=undefined;
+        cancelGesture();
+        notifyPointerAway();
       }),
       listen("floating-reset", () => {
         if (!alive) return;
@@ -911,12 +920,8 @@ export function FloatingView() {
     };
   }, [cancelGesture, notifyPointerAway, syncLayout]);
 
-  const hidden = docHidden || nativeHidden || !data;
-  const effectiveMode: FloatingMode = !companion
-    ? "counts"
-    : data?.modeSet && data.mode
-      ? data.mode
-      : storedMode;
+  const hidden = docHidden || nativeHidden || !data || (data.mode==="buddy" && !companion);
+  const effectiveMode: FloatingMode = companion ? data?.mode ?? "counts" : data?.mode==="buddy" ? "buddy" : "counts";
   const active = data?.status === "active";
   const rest = Boolean(data?.rest);
   const dark =
@@ -969,6 +974,7 @@ export function FloatingView() {
       active,
       rest,
       status: statusText,
+      activityPulse:data?.activityPulse,
       presses,
       meters,
       pressGoal: data?.pressGoal ?? 0,
@@ -987,6 +993,7 @@ export function FloatingView() {
     active,
     rest,
     statusText,
+    data?.activityPulse ? data.frame : 0,
     presses,
     meters,
     data?.pressGoal,
@@ -998,16 +1005,15 @@ export function FloatingView() {
     autoHide,
   ]);
 
-  // Signal outfit change to renderer when companion changes after initial mount.
+  // The existing wear animation lasts 870 ms. Never play it on first
+  // presentation, a resume, a repeated frame or a same-role outfit change.
   useEffect(() => {
-    if (!wearReadyRef.current) {
-      wearReadyRef.current = true;
-      return;
+    const id=!hidden && effectiveMode!=="counts" ? companion?.gear?.id : undefined;
+    if(id && lastVisibleId.current && id!==lastVisibleId.current && !reduced) {
+      motionRef.current?.signal("wear", -1);
     }
-    if (companion && !stateRef.current.hidden && stateRef.current.mode !== "counts") {
-      motionRef.current?.signal("wear", 0);
-    }
-  }, [companion]);
+    lastVisibleId.current=id;
+  }, [companion,hidden,effectiveMode,reduced]);
 
   // Measure resting visible bounds and bridge to Rust only when layout-affecting props change.
   const hasData = Boolean(data);

@@ -22,6 +22,7 @@ node Characters/build.mjs --check
 
 | 要调整的内容 | 维护位置 |
 | --- | --- |
+| 轮班互动 | [shifts.json](engine/shifts.json) 按名册 ID 保存中文上班、中文下班、英文上班、英文下班四句。重逢复用角色欢迎语。主动互动才有机会展示，自动换班和自动贴边静默。更新后全量构建 |
 | 角色名、性格、形象来源、问候、色板、配饰、版本 | [character.json](roles/C/character.json) 中 `line` 和 `hello` 的顺序为中文、英文。帽子、眼镜、颈饰和染色编号见 [wardrobe.json](engine/wardrobe.json) |
 | 衣橱、图鉴和分享卡造型 | [artwork.js](roles/C/artwork.js) 负责静态绘制，含配饰定位和表情 |
 | 桌面造型、部件形变与装扮随动 | [animation.js](roles/C/animation.js) 负责动态绘制，改轮廓时同时检查静态和动态文件 |

@@ -78,6 +78,9 @@ private final class CompanionInputOverlay: NSView {
     var onDragEnd: ((Bool) -> Void)?
     var onFallbackHover: ((Bool) -> Void)?
     var onBuildContextMenu: (() -> NSMenu?)?
+    var onInteractionEnd: (() -> Void)?
+    weak var openMenu: NSMenu?
+    var interacting: Bool { isPointerDown || isDragging || openMenu != nil || pendingTapTask != nil }
     var onNudge: ((CGFloat, CGFloat) -> Void)?
     var onKeyboardAction: (() -> Void)?
     var onReleaseKeyboardFocus: (() -> Void)?
@@ -268,6 +271,7 @@ private final class CompanionInputOverlay: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard isPointerDown else { return }
+        defer { onInteractionEnd?() }
         let wasDragging = isDragging
         let hit = downHit
         let tucked = downTucked
@@ -322,6 +326,7 @@ private final class CompanionInputOverlay: NSView {
             guard let self else { return }
             let resolvedHit = self.pendingTapHit
             self.pendingTapTask = nil
+            defer { self.onInteractionEnd?() }
             self.pendingTapCount = 0
             self.pendingTapHit = .none
             if isDouble {
@@ -390,6 +395,8 @@ private final class CompanionInputOverlay: NSView {
 
     private func showContextMenu(with event: NSEvent?) {
         guard let menu = onBuildContextMenu?() else { return }
+        openMenu = menu
+        defer { openMenu = nil; onInteractionEnd?() }
         if let event {
             NSMenu.popUpContextMenu(menu, with: event, for: self)
         } else {
@@ -463,55 +470,22 @@ private final class MotionWebDelegate: NSObject, WKNavigationDelegate, WKUIDeleg
 }
 
 private struct CompanionAssetCache {
-    private(set) var gearData: Data?
-    private(set) var imageData: Data?
-    private(set) var joyData: Data?
-    private(set) var parsedGear: [String: Any]?
-    private(set) var pngFallbackURI: String?
+    private(set) var gear: StudioGear?
+    private(set) var parsedGear: [String:Any]?
+    var imageData: Data?
+    var joyData: Data?
     private(set) var revision = 0
+    var hasCompanion: Bool { gear != nil }
 
-    var hasCompanion: Bool { parsedGear != nil || pngFallbackURI != nil }
-
-    mutating func invalidate() {
-        gearData = nil
+    mutating func replace(with next: StudioGear?) {
+        guard next != gear else { return }
+        gear = next
         imageData = nil
         joyData = nil
-        parsedGear = nil
-        pngFallbackURI = nil
         revision += 1
-    }
-
-    @discardableResult
-    mutating func reloadIfNeeded() -> Bool {
-        let nextGearData = UserDefaults.standard.data(forKey: SavedBuddy.key)
-        let nextImageData = UserDefaults.standard.data(forKey: SavedBuddy.imageKey)
-        let nextJoyData = UserDefaults.standard.data(forKey: SavedBuddy.joyKey)
-        if nextGearData == gearData && nextImageData == imageData && nextJoyData == joyData {
-            return false
+        parsedGear = next.map {
+            ["id":$0.id, "hat":$0.hat, "eyes":$0.eyes, "neck":$0.neck, "tone":$0.tone, "finish":$0.finish]
         }
-        gearData = nextGearData
-        imageData = nextImageData
-        joyData = nextJoyData
-        revision += 1
-
-        if let data = nextGearData, data.count < 4096,
-            let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let id = raw["id"] as? String, !id.isEmpty,
-            JSONSerialization.isValidJSONObject(raw)
-        {
-            parsedGear = raw
-            pngFallbackURI = nil
-        } else {
-            parsedGear = nil
-            if let png = nextImageData, png.count < 1_000_000,
-                png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
-            {
-                pngFallbackURI = "data:image/png;base64," + png.base64EncodedString()
-            } else {
-                pngFallbackURI = nil
-            }
-        }
-        return true
     }
 }
 
@@ -732,7 +706,13 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     private var lastMeasuredAssetRevision = -1
     private var lastMeasuredMode = ""
     private var lastMeasuredScaleIndex = -1
-    private var pendingWearSignal = false
+    private var pendingTransition = false
+    private var deferredChange = false
+    private var lastDay: String?
+    private var shield = false
+    private var fallbackTask: Task<Void,Never>?
+    private var fallbackRevision = -1
+    @Published private(set) var configured = false
 
     private var dragStartVisOrigin: NSPoint = .zero
     private var dragStartedTucked = false
@@ -791,8 +771,17 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         return [0.86, 1.0, 1.2][index]
     }
 
+    private var requestedDisplay: BuddyRotation.Display {
+        if sessionHidden || systemSleeping || screenLocked || shield || !activity.rotation.usable { return .protected }
+        if !options.enabled { return .off }
+        return showBuddyFlag ? .visible : .digits
+    }
+
     private var isEffectivelyHidden: Bool {
-        !options.enabled || sessionHidden || systemSleeping || screenLocked
+        // Also called from the existing pointer probe. Never read defaults,
+        // history or the roster on that path.
+        !options.enabled || sessionHidden || systemSleeping || screenLocked || shield ||
+            (lastKnownShowBuddy && lastKnownBuddyOnly && !assetCache.hasCompanion)
     }
 
     private var showBuddyFlag: Bool {
@@ -829,13 +818,13 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             options = loaded
         }
 
-        assetCache.reloadIfNeeded()
+        activity.rotation.changed = { [weak self] in self?.apply() }
         measuredSize = defaultVisibleSize(for: effectiveMode)
 
         // Upgrade migration: previously saved gear with visible flag absent and enabled panel shows both.
         if options.enabled
             && UserDefaults.standard.object(forKey: SavedBuddy.visibleKey) == nil
-            && assetCache.hasCompanion
+            && activity.rotation.usable && activity.rotation.legacy != nil
         {
             isWritingDefaults = true
             UserDefaults.standard.set(true, forKey: SavedBuddy.visibleKey)
@@ -928,14 +917,39 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
-        activity.$sessionHidden.combineLatest(activity.$presentation)
-            .map { $0 || $1 }
+        activity.$sessionHidden.combineLatest(activity.$presentation,activity.$buddyShielded)
+            .map { $0 || $1 || $2 }
             .removeDuplicates()
             .sink { [weak self] hidden in
-                self?.sessionHidden = hidden
+                guard let self else { return }
+                sessionHidden = hidden
+                if hidden { apply() }
+                else { DispatchQueue.main.async { [weak self] in self?.apply() } }
+            }.store(in:&cancellables)
+
+        activity.$privacyRevision.map { [weak self] _ in self?.activity.privacy.blocked ?? true }
+            .removeDuplicates().sink { [weak self] blocked in
+                self?.shield = blocked
                 self?.apply()
+            }.store(in:&cancellables)
+
+        activity.$historyRevision.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            // Source replacement or removal must preempt a menu or long press.
+            // A normal date rollover can wait for the current gesture to finish.
+            if lastDay == RankDay.key(), activity.rotation.plan.mode == .champion || assetCache.gear?.needsUnlocks == true {
+                withdraw()
             }
-            .store(in: &cancellables)
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }.store(in:&cancellables)
+        activity.$storageWarning.combineLatest(activity.$archiveWarning)
+            .map { [$0,$1] }.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                self?.withdraw()
+                DispatchQueue.main.async { [weak self] in self?.apply(reload:true) }
+            }.store(in:&cancellables)
+        nc.publisher(for:NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.apply(reload:true) }.store(in:&cancellables)
     }
 
     private func persistOptions() {
@@ -978,64 +992,86 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     @objc private func handleBuddySaved() {
-        let wasVisible = !isEffectivelyHidden && webReady && !useFallback
-        assetCache.invalidate()
-        assetCache.reloadIfNeeded()
-        lastKnownShowBuddy = showBuddyFlag
-        lastKnownBuddyOnly = buddyOnlyFlag
-        if wasVisible && assetCache.hasCompanion {
-            pendingWearSignal = true
-        }
-        if !options.enabled {
-            var next = options
-            next.enabled = true
-            options = next
-        } else {
-            apply()
-        }
+        apply()
     }
 
     @objc private func handleBuddyCleared() {
-        assetCache.invalidate()
-        assetCache.reloadIfNeeded()
         milestoneBaseline = nil
-        lastKnownShowBuddy = showBuddyFlag
-        lastKnownBuddyOnly = buddyOnlyFlag
-        lastKnownTucked = false
-        pendingWearSignal = false
-        fallbackGreeting = false
-        fallbackGreetingTask?.cancel()
-        fallbackGreetingTask = nil
-        apply()
+        withdraw()
+        apply(reload:true)
     }
 
     @objc private func handleDefaultsChanged() {
         guard !isWritingDefaults else { return }
-        let assetsChanged = assetCache.reloadIfNeeded()
-        let showChanged = showBuddyFlag != lastKnownShowBuddy
-        let onlyChanged = buddyOnlyFlag != lastKnownBuddyOnly
-        let langChanged = L10n.isEnglish != lastKnownEnglish
-
-        if !assetsChanged && !showChanged && !onlyChanged && !langChanged {
-            return
-        }
+        let displayChanged = showBuddyFlag != lastKnownShowBuddy || buddyOnlyFlag != lastKnownBuddyOnly
+        let languageChanged = L10n.isEnglish != lastKnownEnglish
         lastKnownShowBuddy = showBuddyFlag
         lastKnownBuddyOnly = buddyOnlyFlag
         lastKnownEnglish = L10n.isEnglish
-        if langChanged {
-            inputOverlay?.updateAccessibilityCopy()
-        }
-        if !assetCache.hasCompanion {
-            fallbackGreeting = false
-            lastKnownTucked = false
-        } else if assetsChanged && webReady && !useFallback && !isEffectivelyHidden {
-            pendingWearSignal = true
-        }
-        if showChanged || onlyChanged || assetsChanged {
-            apply()
-        } else {
-            syncState()
-        }
+        if languageChanged { inputOverlay?.updateAccessibilityCopy() }
+        if displayChanged { apply() }
+        else if languageChanged { syncState() }
+    }
+
+    private func replaceGear(_ gear: StudioGear?) {
+        guard gear != assetCache.gear else { return }
+        let animate = panel?.isVisible == true && !isReducedMotion && webReady && !useFallback &&
+            gear != nil && assetCache.gear != nil && gear?.id != assetCache.gear?.id
+        fallbackGreetingTask?.cancel()
+        fallbackGreetingTask = nil
+        fallbackGreeting = false
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        measureGeneration += 1
+        probeGeneration += 1
+        probeInFlight = false
+        lastProbeHit = .none
+        lastPlacedState = nil
+        hasMeasuredSize = false
+        assetCache.replace(with:gear)
+        pendingTransition = animate
+        inputOverlay?.cancelInteraction(notifyCancel:false)
+        if gear == nil { lastKnownTucked = false }
+    }
+
+    private func withdraw() {
+        deferredChange = false
+        panel?.orderOut(nil)
+        timer = nil
+        stopProbeTimer(sendLeaveProbe:false)
+        inputOverlay?.openMenu?.cancelTracking()
+        inputOverlay?.clearFallbackHoverIfNeeded()
+        inputOverlay?.cancelInteraction(notifyCancel:true)
+        releaseKeyboardFocus()
+        replaceGear(nil)
+        pendingTransition = false
+        mountGeneration += 1
+        measureGeneration += 1
+        webView?.stopLoading()
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
+        webView?.removeFromSuperview()
+        webView = nil
+        webDelegate = nil
+        webLoaded = false
+        webReady = false
+        fallbackHost?.removeFromSuperview()
+        fallbackHost = nil
+        lastPushedFingerprint = nil
+        lastPlacedState = nil
+    }
+
+    private func finishDeferredChange() {
+        if deferredChange && !dragging && inputOverlay?.interacting != true { apply() }
+    }
+
+    private func transition() {
+        guard !isReducedMotion, !isEffectivelyHidden, panel?.isVisible == true, let layer = webView?.layer else { return }
+        let fade = CABasicAnimation(keyPath:"opacity")
+        fade.duration = 0.32
+        fade.fromValue = 0.35
+        fade.toValue = 1.0
+        layer.add(fade,forKey:"companionTransition")
     }
 
     // MARK: - Panel & WebView Lifecycle
@@ -1090,6 +1126,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         overlay.onDragEnd = { [weak self] cancelled in self?.handleDragEnd(cancelled: cancelled) }
         overlay.onFallbackHover = { [weak self] _ in self?.handleFallbackHover() }
         overlay.onBuildContextMenu = { [weak self] in self?.buildContextMenu() }
+        overlay.onInteractionEnd = { [weak self] in self?.finishDeferredChange() }
         overlay.onNudge = { [weak self] dx, dy in self?.nudgeBy(dx: dx, dy: dy) }
         overlay.onKeyboardAction = { [weak self] in self?.handleKeyboardAction() }
         overlay.onReleaseKeyboardFocus = { [weak self] in self?.releaseKeyboardFocus() }
@@ -1217,6 +1254,10 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             in: .page
         ) { [weak self] result in
             guard let self, self.mountGeneration == expectedGen, !self.useFallback else { return }
+            guard self.assetCache.revision == measuredAssetRev, self.effectiveMode == measuredMode else {
+                self.mountMotionStage()
+                return
+            }
             if case .success(let value) = result,
                 let dict = value as? [String: Any],
                 (dict["ok"] as? Bool) == true
@@ -1236,9 +1277,9 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
                     self.needsPostMountSync = false
                     self.syncState(force: true)
                 }
-                if self.pendingWearSignal {
-                    self.pendingWearSignal = false
-                    self.sendSignal("wear", value: 0)
+                if self.pendingTransition {
+                    self.pendingTransition = false
+                    self.transition()
                 }
                 self.updateMouseIgnoreForCurrentState()
                 self.updateProbeTimerState()
@@ -1293,6 +1334,21 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func ensureFallbackHost() {
         guard let container = containerView, let overlay = inputOverlay else { return }
+        if let gear = assetCache.gear, fallbackRevision != assetCache.revision {
+            let revision = assetCache.revision
+            fallbackRevision = revision
+            fallbackTask = Task { [weak self] in
+                let painter = CardRasterizer()
+                defer { painter.clear() }
+                let portrait = try? await painter.portrait(gear)
+                let joy = try? await painter.portrait(gear,joy:true)
+                guard let self, !Task.isCancelled, !isEffectivelyHidden, useFallback,
+                      revision == assetCache.revision else { return }
+                assetCache.imageData = portrait
+                assetCache.joyData = joy
+                syncState(force:true)
+            }
+        }
         if fallbackHost == nil {
             let host = NSHostingView(rootView: makeFallbackView())
             host.sizingOptions = []
@@ -1329,26 +1385,25 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         panel.ignoresMouseEvents = (lastProbeHit == .none)
     }
 
-    private func apply() {
-        if isEffectivelyHidden {
-            timer = nil
-            stopProbeTimer(sendLeaveProbe: true)
-            inputOverlay?.clearFallbackHoverIfNeeded()
-            inputOverlay?.cancelInteraction(notifyCancel: true)
-            releaseKeyboardFocus()
-            if webReady {
-                syncState(force: true)
-            }
-            panel?.orderOut(nil)
-            if !options.enabled {
-                clickThrough = false
-            }
+    private func apply(reload: Bool = false) {
+        let display = requestedDisplay
+        let next = activity.rotation.refresh(display,reload:reload)
+        lastDay = RankDay.key()
+        if configured != activity.rotation.hasCompanion { configured = activity.rotation.hasCompanion }
+        if display == .protected || display == .off || (display == .visible && buddyOnlyFlag && next == nil) {
+            withdraw()
+            if !options.enabled { clickThrough = false }
             return
         }
-
-        assetCache.reloadIfNeeded()
+        if display == .visible && next != assetCache.gear && (dragging || inputOverlay?.interacting == true) {
+            deferredChange = true
+            return
+        }
+        deferredChange = false
+        replaceGear(next)
         ensurePanelCreated()
         guard let panel else { return }
+        if webView == nil && !useFallback { setupStageView() }
 
         syncPanelAppearanceOnly()
 
@@ -1396,18 +1451,14 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func handleTick() {
         guard !isEffectivelyHidden else { return }
-        if assetCache.reloadIfNeeded() {
-            if webReady && !useFallback && assetCache.hasCompanion {
-                pendingWearSignal = true
-            }
-            apply()
-            return
-        }
+        if deferredChange { finishDeferredChange(); return }
         let state = currentSnapshot()
         if !dragging && inputOverlay?.isPointerDown != true {
             syncState(snapshot: state)
         }
-        checkMilestonesIfNeeded(active: state.active, rest: state.rest, mode: state.mode)
+        if state.mode != "counts" {
+            checkMilestonesIfNeeded(active: state.active, rest: state.rest, mode: state.mode)
+        }
     }
 
     // MARK: - Snapshot & Payload
@@ -1465,7 +1516,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             rest: s.rest,
             status: s.status,
             presses: s.presses,
-            metersDeci: Int((s.meters * 10.0).rounded()),
+            metersDeci: s.mode == "buddy" ? 0 : Int((s.meters * 10.0).rounded()),
             pressGoal: s.goals.dailyPressGoal,
             meterGoalDeci: Int((s.goals.dailyCursorGoalMeters * 10.0).rounded()),
             reduced: isReducedMotion,
@@ -1475,23 +1526,24 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             autoHide: options.autoHide)
     }
 
-    private func makePayload(snapshot: ActivitySnapshot? = nil) -> [String: Any] {
+    private func makePayload(snapshot: ActivitySnapshot? = nil, activityPulse: Bool = false) -> [String: Any] {
         let s = snapshot ?? currentSnapshot()
-        let gearValue: Any = assetCache.parsedGear ?? NSNull()
-        let pngValue: Any = (assetCache.parsedGear == nil ? assetCache.pngFallbackURI : nil) ?? NSNull()
+        let gearValue: Any = s.mode == "counts" ? NSNull() : (assetCache.parsedGear ?? NSNull())
+        let numbers = s.mode != "buddy" && !isEffectivelyHidden
         return [
             "gear": gearValue,
-            "png": pngValue,
+            "png": NSNull(),
             "mode": s.mode,
             "en": L10n.isEnglish,
             "dark": isDarkAppearance,
             "active": s.active,
             "rest": s.rest,
             "status": s.status,
-            "presses": s.presses,
-            "meters": s.meters,
-            "pressGoal": s.goals.dailyPressGoal,
-            "meterGoal": s.goals.dailyCursorGoalMeters,
+            "presses": numbers ? s.presses : 0,
+            "meters": numbers ? s.meters : 0,
+            "pressGoal": numbers ? s.goals.dailyPressGoal : 0,
+            "meterGoal": numbers ? s.goals.dailyCursorGoalMeters : 0,
+            "activityPulse": activityPulse,
             "reduced": isReducedMotion,
             "hidden": isEffectivelyHidden,
             "scale": Double(scale),
@@ -1502,9 +1554,10 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func makeFallbackView(snapshot: ActivitySnapshot? = nil) -> FallbackSummary {
         let s = snapshot ?? currentSnapshot()
-        let words = UserDefaults.standard.stringArray(forKey: SavedBuddy.helloKey)
+        let role = assetCache.gear?.id
+        let words = role.flatMap { BuddyRoster.byID[$0] }.flatMap { BuddyLabel.catalog[$0]?.hello }
         let hello = L10n.t(words?.first ?? "你好！", words?.last ?? "Hello!")
-        let legend = UserDefaults.standard.string(forKey: SavedBuddy.legendKey) ?? ""
+        let legend = BuddyRoster.label(role)
         return FallbackSummary(
             mode: s.mode,
             imageData: assetCache.imageData,
@@ -1524,6 +1577,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     private func syncState(snapshot: ActivitySnapshot? = nil, force: Bool = false) {
+        guard !isEffectivelyHidden else { return }
         let s = snapshot ?? currentSnapshot()
         if useFallback {
             ensureFallbackHost()
@@ -1542,26 +1596,31 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             || options.size != lastMeasuredScaleIndex
         guard force || fp != lastPushedFingerprint || needsMeasure else { return }
 
+        let pulse = lastPushedFingerprint.map {
+            fp.mode == "buddy" && $0.mode == fp.mode && $0.assetRevision == fp.assetRevision &&
+                $0.active && fp.active && !$0.hidden && !fp.hidden &&
+                !$0.rest && !fp.rest && fp.presses > $0.presses
+        } ?? false
         lastPushedFingerprint = fp
-        let payload = makePayload(snapshot: s)
+        let payload = makePayload(snapshot: s, activityPulse: pulse)
 
         if needsMeasure {
             let assetRev = assetCache.revision
             let mode = s.mode
             let scaleIdx = options.size
-            let triggerWear = pendingWearSignal
-            pendingWearSignal = false
+            let animateChange = pendingTransition
+            pendingTransition = false
             pushPayloadAndMeasure(
                 payload,
                 assetRevision: assetRev,
                 mode: mode,
                 scaleIndex: scaleIdx,
-                triggerWear: triggerWear)
+                animateChange: animateChange)
         } else {
             pushPayloadToWeb(payload)
-            if pendingWearSignal {
-                pendingWearSignal = false
-                sendSignal("wear", value: 0)
+            if pendingTransition {
+                pendingTransition = false
+                transition()
             }
         }
     }
@@ -1581,7 +1640,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         assetRevision: Int,
         mode: String,
         scaleIndex: Int,
-        triggerWear: Bool
+        animateChange: Bool
     ) {
         guard let webView, webReady, !useFallback else { return }
         measureGeneration += 1
@@ -1615,8 +1674,8 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             } else {
                 self.placeAtomically(on: self.preferredScreen(), forcePlace: true)
             }
-            if triggerWear {
-                self.sendSignal("wear", value: 0)
+            if animateChange {
+                self.transition()
             }
         }
     }
@@ -1729,10 +1788,9 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         guard !dragging else { return }
 
         let mouse = NSEvent.mouseLocation
-        let margin = max(96.0, 120.0 * scale)
-        let proximityFrame = panel.frame.insetBy(dx: -margin, dy: -margin)
-
-        if !proximityFrame.contains(mouse) {
+        // The bridge rejects coordinates outside the canvas. Send a single leave
+        // there, while preserving the full input cadence on entry and during drag.
+        if !panel.frame.contains(mouse) {
             if lastProbeHit != .none {
                 lastProbeHit = .none
                 if !clickThrough {
@@ -1784,7 +1842,8 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
                 if let tucked = dict["tucked"] as? Bool {
                     self.lastKnownTucked = tucked
                 }
-                panel.ignoresMouseEvents = (hit == .none)
+                let ignore = hit == .none
+                if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
             }
         }
     }
@@ -2499,6 +2558,18 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
             keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
+        let schedule = menu.addItem(withTitle:L10n.t("打开轮班…","Open rotation…"), action:#selector(menuOpenRotation),keyEquivalent:"")
+        schedule.target = self
+        if let id = assetCache.gear?.id, activity.rotation.editable {
+            let item = menu.addItem(withTitle:L10n.t("今天固定此伙伴…","Pin for today…"),action:#selector(menuPin(_:)),keyEquivalent:"")
+            item.target = self
+            item.representedObject = BuddyRotation.Route(stamp:activity.rotation.stamp,pin:id)
+        }
+        if activity.rotation.plan.pin != nil {
+            let item = menu.addItem(withTitle:L10n.t("取消今天固定","Unpin for today"),action:#selector(menuUnpin(_:)),keyEquivalent:"")
+            item.target = self
+            item.representedObject = activity.rotation.stamp
+        }
 
         let greetItem = NSMenuItem(
             title: L10n.t("打个招呼", "Say hello"),
@@ -2517,7 +2588,7 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
         let modeParent = NSMenuItem(title: L10n.t("显示内容", "Display"), action: nil, keyEquivalent: "")
         let modeMenu = NSMenu()
         modeMenu.autoenablesItems = false
-        let hasCompanion = assetCache.hasCompanion
+        let hasCompanion = configured
         let currentModeTag = showBuddyFlag && hasCompanion ? (buddyOnlyFlag ? 1 : 2) : 0
         let modeEntries: [(String, Int, Bool)] = [
             (L10n.t("仅数字", "Counters only"), 0, true),
@@ -2658,6 +2729,22 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
     @objc private func menuOpenCompanions() { openCompanionsTab() }
     @objc private func menuGreet() { handleKeyboardAction() }
 
+    @objc private func menuOpenRotation() {
+        guard !isEffectivelyHidden else { return }
+        (NSApp.delegate as? AppController)?.openRotation()
+    }
+
+    @objc private func menuPin(_ item: NSMenuItem) {
+        guard !isEffectivelyHidden, let route = item.representedObject as? BuddyRotation.Route else { return }
+        (NSApp.delegate as? AppController)?.openRotation(request:route)
+    }
+
+    @objc private func menuUnpin(_ item: NSMenuItem) {
+        guard !isEffectivelyHidden, let stamp = item.representedObject as? BuddyRotation.Stamp else { return }
+        do { try activity.rotation.pin(nil,from:stamp) }
+        catch { menuOpenRotation() }
+    }
+
     @objc private func menuSetMode(_ sender: NSMenuItem) {
         let show = sender.tag != 0
         let solo = sender.tag == 1
@@ -2717,15 +2804,11 @@ final class FloatingPanel: NSObject, ObservableObject, NSWindowDelegate {
 
 struct CompanionDisplayControl: View {
     @ObservedObject var panel: FloatingPanel
-    @AppStorage(SavedBuddy.key) private var gear = Data()
-    @AppStorage(SavedBuddy.imageKey) private var image = Data()
     @AppStorage(SavedBuddy.visibleKey) private var showBuddy = false
     @AppStorage(SavedBuddy.modeKey) private var buddyOnly = false
 
-    private var hasCompanion: Bool { !gear.isEmpty || !image.isEmpty }
-
     var body: some View {
-        if hasCompanion {
+        if panel.configured {
             if panel.options.enabled && showBuddy {
                 Menu {
                     Button { buddyOnly = true } label: {
@@ -2764,8 +2847,6 @@ struct CompanionDisplayControl: View {
 struct FloatingSettings: View {
     @ObservedObject var panel: FloatingPanel
     @State private var confirming = false
-    @AppStorage(SavedBuddy.key) private var savedGear = Data()
-    @AppStorage(SavedBuddy.imageKey) private var savedImage = Data()
     @AppStorage(SavedBuddy.visibleKey) private var showBuddy = false
     @AppStorage(SavedBuddy.modeKey) private var buddyOnly = false
     @AppStorage("buddy.suggestions.v1") private var suggestions = true
@@ -2782,8 +2863,8 @@ struct FloatingSettings: View {
                 Text(L10n.t("伙伴", "Buddy")).tag(1)
                 Text(L10n.t("伙伴与数字", "Both")).tag(2)
             }.pickerStyle(.segmented)
-            if showBuddy && savedGear.isEmpty && savedImage.isEmpty {
-                Text(L10n.t("请先在桌面伙伴中保存搭配。", "Save a companion outfit first.")).font(.caption)
+            if showBuddy && !panel.configured {
+                Text(L10n.t("请先在桌面伙伴中设置固定伙伴或轮班。", "Set a fixed companion or a rotation first.")).font(.caption)
             }
             HStack {
                 Picker(L10n.t("大小", "Size"), selection: $panel.options.size) {

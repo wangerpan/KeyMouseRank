@@ -1,4 +1,5 @@
 import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {flushSync} from "react-dom";
 import {listen} from "@tauri-apps/api/event";
 import {displayKeyName} from "../i18n";
 import {Privacy,type PrivacyOptions} from "./Privacy";
@@ -20,6 +21,7 @@ type State=Query&{
 type Buddy={id:string;zh:string;en:string;line:string[];hello:string[]};
 const buddies:Record<string,Buddy>=names;
 const initial=(o:PrivacyOptions):State=>({
+  pinned:o.from && o.from===o.to && ["board","weekly","keyWeek"].includes(o.page)?monday(o.from):undefined,
   page:o.page,id:o.id,scan:o.page==="keyWeek",metric:o.metric??(o.page==="reverse"?"left":"keys"),
   period:o.from&&o.to?"custom":o.page==="compare"?"d30":"today",from:o.from??"",to:o.to??"",
   ids:o.page==="compare"&&o.id?[o.id]:[],search:"",category:"",stars:false,mode:-1,
@@ -59,10 +61,13 @@ export function NativeInsights({options,onAction}:ToolProps){
   const root=useRef<HTMLDivElement>(null);
   const epoch=useRef(0);
   const protectedView=useRef(false);
+  const journalApps=options.page==="apps"&&!!options.from&&options.from===options.to;
+  const [journalReveal,reveal]=useState(false);
+  const anonymous=journalApps&&!journalReveal;
   const manages=page==="access"||page==="local";
   const {period:span,from,to,pinned,ids,scan}=v;
   const query:Query={page,id,period:span,from,to,pinned,ids,scan};
-  const key=JSON.stringify(query);
+  const key=JSON.stringify([query,anonymous]);
   const s=loaded?.key===key?loaded.data:undefined;
   const today=s?.today??loaded?.data.today;
   const p=today?period(today,pinned):undefined;
@@ -71,6 +76,31 @@ export function NativeInsights({options,onAction}:ToolProps){
   const weekly=weeklyViews.includes(page);
   const chart=useMemo(()=>history&&p?board(history,p,scan,page==="keyWeek"?id:undefined):undefined,
     [history,p?.start,p?.end,scan,page,id]);
+
+  function resetJournal(){
+    if(!journalApps||protectedView.current)return;
+    epoch.current++;
+    stack.current=[];returning.current=undefined;
+    load(undefined);fail(undefined);reveal(false);set(initial(options));reload(n=>n+1);
+  }
+  useLayoutEffect(()=>{
+    if(!journalApps)return;
+    let active=true;
+    const clear=()=>{if(active)flushSync(resetJournal)};
+    const visibility=()=>{if(document.hidden)clear()};
+    // Keep this listener stable while a change discards and reloads the query.
+    const changed=listen("privacy-changed",clear).catch(()=>undefined);
+    window.addEventListener("blur",clear);
+    window.addEventListener("kmr-anonymize",clear);
+    document.addEventListener("visibilitychange",visibility);
+    return ()=>{
+      active=false;
+      void changed.then(stop=>stop?.());
+      window.removeEventListener("blur",clear);
+      window.removeEventListener("kmr-anonymize",clear);
+      document.removeEventListener("visibilitychange",visibility);
+    };
+  },[journalApps,options.from]);
 
   useLayoutEffect(()=>{
     const header={action:"header" as const,page,nested:stack.current.length>0};
@@ -103,8 +133,9 @@ export function NativeInsights({options,onAction}:ToolProps){
       try{
         const next=await readInsights(query,async request=>{
           if(!alive())throw Error("Expired");
-          const result=await privacyRequest<Snapshot>(request);
+          const result=await privacyRequest<Snapshot>(anonymous?{...request,anonymousNames:true}:request);
           if(!alive())throw Error("Expired");
+          if(anonymous&&result.apps)result.apps=result.apps.map((a,i)=>({...a,name:t("应用 ","App ")+(i+1)}));
           return result;
         },cache);
         if(!alive())return;
@@ -128,7 +159,7 @@ export function NativeInsights({options,onAction}:ToolProps){
       protectedView.current=true;concealed=true;epoch.current++;cache=undefined;load(undefined);stack.current=[];returning.current=undefined;
       set(initial(options));void callback.current({action:"weekClose"});
     }
-    const subscriptions=["privacy-changed","privacy-hidden","privacy-session-locked","activity-tick"].map(name=>
+    const subscriptions=[...(journalApps?[]:["privacy-changed"]),"privacy-hidden","privacy-session-locked","activity-tick"].map(name=>
       listen(name,()=>{
         if(!alive())return;
         if(name==="activity-tick"){
@@ -144,7 +175,7 @@ export function NativeInsights({options,onAction}:ToolProps){
       document.removeEventListener("visibilitychange",refresh);window.clearTimeout(timer);
       subscriptions.forEach(unsub=>void unsub.then(stop=>stop?.()));
     };
-  },[key,retry]);
+  },[key,retry,options.en]);
   function go(destination:Page,app?:string,m?:string){
     const container=root.current?.closest(".content-scroll");
     const focus=(document.activeElement as HTMLElement|null)?.dataset.insight;
@@ -446,7 +477,7 @@ export function NativeInsights({options,onAction}:ToolProps){
     write(true);
     try{
       const result=await privacyRequest<Snapshot>({action:"rule",id:app.id,mode:app.mode,short:!!app.short,confirmed:true,
-        star:!app.star,revision:s.revision,page:"apps",currentDay:true});
+        star:!app.star,revision:s.revision,page:"apps",currentDay:true,anonymousNames:anonymous});
       if(!result.today||result.protected)throw Error("Expired");
       if(epoch.current===token)reload(n=>n+1);
     }catch{if(epoch.current===token)fail("save")}
@@ -473,6 +504,11 @@ export function NativeInsights({options,onAction}:ToolProps){
     if(!reverse)visible.sort((a,b)=>Number(!!b.app.star)-Number(!!a.app.star));
     const total=sum(all.map(r=>r.total??0));
     return card(reverse?t("操作分布","Distribution"):t("应用统计","App statistics"),<>
+      {journalApps&&!reverse&&<div className="r3-row">
+        <small className="r3-muted r3-grow">{t("切出窗口或返回手账后恢复匿名。","Leaving this window or returning hides names.")}</small>
+        {journalReveal?action(t("恢复匿名","Hide names"),resetJournal):
+          action(t("临时显示名称","Show names"),()=>{if(document.hasFocus()&&!document.hidden)reveal(true)})}
+      </div>}
       <div className="r3-row">
         {measures(options)}
         {!reverse&&<>

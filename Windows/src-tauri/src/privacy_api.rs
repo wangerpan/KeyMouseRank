@@ -14,6 +14,7 @@ fn dismiss_secondary_windows(app: &tauri::AppHandle) {
         let _ = win.destroy();
     }
     if let Some(win) = app.get_webview_window("floating") {
+        let _ = win.emit_to("floating", "floating-hidden", crate::floating::next_frame());
         let _ = win.hide();
     }
 }
@@ -237,7 +238,15 @@ pub async fn privacy_request(
                 if request["confirmed"] != true {
                     return Err("请确认本机清除范围。".into());
                 }
+                if request["rotationScope"]!=eng.rotation.cleanup() || request["today"]!=today_key() {
+                    return Err("伙伴设置或日期已变化，请重新核对清理范围。".into());
+                }
                 eng.start_clear(extended)?;
+            }
+            dismiss_secondary_windows(&app);
+            let _ = app.emit_to("main", "rotation-reset", ());
+            if let Some(win) = app.get_webview_window("floating") {
+                win.destroy().map_err(|_| "浮窗清理未完成，请重试。")?;
             }
             if extended {
                 state.friends.lock().await.block_scores()?;
@@ -312,6 +321,9 @@ pub async fn privacy_request(
     let folder = eng.settings.sync_folder.is_some();
     let revision = eng.privacy.revision;
     let mut reply = eng.privacy.snapshot(&request, unavailable, folder);
+    if request["page"]=="local" && reply["protected"]!=true {
+        reply["rotationScope"]=eng.rotation.cleanup();
+    }
     if eng.privacy.revision != revision {
         // A lazy archive read can reveal a protection failure, before another input arrives.
         eng.apply_privacy();

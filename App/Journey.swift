@@ -5,6 +5,9 @@ import SwiftUI
 // MARK: - Core Pure Engine API
 
 struct JourneyState: Equatable {
+    static func countsForWardrobe(_ day: String, row: DailyActivity, today: String) -> Bool {
+        day < today && JourneyAnalysis.isCanonicalDay(day) && JourneyAnalysis.isRecordedDay(row)
+    }
     let dates: [String]
     let level: Int
     let earned: [String: String] // rule id -> ISO day
@@ -2807,6 +2810,14 @@ enum MedalActions {
         return (try? JSONDecoder().decode(Progress.self, from: data))?.dates ?? [:]
     }
     static var earned: [String: String] { progress.dates }
+    // Explicit, dated local actions only. Never infer a date from the current
+    // gallery or recompute achievements from a combined device history.
+    static func journalTitles(on day: String, dates: [String:String]) -> [String] {
+        [29,30,37,38,39,40,41,46,47,48].compactMap { number in
+            let id = "collection.\(number)"
+            return dates[id] == day ? JourneyRule.byID[id]?.title : nil
+        }
+    }
     static func clear() { UserDefaults.standard.removeObject(forKey: key) }
     static func mark(_ number: Int, day: String) {
         if earned["collection.\(number)"] == nil { change { $0.mark(number, day) } }

@@ -103,7 +103,23 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class MainWorkspaceModel: ObservableObject {
-    @Published var selectedTab: MainTab = .today { didSet { insight = nil; privacy = nil; privacyFocus = nil; returnControl = nil; sourceTab = nil; parentTool = nil; returningInsight = nil } }
+    // The retained NSWindow must not keep a dashboard subscribed to live inputs.
+    @Published var windowClosed = false
+    @Published var selectedTab: MainTab = .today {
+        didSet {
+            insight = nil; privacy = nil; privacyFocus = nil; returnControl = nil
+            sourceTab = nil; parentTool = nil; returningInsight = nil
+            historySession = HistorySession()
+        }
+    }
+    var historySession = HistorySession()
+
+    func openJournalCollection(_ tab: MainTab) {
+        let session = historySession
+        selectedTab = tab
+        historySession = session
+        sourceTab = .history
+    }
     @Published var insight: InsightTab?
     @Published var privacy: PrivacyRoute? {
         didSet { visibleTool = privacy?.page; toolModal = false; toolBack = nil }
@@ -153,7 +169,11 @@ final class MainWorkspaceModel: ObservableObject {
         }
         else if privacy?.page == "weekly" && returnControl == nil { selectedTab = .report }
         else if privacy != nil { privacy = nil }
-        else if let sourceTab { selectedTab = sourceTab }
+        else if let sourceTab {
+            let session = historySession
+            selectedTab = sourceTab
+            if sourceTab == .history { historySession = session }
+        }
     }
     var toolTitle: String {
         switch visibleTool {
@@ -450,7 +470,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationWillTerminate(_ notification: Notification) { activity.shutdown(clean: friends.canFinishPrivately) }
 
-    func openPrivacy(_ page: String = "center", id: String? = nil, metric: String? = nil, source: String? = nil, homeFocus: String? = nil, completionDay: String? = nil) {
+    func openPrivacy(_ page: String = "center", id: String? = nil, metric: String? = nil, source: String? = nil, homeFocus: String? = nil, completionDay: String? = nil, journalDay: String? = nil) {
         guard !activity.presentation && !activity.sessionHidden else { return }
         popover.performClose(nil)
         if workspace.insight != nil { workspace.insight = nil }
@@ -463,7 +483,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if page != "detail" { activity.privacy.discardSurface() }
         workspace.returnControl = source
         workspace.privacyFocus = homeFocus
-        workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric, completionDay:completionDay, navigationID:UUID())
+        workspace.privacy = PrivacyRoute(page: page, id: id, metric: metric, completionDay:completionDay,
+                                         journalDay:journalDay, navigationID:UUID())
         showMainWindow()
     }
     private func stopwatchMenu() -> NSMenuItem {
@@ -611,6 +632,12 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func openCompanions() { showMainWindow(tab: .companions) }
+    func openRotation(request: BuddyRotation.Route? = nil) {
+        guard activity.rotation.usable, mainWindow?.attachedSheet == nil else { return }
+        activity.rotation.route = request ?? BuddyRotation.Route(stamp:activity.rotation.stamp,pin:nil)
+        if workspace.selectedTab != .companions || workspace.privacy != nil { showMainWindow(tab:.companions) }
+        else { showMainWindow() }
+    }
     @objc private func handleOpenCompanions() { openCompanions() }
 
     func close(_ screen: Screen) {
@@ -620,8 +647,14 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func showMainWindow(tab: MainTab? = nil) {
         if let tab { workspace.selectedTab = tab }
+        let reopening = workspace.windowClosed
+        if reopening { workspace.windowClosed = false }
         let window = mainWindow ?? makeMainWindow()
         mainWindow = window
+        if reopening {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.recalculateKeyViewLoop()
+        }
         if window.isKeyWindow && window.isVisible && !window.isMiniaturized { return }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -641,6 +674,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         window.setContentSize(Self.defaultContentSize(on: screen))
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
             .sink { [weak self] _ in
+                self?.workspace.windowClosed = true
                 self?.activity.privacy.discardDrafts()
                 self?.workspace.selectedTab = .today
                 self?.workspace.homeID = UUID()
@@ -882,7 +916,7 @@ struct MainWorkspaceView: View {
     var body: some View {
         if activity.presentation || activity.sessionHidden {
             PrivacyCurtain(activity: activity, friends: friends)
-        } else {
+        } else if !workspace.windowClosed {
             workspaceContent
         }
     }
@@ -911,6 +945,9 @@ struct MainWorkspaceView: View {
         .onChange(of: workspace.selectedTab) { _ in activity.privacy.discardSurface() }
         .onChange(of:workspace.privacy) { value in
             if value == nil { activity.privacy.discardSurface() }
+        }
+        .onChange(of:activity.privacy.blocked) { blocked in
+            if blocked && workspace.historySession.journal { workspace.selectedTab = .today }
         }
         .navigationSplitViewStyle(.balanced)
         .tint(theme.current.primary)
@@ -959,7 +996,8 @@ struct MainWorkspaceView: View {
     }
 
     private func entry(_ key:String,_ title:String,_ icon:String,action:@escaping () -> Void) -> some View {
-        SidebarTabButton(label:title,symbol:icon,companion:key=="collection",selected:workspace.section==key,accent:theme.current.primary) {
+        SidebarTabButton(label:title,symbol:icon,companion:key=="collection" && !activity.privacy.blocked && !activity.buddyShielded,
+                         selected:workspace.section==key,accent:theme.current.primary) {
             guard workspace.section != key || workspace.insight != nil else { return }
             action()
         }
@@ -1131,14 +1169,13 @@ struct MainWorkspaceView: View {
                 JourneyScreen(activity: activity, theme: theme.current)
             }
         case .companions:
-            ShareView(activity: activity, theme: theme.current, template: "closet")
-                .id(theme.current)
+            CompanionPage(controller:controller,rotation:activity.rotation,theme:theme.current)
         case .today:
             TodayDashboardView(activity: activity, theme: theme, controller: controller).id(workspace.homeID)
         case .rhythm:
             RhythmView(activity: activity, theme: theme.current)
         case .history:
-            HistoryView(activity: activity, controller: controller, theme: theme.current)
+            HistoryView(activity: activity, controller: controller, theme: theme.current, session:workspace.historySession)
         case .report:
             PersonalReportView(activity: activity, theme: theme.current, openWeekly: { controller.openPrivacy("weekly",source:"weekly") }, period:$reportPeriod, offset:$reportOffset)
         case .atlas:
@@ -1371,7 +1408,7 @@ struct TodayDashboardView: View {
                                          unlockedShortcuts:activity.unlockedShortcuts.count,totalShortcuts:ShortcutCatalog.count,theme:activeTheme)
                         NativeTaskStrip(activity:activity,controller:controller)
                     }
-                    NativeHomeRanking(activity:activity, friends:controller.friends, controller:controller)
+                    NativeHomeRanking(activity:activity, controller:controller)
                     HStack(spacing:18) {
                         Button { controller.workspace.fromToday(.report) } label: {
                             Label(L10n.t("周期报告","Reports"),systemImage:"chart.bar.doc.horizontal")

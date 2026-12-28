@@ -1177,6 +1177,34 @@ extension KeyMouseRankTests {
 }
 
 extension KeyMouseRankTests {
+    @MainActor func testHomeRankingBoundedAndAnonymous() throws {
+        let privacy = AppPrivacy(persistent:false)
+        let date = RankDay.key()
+        var config = AppPolicy(enabled:true)
+        for i in 0..<9 {
+            let row = AppDay(keys:i / 2, left:8-i, middle:1, right:2, meters:Double(i))
+            config.apps["fake-\(i)"] = LocalApplication(identity:appSample(UInt8(i+1)),
+                rows:[date:row, "2000-01-01":AppDay(keys:1000)])
+        }
+        try privacy.persist(config)
+        let result = privacy.homeRanking(metric:"keys",reveal:false)
+        XCTAssertEqual(result.total,9)
+        XCTAssertEqual(result.rows.map(\.value),[4,3,3,2,2])
+        XCTAssertTrue(result.rows.allSatisfy { $0.name.isEmpty && !$0.id.hasPrefix("fake-") })
+        let expected = privacy.snapshot(["page":"home"]).r3List("apps")
+        XCTAssertEqual(result.rows.map(\.id),[8,6,7,4,5].map { expected[$0].r3Text("id") })
+        let shown = privacy.homeRanking(metric:"keys",reveal:true)
+        XCTAssertEqual(result.rows.map(\.id),shown.rows.map(\.id))
+        XCTAssertTrue(shown.rows.allSatisfy { !$0.name.isEmpty })
+        XCTAssertEqual(privacy.homeRanking(metric:"clicks",reveal:false).rows.map(\.value),[11,10,9,8,7])
+        XCTAssertEqual(privacy.homeRanking(metric:"meters",reveal:false).rows.map(\.value),[8,7,6,5,4])
+        privacy.discardSurface()
+        XCTAssertNotEqual(result.rows,privacy.homeRanking(metric:"keys",reveal:false).rows)
+        config.recovery=true
+        try privacy.persist(config)
+        XCTAssertTrue(privacy.homeRanking(metric:"keys",reveal:true).rows.isEmpty)
+    }
+
     @MainActor func testPrivacyNativeHomeAndCenter() async throws {
         let activity = ActivityStore(fileURL:makeTempFileURL())
         var policy = AppPolicy(enabled:true)
@@ -1186,7 +1214,7 @@ extension KeyMouseRankTests {
         let friends = controller.friends
         let home = VStack {
             NativeSafetyBar(activity:activity,friends:friends,controller:controller)
-            NativeHomeRanking(activity:activity,friends:friends,controller:controller)
+            NativeHomeRanking(activity:activity,controller:controller)
         }
         var host = NSHostingView(rootView:AnyView(home.environment(\.accessibilityEnabled,true)))
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:890,height:780),styleMask:[.titled],backing:.buffered,defer:false)
@@ -2351,3 +2379,597 @@ extension KeyMouseRankTests {
     }
 }
 #endif
+
+extension KeyMouseRankTests {
+    func testJournalSharedRankingEvidence() throws {
+        struct Row: Decodable {
+            let total: Int?
+            let counts: [String:Int]?
+            let partial: Bool
+            let source: String
+            let leaders: [String]
+        }
+        struct Samples: Decodable { let yesterday: [Row] }
+        let url = try XCTUnwrap(Bundle(for:KeyMouseRankTests.self).url(forResource:"samples",withExtension:"json"))
+        let rows = try JSONDecoder().decode(Samples.self,from:Data(contentsOf:url)).yesterday
+        XCTAssertEqual(rows.count,11)
+        for row in rows {
+            let result = JournalChampion(total:row.total,counts:row.counts,partial:row.partial,local:row.source=="local")
+            XCTAssertEqual(result.leaders,row.leaders)
+        }
+        XCTAssertEqual(JournalChampion(total:0,counts:[:]).status,.zero)
+        XCTAssertEqual(JournalChampion(total:6,counts:["其他键":4,"":2]).status,.unknown)
+        XCTAssertEqual(JournalChampion(total:nil,counts:nil).status,.missing)
+        XCTAssertEqual(JournalChampion(total:Int.max,counts:["A":Int.max,"B":1]).status,.invalid)
+        XCTAssertEqual(JournalChampion(total:Int.max,counts:["A":Int.max]).status,.invalid)
+        XCTAssertEqual(JournalChampion(total:8,counts:["←":1,"左":2,"← 左":2,"A":3]).leaders,["← 左"])
+        XCTAssertEqual(JournalChampion(total:7,counts:["\\":2,"反斜杠":2,"A":3]).leaders,["反斜杠"])
+        XCTAssertEqual(JournalChampion(total:4,counts:["\u{10000}":2,"\u{E000}":2]).leaders,["\u{10000}","\u{E000}"])
+    }
+
+    func testJournalCalendarAndIntensity() throws {
+        XCTAssertEqual(JournalCalendar("2021-02-01").rows,4)
+        XCTAssertEqual(JournalCalendar("2024-02-01").rows,5)
+        XCTAssertEqual(JournalCalendar("2026-03-01").rows,6)
+        XCTAssertEqual(JournalCalendar.shift("2024-01-31",months:1,today:"2025-01-04"),"2024-02-29")
+        XCTAssertEqual(JournalCalendar.shift("2024-12-20",months:1,today:"2025-01-04"),"2025-01-04")
+        XCTAssertNil(JournalCalendar.anniversary("2024-02-29"))
+        XCTAssertEqual(JournalCalendar.anniversary("2025-02-28"),"2024-02-28")
+        var reads = [String]()
+        let day = "2024-02-09", values = [0,25,50,75,100,100,300]
+        let month = JournalMonth(day:day,today:day) { date in
+            reads.append(date)
+            guard reads.count <= values.count else { return nil }
+            let n = values[reads.count-1]
+            var record = DailyActivity()
+            record.presses = n; record.keys = ["A":n]; record.partial = n == 300
+            return JournalSummary(record,scale:1)
+        }
+        XCTAssertEqual(reads.count,9)
+        XCTAssertEqual(month.summaries.count,7)
+        let scale = month.scale(.presses,today:day)
+        XCTAssertEqual(scale.finishedPeak,100)
+        XCTAssertEqual(scale.maxValue,100)
+        XCTAssertEqual(reads.map { scale.level(month.summaries[$0],metric:.presses) },[0,1,2,3,4,4,0,0,0])
+        XCTAssertNil(month.summaries[reads[0]]?.values[.clicks])
+        XCTAssertNil(month.summaries[reads[0]]?.values[.notches])
+        XCTAssertEqual(month.summaries[reads[0]]?.values[.presses],0)
+        XCTAssertEqual(month.scale(.presses,today:"2024-02-05").finishedPeak,75)
+        let full = JournalMonth(day:"2020-03-10",today:day) { _ in throw PrivacyFailure.unavailable }
+        XCTAssertEqual(full.failed.count,31)
+        XCTAssertTrue(full.summaries.isEmpty)
+    }
+
+    func testJournalRejectsUnrepresentableCountsWithoutHidingOtherMetrics() {
+        for count in [JournalChampion.maximumCount, JournalChampion.maximumCount + 1, JournalChampion.maximumCount + 2, Int.max] {
+            var record = DailyActivity()
+            record.presses = count
+            record.keys = ["A":count]
+            record.mouseClicks = MouseClicks(left:2, right:1)
+            let valid = count == JournalChampion.maximumCount
+            let month = JournalMonth(day:"2025-03-01",today:"2026-03-01") { date in
+                date == "2025-03-01" ? JournalSummary(record,scale:1) : nil
+            }
+            XCTAssertEqual(month.summaries["2025-03-01"]?.values[.presses],valid ? Double(count) : nil)
+            XCTAssertEqual(month.summaries["2025-03-01"]?.values[.clicks],3)
+            XCTAssertEqual(month.scale(.presses,today:"2026-03-01").maxValue,valid ? Double(count) : 0)
+            let detail = JournalDetail(day:"2026-03-01",record:record,unlocked:[:]) { _ in record }
+            guard case let .available(_,total,rank) = detail.anniversary else { return XCTFail() }
+            XCTAssertEqual(total,valid ? count : nil)
+            XCTAssertEqual(rank.leaders,valid ? ["A"] : [])
+        }
+    }
+
+    func testJournalMonthProjectionBudget() {
+        let last = "2025-12-31"
+        var record = DailyActivity()
+        record.keys = Dictionary(uniqueKeysWithValues:(0..<104).map { ("K" + String($0), 1) })
+        record.presses = 104
+        var history = [String: DailyActivity]()
+        for n in 0..<3650 { history[InsightMetrics.at(last, -n)] = record }
+        var samples = [Double]()
+        for _ in 0..<60 {
+            var calls = 0
+            let start = ProcessInfo.processInfo.systemUptime
+            let month = JournalMonth(day:last, today:last) { date in
+                calls += 1
+                return history[date].map { JournalSummary($0, scale:1) }
+            }
+            samples.append(1000 * (ProcessInfo.processInfo.systemUptime - start))
+            XCTAssertEqual(calls, 31)
+            XCTAssertEqual(month.summaries.count, 31)
+            XCTAssertEqual(month.summaries[last]?.ties, 104)
+        }
+        samples.sort()
+        print("KMR_JOURNAL_3650 p50_ms",samples[29],"p95_ms",samples[56])
+    }
+
+    func testJournalDetailsAreBoundedToOneAnniversaryAndDatedLocalEvidence() throws {
+        let day = "2024-03-01"
+        var record = DailyActivity()
+        record.presses = 4; record.keys = ["X":4]; record.rhythm = [38:RhythmBucket(presses:2),95:RhythmBucket(presses:2)]
+        record.shortcuts = [ShortcutCatalog.copyID:1, ShortcutCatalog.pasteID:1, "missing":1]
+        var reads = [String]()
+        let detail = JournalDetail(day:day,record:record,unlocked:[ShortcutCatalog.copyID:day,"missing":day]) {
+            reads.append($0)
+            return record
+        }
+        XCTAssertEqual(reads,["2023-03-01"])
+        XCTAssertEqual(detail.heatmap,["X":4])
+        XCTAssertEqual(detail.shortcuts.map(\.id),[ShortcutCatalog.copyID])
+        XCTAssertEqual(FunMetrics(activity:detail.record,estimatedMetersPerPoint:1).peakBurst?.slot,38)
+        XCTAssertEqual(RhythmDay.intervalLabel(95),"23:45–24:00")
+        XCTAssertEqual(MedalActions.journalTitles(on:day,dates:["collection.29":day,"collection.31":day,"collection.42":day,"collection.40":"2024-03-02"]).count,1)
+        record.presses = 5
+        let leap = JournalDetail(day:"2024-02-29",record:record,unlocked:[:]) { _ in XCTFail(); return nil }
+        XCTAssertEqual(leap.champion.status,.invalid)
+        XCTAssertTrue(leap.heatmap.isEmpty)
+        XCTAssertEqual(leap.record.presses,5)
+        guard case .noDate = leap.anniversary else { return XCTFail() }
+        record.partial = true
+        record.rhythm?[2] = RhythmBucket(presses:6)
+        record.mouseClicks = MouseClicks(left:Int.max,right:1)
+        let partial = JournalDetail(day:day,record:record,unlocked:[ShortcutCatalog.copyID:day]) { _ in nil }
+        XCTAssertTrue(partial.shortcuts.isEmpty)
+        XCTAssertNil(partial.record.rhythm?[2])
+        XCTAssertNil(JournalSummary(record,scale:1).values[.clicks])
+        XCTAssertNil(partial.record.mouseClicks)
+        XCTAssertEqual(record.mouseClicks?.left,Int.max)
+    }
+
+    func testJournalPinnedNavigationKeepsTheBeijingWeek() {
+        var selection = JournalSelection(day:"2024-12-31")
+        selection.reconcile("2025-01-01")
+        XCTAssertEqual(selection.day,"2025-01-01")
+        selection.select("2024-12-29",open:true)
+        selection.metric = .notches
+        selection.visit("2023-12-29")
+        selection.back("2025-01-02")
+        XCTAssertEqual(selection.day,"2024-12-29")
+        XCTAssertEqual(selection.metric,.notches)
+        XCTAssertFalse(selection.following)
+        var board = InsightMetrics.Query(page:"board")
+        var report = InsightMetrics.Query(page:"weekly")
+        var apps = InsightMetrics.Query(page:"apps")
+        board.selectJournalDay(selection.day)
+        report.selectJournalDay("2024-12-30")
+        apps.selectJournalDay(selection.day)
+        XCTAssertEqual(InsightMetrics.Week("2025-01-02",board.pinned).start,"2024-12-23")
+        XCTAssertEqual(InsightMetrics.Week("2025-01-02",report.pinned).start,"2024-12-30")
+        report.selectJournalDay("2025-01-01")
+        XCTAssertEqual(InsightMetrics.Week("2025-01-02",report.pinned).start,"2024-12-30")
+        report.selectJournalDay("2025-02-29")
+        XCTAssertEqual(report.pinned,"2024-12-30")
+        apps.selectJournalDay("2025-02-29")
+        XCTAssertEqual(apps.from,selection.day)
+        XCTAssertEqual(apps.to,selection.day)
+        XCTAssertEqual(apps.period,"custom")
+    }
+
+    @MainActor func testJournalHistoryIsolationAndRevocation() throws {
+        let url = makeTempFileURL()
+        let folder = url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let date = "2024-03-01"
+        var local = DailyActivity()
+        local.presses = 26; local.keys = ["A":8,"B":8,"其他键":10]
+        var external = DailyActivity()
+        external.presses = 400; external.keys = ["Z":400]
+        let device = ExternalDeviceSnapshot(deviceId:"example",label:"External",importedAt:date,days:[date:external,"2024-03-02":external])
+        try JSONSerialization.data(withJSONObject:[
+            "days":JSONSerialization.jsonObject(with:JSONEncoder().encode([date:local])),
+            "externalDevices":JSONSerialization.jsonObject(with:JSONEncoder().encode(["example":device]))
+        ]).write(to:url)
+        try JSONEncoder().encode([date:local]).write(to:folder.appendingPathComponent("archive-2024.json"))
+        try Data("corrupt".utf8).write(to:folder.appendingPathComponent("archive-2023.json"))
+        let store = ActivityStore(fileURL:url)
+        defer { store.shutdown(clean:false) }
+        XCTAssertEqual(store.days[date]?.presses,426)
+        XCTAssertEqual(try store.localChampion(on:date).leaders,["A","B"])
+        XCTAssertEqual(try store.journalSummary(date)?.values[.presses],26)
+        XCTAssertNil(try store.journalDetail("2024-03-02"))
+        guard case .failed("2023-03-01") = try store.journalDetail(date)?.anniversary else { return XCTFail() }
+        XCTAssertThrowsError(try store.journalSummary("2023-03-01"))
+        XCTAssertThrowsError(try store.journalDetail("2024-02-30"))
+        try JSONEncoder().encode(["2023-03-01":local]).write(to:folder.appendingPathComponent("archive-2023.json"))
+        store.retryJournalArchive("2023-03-01")
+        guard case .available("2023-03-01",26,_) = try store.journalDetail(date)?.anniversary else { return XCTFail() }
+        var policy = AppPolicy(enabled:true)
+        policy.apps["example"] = LocalApplication(identity:appSample(),mode:2,rows:[date:AppDay(keys:5)])
+        try store.privacy.persist(policy)
+        let app = store.privacy.snapshot(["page":"apps","rangeStart":date,"rangeEnd":date,"anonymousNames":true])
+        let row = try XCTUnwrap((app["apps"] as? [[String:Any]])?.first)
+        XCTAssertNotEqual(row["name"] as? String,appSample().name)
+        XCTAssertEqual(try store.journalDetail(date)?.record,local)
+        store.presentPrivately(true)
+        XCTAssertThrowsError(try store.localChampion(on:date))
+        XCTAssertThrowsError(try store.journalDetail(date))
+        store.presentPrivately(false)
+        store.clearLocalHistory()
+        XCTAssertNil(try store.journalDetail(date))
+        XCTAssertEqual(try store.localChampion(on:date).status,.missing)
+    }
+}
+
+extension KeyMouseRankTests {
+    @MainActor func testJournalNativeWindowLoadsAndDropsDetails() async throws {
+        let url = makeTempFileURL()
+        defer { try? FileManager.default.removeItem(at:url.deletingLastPathComponent()) }
+        let date = "2024-02-29"
+        var sample = DailyActivity()
+        sample.presses = 26; sample.keys = ["A":8,"B":8,"其他键":10]
+        sample.rhythm = [95: RhythmBucket(presses:26)]
+        try JSONEncoder().encode(["days":[date:sample]]).write(to:url)
+        let store = ActivityStore(fileURL:url)
+        defer { store.shutdown(clean:false) }
+        var policy = AppPolicy(enabled:true)
+        policy.apps["example"] = LocalApplication(identity:appSample(),mode:2,rows:[date:AppDay(keys:5)])
+        try store.privacy.persist(policy)
+        let controller = AppController(activity:store)
+        let workspace = controller.workspace
+        workspace.selectedTab = .history
+        let session = workspace.historySession
+        session.journal = true
+        session.selection = JournalSelection(day:date,following:false,detail:true)
+        let host = NSHostingView(rootView:HistoryView(activity:store, controller:controller, theme:.sakura, session:session)
+            .environment(\.accessibilityEnabled,true))
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:940,height:740),styleMask:[.titled],backing:.buffered,defer:false)
+        window.contentView = host
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.orderBack(nil)
+        func labels() -> String {
+            host.layoutSubtreeIfNeeded()
+            var seen = Set<ObjectIdentifier>()
+            func read(_ item:NSObject) -> [String] {
+                guard seen.insert(ObjectIdentifier(item)).inserted else { return [] }
+                var result = ["accessibilityLabel","accessibilityTitle","accessibilityValue"].compactMap { name -> String? in
+                    guard item.responds(to:NSSelectorFromString(name)) else { return nil }
+                    return item.value(forKey:name) as? String
+                }
+                if item.responds(to:NSSelectorFromString("accessibilityChildren")),
+                   let children = item.value(forKey:"accessibilityChildren") as? [NSObject] {
+                    result += children.flatMap(read)
+                }
+                if let view = item as? NSView { result += view.subviews.flatMap(read) }
+                return result
+            }
+            return read(host).joined(separator:" ")
+        }
+        func waitFor(_ text:String) async throws -> String {
+            for _ in 0..<50 {
+                try await Task.sleep(nanoseconds:15_000_000)
+                let current = labels()
+                if current.contains(text) { return current }
+            }
+            XCTFail("Expected accessible journal control missing: \(text)")
+            return labels()
+        }
+        // SwiftUI virtualizes scroll content under XCTest. Inspect the fixed
+        // header and the system layout picker, then check the same native read.
+        let ready = try await waitFor("MacBook")
+        XCTAssertTrue(ready.contains(date))
+        XCTAssertFalse(ready.contains("Example Private"))
+        XCTAssertEqual(try store.journalDetail(date)?.champion.leaders,["A","B"])
+        window.setContentSize(NSSize(width:620,height:735))
+        session.selection.select("2024-03-30",open:true)
+        session.selection.select("2024-04-30",open:true)
+        session.selection.select("2024-05-30",open:true)
+        let blank = try await waitFor("2024-05-30")
+        XCTAssertFalse(blank.contains("MacBook"))
+        XCTAssertFalse(blank.contains("Example Private"))
+        XCTAssertNil(try store.journalDetail(session.selection.day))
+        session.selection.select(date,open:true)
+        _ = try await waitFor("MacBook")
+        store.presentPrivately(true)
+        let hidden = try await waitFor(r3t("暂时无法核实本机记录","Local history unavailable"))
+        XCTAssertFalse(hidden.contains(date))
+        XCTAssertFalse(hidden.contains("MacBook"))
+        workspace.selectedTab = .today
+        XCTAssertFalse(workspace.historySession.journal)
+    }
+}
+
+extension KeyMouseRankTests {
+    func testBuddyRotationSharedSamplesAndReadGates() throws {
+        struct Cases: Decodable {
+            struct Rank: Decodable {
+                let total: Int?
+                let counts: [String:Int]?
+                let partial: Bool
+                let source, role: String
+                let exclude: Set<String>
+                let leaders: [String]
+            }
+            struct Daily: Decodable { let seed: String; let ids: Set<String>; let expected: [String] }
+            struct Queue: Decodable { let start: String; let queue,expected: [String]; let pin: [String:String] }
+            struct Gate: Decodable {
+                let consent,hidden,readYesterday: Bool
+                let display: String
+                let pin: String?
+            }
+            let days: [String]
+            let yesterday: [Rank]
+            let fallback: String
+            let gates: [Gate]
+            let randomFavorites: Daily
+            let rotation: Queue
+        }
+        let source = try XCTUnwrap(Bundle(for:KeyMouseRankTests.self).url(forResource:"samples",withExtension:"json"))
+        let cases = try JSONDecoder().decode(Cases.self,from:Data(contentsOf:source))
+        XCTAssertEqual(BuddyRoster.all.count,102)
+        XCTAssertEqual(BuddyRoster.byID["Space"],"空格")
+        XCTAssertEqual(BuddyRoster.byID["Digit0"],"0")
+        var plan = BuddyPlan(legacy:.plain(cases.fallback))
+        let day = cases.days[0]
+        plan.mode = .champion
+        plan.consent = true
+        for row in cases.yesterday {
+            let evidence = JournalChampion(total:row.total,counts:row.counts,partial:row.partial,local:row.source == "local")
+            plan.excluded = row.exclude
+            let result = plan.pick(day:day,today:day,visible:true) { query in
+                XCTAssertEqual(query,"2026-12-27")
+                return evidence.leaders
+            }
+            XCTAssertEqual(result.id,row.role)
+            XCTAssertEqual(evidence.leaders,row.leaders)
+        }
+        XCTAssertEqual(plan.pick(day:day,today:day,visible:true) { _ in ["Fn","F14","F15","F13","no-map"] }.id,cases.fallback)
+        XCTAssertEqual(plan.pick(day:cases.days[1],today:day,visible:true) { _ in XCTFail(); return [] }.reason,.future)
+        for gate in cases.gates {
+            plan.pin = gate.pin.map { .init(day:day,id:$0) }
+            plan.consent = gate.consent
+            var reads = 0
+            let visible = !gate.hidden && ["companion","both"].contains(gate.display)
+            _ = plan.pick(day:day,today:day,visible:visible) { _ in reads += 1; return ["A"] }
+            XCTAssertEqual(reads,gate.readYesterday ? 1 : 0)
+        }
+
+        plan.pin = nil
+        plan.consent = false
+        plan.mode = .random
+        plan.seed = cases.randomFavorites.seed
+        plan.favorites = cases.randomFavorites.ids
+        let never: (String) -> [String] = { _ in XCTFail(); return [] }
+        for (idx,date) in cases.days.enumerated() {
+            XCTAssertEqual(plan.pick(day:date,today:date,visible:true,read:never).id,cases.randomFavorites.expected[idx])
+            XCTAssertEqual(BuddyPlan.weekday(date),idx)
+        }
+        plan.mode = .weekly
+        plan.week[5] = .random
+        plan.week[6] = .role("B")
+        XCTAssertEqual(plan.pick(day:cases.days[5],today:day,visible:true,read:never).id,cases.randomFavorites.expected[5])
+        XCTAssertEqual(plan.pick(day:cases.days[6],today:day,visible:true,read:never).id,"B")
+        plan.excluded = cases.randomFavorites.ids
+        XCTAssertNotNil(plan.issue())
+        XCTAssertEqual(plan.pick(day:cases.days[5],today:day,visible:true,read:never).reason,.empty)
+        XCTAssertEqual(plan.pick(day:cases.days[6],today:day,visible:true,read:never).reason,.fallback)
+        plan.excluded = []
+        plan.mode = .queue
+        plan.week = Array(repeating:.fallback,count:7)
+        plan.queue = cases.rotation.queue
+        plan.start = cases.rotation.start
+        for (idx,date) in cases.days.enumerated() {
+            plan.pin = cases.rotation.pin[date].map { .init(day:date,id:$0) }
+            XCTAssertEqual(plan.pick(day:date,today:date,visible:true,read:never).id,cases.rotation.expected[idx])
+        }
+        XCTAssertEqual(plan.pick(day:"2026-12-27",today:day,visible:true,read:never).id,"C")
+        XCTAssertEqual(plan.pick(day:cases.days[1],today:day,visible:true,resources:["A","C"],read:never).reason,.fallback)
+        XCTAssertEqual(plan.pick(day:cases.days[3],today:day,visible:true,resources:["A","C"],read:never).id,"A")
+        let old = plan
+        plan.favorites = []
+        XCTAssertFalse(plan.restarts(old))
+        plan.queue.reverse()
+        XCTAssertEqual(plan.prepared(from:old,today:cases.days[3]).start,cases.days[3])
+        plan.excluded = ["C"]
+        XCTAssertNil(plan.pick(day:cases.days[3],today:day,visible:true,resources:[],read:never).id)
+        plan.pin = .init(day:day,id:"C")
+        XCTAssertEqual(plan.pick(day:day,today:day,visible:true,read:never).reason,.pin)
+    }
+
+    @MainActor func testBuddyRotationVaultScopeAndRecovery() throws {
+        for extended in [false,true] {
+            let dir = makeTempFileURL("buddy-vault")
+            defer { try? FileManager.default.removeItem(at:dir.deletingLastPathComponent()) }
+            var privacy = try AppPrivacy(testDirectory:dir)
+            XCTAssertNil(try privacy.buddyPlan())
+            var plan = BuddyPlan(legacy:.plain("Space"))
+            plan.mode = .champion
+            plan.consent = true
+            plan.seed = "synthetic-schedule"
+            plan.revision = UUID()
+            plan.favorites = ["A","Space"]
+            plan.excluded = ["B"]
+            plan.pin = .init(day:RankDay.key(),id:"B")
+            try privacy.saveBuddy(plan,replacing:nil)
+            XCTAssertEqual(try privacy.buddyPlan(),plan)
+            let bytes = try FileManager.default.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil).filter { $0.lastPathComponent.hasPrefix("buddy-") }
+            XCTAssertEqual(bytes.count,1)
+            XCTAssertNil(try Data(contentsOf:XCTUnwrap(bytes.first)).range(of:Data(plan.seed.utf8)))
+            var stale = plan
+            stale.revision = UUID()
+            XCTAssertThrowsError(try privacy.saveBuddy(stale,replacing:nil))
+            stale.version = 42
+            XCTAssertThrowsError(try privacy.saveBuddy(stale,replacing:plan.revision))
+            stale.version = 1
+            stale.consent = false
+            XCTAssertThrowsError(try privacy.saveBuddy(stale,replacing:plan.revision))
+            try privacy.persist(AppPolicy(),replacing:true)
+            XCTAssertEqual(try privacy.buddyPlan(),plan)
+            privacy.lock()
+            XCTAssertThrowsError(try privacy.buddyPlan())
+            privacy.unlock()
+            XCTAssertEqual(try privacy.buddyPlan(),plan)
+            func wipe() -> [String:Any] { ["revision":privacy.revision,"confirmed":true,"extended":extended] }
+            XCTAssertThrowsError(try privacy.wipe(wipe()) { _ in throw PrivacyFailure.incomplete })
+            XCTAssertThrowsError(try privacy.buddyPlan())
+            privacy = try privacy.restartFixture()
+            XCTAssertEqual(privacy.state.wipePending,extended)
+            XCTAssertThrowsError(try privacy.buddyPlan())
+            try privacy.wipe(wipe()) { value in XCTAssertEqual(value,extended) }
+            XCTAssertNil(privacy.state.wipePending)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath:dir.path).allSatisfy { !$0.hasPrefix("buddy-") })
+            try privacy.persist(AppPolicy())
+            XCTAssertNil(try privacy.buddyPlan())
+            XCTAssertThrowsError(try privacy.saveBuddy(plan,replacing:stale.revision))
+            privacy.finish()
+        }
+    }
+
+    @MainActor func testBuddyRotationLocalHostAndIsolation() throws {
+        let file = makeTempFileURL()
+        let dir = file.deletingLastPathComponent()
+        let suite = "kmr-rotation-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:dir) }
+        let yesterday = HistoryTimeline.shift(RankDay.key(),by:-1)
+        var row = DailyActivity()
+        row.keys = ["A":8,"B":8,"其他键":10]; row.presses = 26
+        try JSONEncoder().encode(["days":[yesterday:row]]).write(to:file)
+        let store = ActivityStore(fileURL:file)
+        defer { store.shutdown(clean:true) }
+        try store.privacy.attachTestVault(dir.appendingPathComponent("vault"))
+        let fixed = StudioGear(id:"C",hat:"cap",neck:"bell",eyes:"sun",tone:1,finish:0)
+        let legacy = try JSONEncoder().encode(fixed)
+        defaults.set(legacy,forKey:SavedBuddy.key)
+        defaults.set(false,forKey:SavedBuddy.visibleKey)
+        defaults.set(true,forKey:SavedBuddy.modeKey)
+        let host = BuddyRotation(activity:store,defaults:defaults)
+        XCTAssertNil(host.refresh(.off))
+        XCTAssertNil(try store.privacy.buddyPlan())
+        XCTAssertEqual(host.refresh(.visible),fixed)
+        let stamp = host.stamp
+        var draft = host.plan
+        draft.mode = .champion
+        XCTAssertThrowsError(try host.save(draft,from:stamp,approveChampion:false))
+        XCTAssertEqual(host.plan.mode,.fixed)
+        try host.save(draft,from:stamp,approveChampion:true)
+        XCTAssertThrowsError(try host.pin("D",from:stamp))
+        XCTAssertNil(host.refresh(.off))
+        XCTAssertEqual(host.pick.reason,.waiting)
+        XCTAssertNil(host.refresh(.digits))
+        XCTAssertEqual(host.refresh(.visible)?.id,"A")
+        XCTAssertEqual(host.pick.reason,.tie)
+        try store.privacy.pause(5)
+        XCTAssertEqual(host.refresh(.visible,reload:true)?.id,"A")
+        draft = host.plan; draft.excluded = ["A"]
+        try host.save(draft,from:host.stamp,approveChampion:false)
+        XCTAssertEqual(host.refresh(.visible)?.id,"B")
+        try host.pin("D",from:host.stamp)
+        XCTAssertEqual(host.refresh(.visible)?.id,"D")
+        let before = host.stamp
+        store.presentPrivately(true)
+        XCTAssertNil(host.refresh(.visible))
+        XCTAssertNil(host.pick.id)
+        XCTAssertNil(host.plan.pin)
+        store.presentPrivately(false)
+        XCTAssertEqual(host.refresh(.visible)?.id,"D")
+        XCTAssertThrowsError(try host.pin(nil,from:before))
+        host.conceal()
+        host.conceal(at:try XCTUnwrap(RankDay.calendar.date(byAdding:.day,value:1,to:.now)))
+        // Clock returns to the original Beijing day before the shield comes down.
+        XCTAssertEqual(host.refresh(.visible)?.id,"B")
+        XCTAssertNil(try store.privacy.buddyPlan()?.pin)
+        XCTAssertEqual(host.refresh(.visible,reload:true)?.id,"B")
+        try host.pin("D",from:host.stamp)
+        try host.pin(nil,from:host.stamp)
+        draft = host.plan; draft.excluded.insert("B")
+        try host.save(draft,from:host.stamp,approveChampion:false)
+        XCTAssertEqual(host.refresh(.visible),fixed)
+        XCTAssertEqual(host.pick.reason,.noWinner)
+        XCTAssertEqual(try store.localChampion(on:yesterday).leaders,["A","B"])
+        XCTAssertEqual(defaults.data(forKey:SavedBuddy.key),legacy)
+        XCTAssertFalse(defaults.bool(forKey:SavedBuddy.visibleKey))
+        XCTAssertTrue(defaults.bool(forKey:SavedBuddy.modeKey))
+        XCTAssertNil(try store.exportBackupJSON().range(of:Data(draft.seed.utf8)))
+        draft = host.plan; draft.mode = .fixed
+        try host.save(draft,from:host.stamp,approveChampion:false)
+        XCTAssertFalse(host.plan.consent)
+        draft = host.plan; draft.mode = .champion
+        XCTAssertThrowsError(try host.save(draft,from:host.stamp,approveChampion:false))
+    }
+
+    @MainActor func testBuddyRotationWriteFailureAndWardrobe() async throws {
+        let dir = makeTempFileURL("buddy-vault")
+        defer { try? FileManager.default.removeItem(at:dir.deletingLastPathComponent()) }
+        let vault = try PrivacyVault(syntheticDirectory:dir)
+        let policy = try vault.begin()
+        var plan = BuddyPlan(legacy:.plain("A"))
+        plan.revision = UUID()
+        try vault.saveBuddy(plan,replacing:nil)
+        var next = plan
+        next.mode = .champion; next.consent = true
+        next.revision = UUID()
+        vault.rejectTestPublication = true
+        XCTAssertThrowsError(try vault.saveBuddy(next,replacing:plan.revision))
+        XCTAssertEqual(try vault.buddy(),plan)
+        vault.rejectTestPublication = false
+        try vault.wipeBuddy()
+        XCTAssertNil(try vault.buddy())
+        try vault.finish(policy)
+        var look = StudioGear(id:"B",hat:"crown",neck:"bell",eyes:"sun",tone:1,finish:3)
+        plan.looks["B"] = look
+        XCTAssertEqual(plan.look("A"),.plain("A"))
+        XCTAssertEqual(plan.look("B"),look)
+        var result = look.checked(days:1,presses:20_000)
+        XCTAssertEqual(result.hat,"none")
+        XCTAssertEqual(result.neck,"bell")
+        XCTAssertEqual(result.finish,3)
+        look.eyes = "missing"; look.tone = 100
+        result = look.checked(days:30,presses:0)
+        XCTAssertEqual(result.hat,"crown")
+        XCTAssertEqual(result.eyes,"none")
+        XCTAssertEqual(result.tone,0)
+        XCTAssertEqual(result.finish,0)
+        let painter = CardRasterizer()
+        defer { painter.clear() }
+        let png = try await painter.portrait(result)
+        XCTAssertNotNil(NSImage(data:png))
+    }
+}
+
+extension KeyMouseRankTests {
+    @MainActor func testBuddyRotationSwiftUIHost() async throws {
+        let file = makeTempFileURL()
+        let dir = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let store = ActivityStore(fileURL:file)
+        defer { store.shutdown(clean:true) }
+        try store.privacy.attachTestVault(dir.appendingPathComponent("vault"))
+        let controller = AppController(activity:store)
+        let rotation = store.rotation
+        _ = rotation.refresh(.off)
+        var candidate = rotation.plan
+        candidate.mode = .weekly
+        candidate.fallback = "Space"
+        candidate.favorites = ["A","Digit0"]
+        candidate.week[5] = .random
+        candidate.week[6] = .role("B")
+        try rotation.save(candidate,from:rotation.stamp,approveChampion:false)
+        _ = rotation.refresh(.off)
+        let scene = BuddyScheduleView(controller:controller,rotation:rotation) { _ in XCTFail() }
+        let host = NSHostingView(rootView:scene)
+        host.sizingOptions = []
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:680,height:440),styleMask:.borderless,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        func pageView(_ view: NSView) -> Bool {
+            view is WKWebView || view.subviews.contains(where:pageView)
+        }
+        for width in [680,920] {
+            window.setContentSize(NSSize(width:width,height:440))
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(nanoseconds:80_000_000)
+            XCTAssertFalse(pageView(host))
+            XCTAssertEqual(host.bounds.width,CGFloat(width),accuracy:1)
+            XCTAssertEqual(rotation.display,.off)
+            XCTAssertEqual(rotation.plan.mode,.weekly)
+        }
+        store.presentPrivately(true)
+        XCTAssertNil(rotation.refresh(.protected))
+        XCTAssertNil(rotation.plan.revision)
+        XCTAssertNil(rotation.route)
+        XCTAssertNil(rotation.pick.id)
+    }
+}

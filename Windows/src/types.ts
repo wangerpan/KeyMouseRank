@@ -96,6 +96,7 @@ export interface InsightSource {
 }
 export interface DashboardSnapshot {
   historyRevision?: number;
+  clearGeneration?: number;
   syncWarning?: string;
   lastSyncAt?: string;
   hasRollback?: boolean;

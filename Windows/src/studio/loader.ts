@@ -18,3 +18,20 @@ declare function drawKMRCard(data:object, options:Choices):CanvasResult;
 declare function drawKMRCompanion(key:string,style?:string):string;
 export const draw = drawKMRCard;
 export const icon = drawKMRCompanion;
+
+// Static roster and a single already-validated outfit. No key totals or
+// suggestion logic are needed for schedule editing and the fixed portrait.
+export type CompanionRole={id:string;key:string;legend:string;zh:string;en:string;manual:boolean};
+declare const KMRArt:{
+  companions:CompanionRole[];
+  manualOnly:Set<string>;
+  paintBuddy:(canvas:HTMLCanvasElement,gear:Gear,pose:string,piece:string,pulse:number,pixels:number)=>void;
+};
+export function roleList():CompanionRole[]{
+  return KMRArt.companions.map(({id,key,legend,zh,en})=>({id,key,legend,zh,en,manual:KMRArt.manualOnly.has(id)}));
+}
+export function portraitOf(gear:Gear){
+  const canvas=document.createElement("canvas");
+  KMRArt.paintBuddy(canvas,gear,"calm","",1,128);
+  return canvas.toDataURL("image/png");
+}

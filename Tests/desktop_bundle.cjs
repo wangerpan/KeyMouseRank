@@ -51,11 +51,11 @@ const dist = path.resolve(__dirname,"../Windows/dist");
       else{
         await p.waitForFunction(()=>!!listeners["floating-summary"]);
         await p.evaluate(()=>listeners["floating-summary"]({payload:{
-          mode:"counts",modeSet:true,presses:321,meters:12,status:"active",reduced:true,en:true
+          frame:1,mode:"counts",modeSet:true,presses:321,meters:12,status:"active",reduced:true,en:true
         }}));
         if(label==="unavailable"){
           await p.getByText("321 keys",{exact:true}).waitFor();
-          await p.evaluate(()=>listeners["floating-hidden"]({payload:true}));
+          await p.evaluate(()=>listeners["floating-hidden"]({payload:2}));
           await p.getByText("321 keys",{exact:true}).waitFor({state:"detached"});
         } else await p.waitForFunction(()=>typeof window.KMRMotion?.mount==="function" && document.querySelector("#root canvas"));
       }
